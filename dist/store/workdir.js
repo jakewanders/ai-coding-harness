@@ -8,6 +8,24 @@ const MANIFEST = '.materialized.json';
 export function isSharedDoc(name) {
     return SHARED_DOCS.includes(name) || REVIEW_RE.test(name);
 }
+function isSymlink(p) {
+    try {
+        return fs.lstatSync(p).isSymbolicLink();
+    }
+    catch {
+        return false;
+    }
+}
+/** True if `name` under workdir passes through a symlink (any component) or is not a regular file. */
+function unsafeLocal(workdir, name) {
+    let cur = workdir;
+    for (const seg of name.split('/')) {
+        cur = path.join(cur, seg);
+        if (isSymlink(cur))
+            return true;
+    }
+    return false;
+}
 function sha(content) {
     return crypto.createHash('sha256').update(content).digest('hex');
 }
@@ -31,13 +49,33 @@ export function materialize(storeRoot, workdir, state) {
     const manifest = readManifest(workdir);
     const written = [];
     const keptLocal = [];
+    const rejected = [];
+    let realStore;
+    try {
+        realStore = fs.realpathSync(storeRoot);
+    }
+    catch {
+        return { written, keptLocal, rejected };
+    }
     for (const [name, rel] of Object.entries(state.docs ?? {})) {
         if (!isSharedDoc(name))
             continue;
-        const src = path.join(storeRoot, rel);
-        if (!fs.existsSync(src))
+        let src;
+        try {
+            src = fs.realpathSync(path.join(storeRoot, rel));
+        }
+        catch {
+            continue; // missing source
+        }
+        if (!src.startsWith(realStore + path.sep) || !fs.statSync(src).isFile()) {
+            rejected.push(name);
             continue;
+        }
         const dest = path.join(workdir, name);
+        if (unsafeLocal(workdir, name)) {
+            rejected.push(name);
+            continue;
+        }
         if (fs.existsSync(dest)) {
             const local = sha(fs.readFileSync(dest));
             if (local !== manifest[name]) {
@@ -57,15 +95,26 @@ export function materialize(storeRoot, workdir, state) {
     }
     writeManifest(workdir, manifest);
     const lines = (state.history ?? []).map((h) => `- ${h}\n`).join('');
-    fs.writeFileSync(path.join(workdir, 'history.md'), lines);
-    return { written, keptLocal };
+    if (!isSymlink(path.join(workdir, 'history.md')))
+        fs.writeFileSync(path.join(workdir, 'history.md'), lines);
+    return { written, keptLocal, rejected };
 }
 function sharedNamesIn(workdir) {
-    const names = SHARED_DOCS.filter((n) => fs.existsSync(path.join(workdir, n)));
+    const regular = (n) => {
+        if (unsafeLocal(workdir, n))
+            return false;
+        try {
+            return fs.lstatSync(path.join(workdir, n)).isFile();
+        }
+        catch {
+            return false;
+        }
+    };
+    const names = SHARED_DOCS.filter(regular);
     const rev = path.join(workdir, 'reviews');
-    if (fs.existsSync(rev)) {
+    if (!isSymlink(rev) && fs.existsSync(rev)) {
         for (const f of fs.readdirSync(rev).sort()) {
-            if (REVIEW_RE.test(`reviews/${f}`))
+            if (REVIEW_RE.test(`reviews/${f}`) && regular(`reviews/${f}`))
                 names.push(`reviews/${f}`);
         }
     }

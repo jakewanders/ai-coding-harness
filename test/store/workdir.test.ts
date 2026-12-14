@@ -109,6 +109,82 @@ describe('workdir', () => {
     expect(captureDocs(store, workdir, state)).toEqual([]);
   });
 
+  it('materialize refuses a doc path that escapes the store', () => {
+    const { store, state, workdir } = setup({ 'plan.md': 'ok' });
+    const outside = makeTmpDir('outside');
+    fs.writeFileSync(path.join(outside, 'secret'), 'SECRET');
+    fs.symlinkSync(path.join(outside, 'secret'), path.join(store, 'docs/link'));
+    state.docs = {
+      'requirement.md': path.relative(store, path.join(outside, 'secret')),
+      'source.md': 'docs/link',
+      'plan.md': 'docs/v1/plan.md',
+    };
+    const r = materialize(store, workdir, state);
+    expect(r.rejected.sort()).toEqual(['requirement.md', 'source.md']);
+    expect(r.written).toEqual(['plan.md']);
+    expect(fs.existsSync(path.join(workdir, 'requirement.md'))).toBe(false);
+    expect(fs.existsSync(path.join(workdir, 'source.md'))).toBe(false);
+  });
+
+  it('materialize does not write through a symlinked doc', () => {
+    const { store, state, workdir } = setup({ 'plan.md': 'v1' });
+    const outside = makeTmpDir('outside');
+    const target = path.join(outside, 'victim');
+    fs.writeFileSync(target, 'KEEP');
+    fs.symlinkSync(target, path.join(workdir, 'plan.md'));
+    const r = materialize(store, workdir, state);
+    expect(r.rejected).toEqual(['plan.md']);
+    expect(fs.readFileSync(target, 'utf8')).toBe('KEEP');
+    // symlinked reviews/ directory
+    fs.rmSync(path.join(workdir, 'reviews'), { recursive: true });
+    fs.symlinkSync(outside, path.join(workdir, 'reviews'));
+    const s2 = setup({}).store;
+    fs.mkdirSync(path.join(s2, 'd'), { recursive: true });
+    fs.writeFileSync(path.join(s2, 'd/c.json'), '{}');
+    state.docs = { 'reviews/cycle-1.json': 'd/c.json' };
+    const r2 = materialize(s2, workdir, state);
+    expect(r2.rejected).toEqual(['reviews/cycle-1.json']);
+    expect(fs.existsSync(path.join(outside, 'cycle-1.json'))).toBe(false);
+  });
+
+  it('captureDocs ignores symlinked docs', () => {
+    const { store, state, workdir } = setup({});
+    const outside = makeTmpDir('outside');
+    fs.writeFileSync(path.join(outside, 'secret'), 'SECRET');
+    fs.symlinkSync(path.join(outside, 'secret'), path.join(workdir, 'plan.md'));
+    fs.rmSync(path.join(workdir, 'reviews'), { recursive: true });
+    fs.writeFileSync(path.join(outside, 'cycle-1.json'), '{}');
+    fs.symlinkSync(outside, path.join(workdir, 'reviews'));
+    expect(captureDocs(store, workdir, state)).toEqual([]);
+  });
+
+  it('workdirFor rejects traversal ids', () => {
+    for (const id of ['', '..', 'a/b', 'a\\b', 'a\0b', '../x']) {
+      expect(() => workdirFor(process.env, 'ns', id), id).toThrow();
+    }
+    for (const ns of ['', '../x', 'a//b', 'a\\b', 'a/../b']) {
+      expect(() => workdirFor(process.env, ns, 'u1'), ns).toThrow();
+    }
+    expect(() => workdirFor(process.env, 'github.com/o/r', 'ABC-1')).not.toThrow();
+  });
+
+  it('a never-materialized local file differing from the store is kept', () => {
+    const { store, state, workdir } = setup({ 'plan.md': 'store' });
+    fs.writeFileSync(path.join(workdir, 'plan.md'), 'local');
+    const r = materialize(store, workdir, state);
+    expect(r.keptLocal).toEqual(['plan.md']);
+    expect(fs.readFileSync(path.join(workdir, 'plan.md'), 'utf8')).toBe('local');
+  });
+
+  it('a local file equal to the store is adopted silently', () => {
+    const { store, state, workdir } = setup({ 'plan.md': 'same' });
+    fs.writeFileSync(path.join(workdir, 'plan.md'), 'same');
+    const r = materialize(store, workdir, state);
+    expect(r.keptLocal).toEqual([]);
+    expect(r.rejected).toEqual([]);
+    expect(captureDocs(store, workdir, state)).toEqual([]);
+  });
+
   it('localRoot honours HARNESS_LOCAL', () => {
     expect(localRoot({ HARNESS_LOCAL: '/x' })).toBe('/x');
     expect(localRoot({ HARNESS_HOME: '/h' })).toBe('/h/.harness/local');

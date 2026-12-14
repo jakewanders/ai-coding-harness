@@ -6,6 +6,10 @@ export { localRoot };
 
 /** Local working directory for a unit; creates reviews/, runs/ and drafts/. */
 export function workdirFor(env: NodeJS.ProcessEnv, ns: string, id: string): string {
+  const bad = (v: string) => new Error(`invalid workdir segment: ${JSON.stringify(v)}`);
+  if (!id || id === '.' || id === '..' || /[/\\\0]/.test(id)) throw bad(id);
+  if (!ns || ns.includes('\0') || ns.includes('\\')) throw bad(ns);
+  if (ns.split('/').some((seg) => seg === '' || seg === '.' || seg === '..')) throw bad(ns);
   const dir = path.join(localRoot(env), ns, id);
   for (const sub of ['reviews', 'runs', 'drafts']) fs.mkdirSync(path.join(dir, sub), { recursive: true });
   return dir;

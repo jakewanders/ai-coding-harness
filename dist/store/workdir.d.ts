@@ -9,6 +9,7 @@ export declare function isSharedDoc(name: string): boolean;
 export declare function materialize(storeRoot: string, workdir: string, state: UnitState): {
     written: string[];
     keptLocal: string[];
+    rejected: string[];
 };
 /** Shared docs in the workdir whose content differs from what was last materialized or captured. */
 export declare function captureDocs(_storeRoot: string, workdir: string, _state: UnitState): Array<{

@@ -72,7 +72,11 @@ export const EVENT_DATA_SCHEMAS = {
     'pr.threads': z.object({ threads: z.array(ThreadSchema) }),
     'answers.recorded': z.object({ answers: z.record(z.string(), z.string()) }),
     'depends.set': z.object({ on: z.array(z.string()) }),
-    'doc.written': z.object({ name: z.string().min(1), file: z.string().min(1) }),
+    'doc.written': z.object({
+        name: z.string().min(1),
+        // Store-relative POSIX path: no traversal, no absolute paths, no odd characters.
+        file: z.string().min(1).regex(/^[A-Za-z0-9._/-]+$/).refine((f) => !f.startsWith('/') && f.split('/').every((seg) => seg !== '' && seg !== '.' && seg !== '..'), 'file must be a relative path without . or .. segments'),
+    }),
     'field.set': FieldSetSchema,
     'history.note': z.object({ text: z.string() }),
     'ledger.added': z.object({ entry: LedgerEntrySchema }),

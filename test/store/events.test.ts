@@ -72,6 +72,12 @@ describe('newLedgerId', () => {
 });
 
 describe('EventSchema', () => {
+  it('doc.written rejects traversal paths', () => {
+    for (const file of ['../x', '/abs', 'a/../b', 'a\\b', 'a\0b', 'a//b', '']) {
+      expect(EventSchema.safeParse(make('doc.written', { name: 'plan.md', file })).success, file).toBe(false);
+    }
+    expect(EventSchema.safeParse(make('doc.written', { name: 'plan.md', file: 'docs/v1/reviews/cycle-1.json' })).success).toBe(true);
+  });
   it('rejects unknown type', () => {
     expect(EventSchema.safeParse(make('activity', {}, { type: 'nope' })).success).toBe(false);
   });
