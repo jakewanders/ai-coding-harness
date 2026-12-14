@@ -17,6 +17,7 @@ export {
   ScreenError,
   screenOutgoing,
   type LoadNotes,
+  type LoadOptions,
   type UnitCreatedData,
 } from './unit-store.js';
 

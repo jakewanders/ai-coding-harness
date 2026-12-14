@@ -2,7 +2,7 @@ import type { ToolContext } from '../registry/tools.js';
 import { type UnitState } from './state.js';
 import { namespaceFor } from './unit-store.js';
 export { namespaceFor };
-export { actorOf, createUnit, record, ScreenError, screenOutgoing, type LoadNotes, type UnitCreatedData, } from './unit-store.js';
+export { actorOf, createUnit, record, ScreenError, screenOutgoing, type LoadNotes, type LoadOptions, type UnitCreatedData, } from './unit-store.js';
 export declare function unitDirFor(ctx: ToolContext, id: string): string;
 /** @deprecated Task 8-10: use listUnitIds from unit-store.ts. Ids of every unit with a state.json, sorted. */
 export declare function listUnitIds(vault: string, ns: string): string[];

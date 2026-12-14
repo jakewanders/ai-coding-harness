@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { screenOutgoing } from '../../src/store/screen.js';
+import { dataItems, screenOutgoing } from '../../src/store/screen.js';
 
 const PEM_LINE = '-----BEGIN RSA PRIVATE KEY-----';
 
@@ -46,5 +46,27 @@ describe('screenOutgoing', () => {
       { where: 'commit', text: sha, kind: 'data' },
       { where: 'source', text: 'git@github.com:acme/web.git', kind: 'data' },
     ])).toEqual({ ok: true });
+  });
+});
+
+describe('screen keyed secrets', () => {
+  it('screen flags a token stored under a key-word key', () => {
+    const r = screenOutgoing(dataItems('evidence.recorded', { payload: { token: 'A1b2'.repeat(11) + 'z' } }));
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.findings.join(' ')).toContain('payload.token');
+    expect(r.findings.join(' ')).not.toContain('A1b2A1b2');
+  });
+
+  it('screen flags a field/value credential pair', () => {
+    const r = screenOutgoing(dataItems('evidence.recorded', { payload: { field: 'api_key', value: 'sk_live_abcdefghijklmnopqrstuvwxyz' } }));
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.findings.join(' ')).not.toContain('sk_live');
+  });
+
+  it('allows ordinary keyed prose and a sha next to a key-word field', () => {
+    expect(screenOutgoing(dataItems('x', { commit: { sha: 'f'.repeat(40), message: 'fix token refresh' } })).ok).toBe(true);
+    expect(screenOutgoing(dataItems('x', { answers: { 'which key to use?': 'the staging one' } })).ok).toBe(true);
   });
 });

@@ -37,12 +37,18 @@ export declare function namespaceFor(cwd: string, opts?: {
 export declare function actorOf(ctx: ToolContext): Actor;
 /** Ids of every unit under the namespace that has an events/ directory, sorted. */
 export declare function listUnitIds(storeRoot: string, ns: string): string[];
+export interface LoadOptions {
+    /** Copy shared docs into the working directory (default true). False is read-only: replay and local overlay only. */
+    materialize?: boolean;
+    /** Namespace; defaults to the cwd's. */
+    ns?: string;
+}
 /**
  * Load a unit: read its events in history order, replay them, overlay local
- * data (worktree), and materialize shared docs into the working directory.
- * Null when the unit has no events or no unit.created. `ns` defaults to the cwd's namespace.
+ * data (worktree), and (unless `materialize: false`) materialize shared docs
+ * into the working directory. Null when the unit has no events or no unit.created.
  */
-export declare function loadUnit(ctx: ToolContext, id: string, ns?: string): LoadedUnit | null;
+export declare function loadUnit(ctx: ToolContext, id: string, opts?: LoadOptions): LoadedUnit | null;
 /**
  * Record events for a unit: capture changed shared docs from its working
  * directory, screen everything, append one commit, and return the reloaded

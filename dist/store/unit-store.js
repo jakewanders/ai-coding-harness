@@ -4,7 +4,7 @@ import path from 'node:path';
 import { gitRoot, remoteUrl } from '../git/exec.js';
 import { resolveActor } from '../team/identity.js';
 import { EventSchema, newEventId } from './events.js';
-import { isSafeId, readLocal, workdirFor } from './local.js';
+import { isSafeId, readLocal, workdirFor, workdirPath } from './local.js';
 import { appendEvents, ensureStore, eventsDir, readEvents } from './log.js';
 import { repoNamespace } from './paths.js';
 import { replayUnit } from './replay.js';
@@ -54,18 +54,20 @@ function replayed(root, ns, id) {
 }
 /**
  * Load a unit: read its events in history order, replay them, overlay local
- * data (worktree), and materialize shared docs into the working directory.
- * Null when the unit has no events or no unit.created. `ns` defaults to the cwd's namespace.
+ * data (worktree), and (unless `materialize: false`) materialize shared docs
+ * into the working directory. Null when the unit has no events or no unit.created.
  */
-export function loadUnit(ctx, id, ns = namespaceFor(ctx.cwd)) {
+export function loadUnit(ctx, id, opts = {}) {
     if (!isSafeId(id) || !hasStore(ctx.vault))
         return null;
+    const ns = opts.ns ?? namespaceFor(ctx.cwd);
     const { events, state, skipped } = replayed(ctx.vault, ns, id);
     if (events.length === 0 || state === null)
         return null;
-    const dir = workdirFor(ctx.env, ns, id);
+    const write = opts.materialize ?? true;
+    const dir = write ? workdirFor(ctx.env, ns, id) : workdirPath(ctx.env, ns, id);
     const withLocal = { ...state, worktree: readLocal(dir, ctx.env).worktree };
-    const { rejected, keptLocal } = materialize(ctx.vault, dir, withLocal);
+    const { rejected, keptLocal } = write ? materialize(ctx.vault, dir, withLocal) : { rejected: [], keptLocal: [] };
     const loaded = { id, dir, state: withLocal, ns };
     if (skipped.length || rejected.length || keptLocal.length)
         loaded.notes = { skipped, rejected, keptLocal };
@@ -140,7 +142,7 @@ export function record(ctx, unit, drafts, opts = {}) {
     const docs = captureDocs(ctx.vault, unit.dir, state);
     if (commitUnit(ctx, unit.ns, unit.id, drafts, docs, opts.message))
         markCaptured(unit.dir, docs);
-    const loaded = loadUnit(ctx, unit.id, unit.ns);
+    const loaded = loadUnit(ctx, unit.id, { ns: unit.ns });
     if (!loaded)
         throw new Error(`unit "${unit.id}" could not be reloaded from ${unit.ns}`);
     return loaded;
@@ -155,7 +157,7 @@ export function createUnit(ctx, ns, id, created, source) {
     }
     const docs = source === null ? [] : [{ name: 'source.md', content: source }];
     commitUnit(ctx, ns, id, [{ type: 'unit.created', data: created }], docs, `unit: create ${id}`);
-    const loaded = loadUnit(ctx, id, ns);
+    const loaded = loadUnit(ctx, id, { ns });
     if (!loaded)
         throw new Error(`unit "${id}" could not be loaded after creation in ${ns}`);
     return loaded;

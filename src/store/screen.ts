@@ -48,14 +48,38 @@ export function screenOutgoing(items: ScreenItem[]): ScreenResult {
   return findings.length ? { ok: false, findings } : { ok: true };
 }
 
-/** Screen items for every string leaf of an event's data, so key words and tokens only pair within one value. */
+/** A short identifier-like string (a key name or a `field`/`name` value), never prose. */
+const IDENT = /^[A-Za-z0-9_.-]{1,40}$/;
+/** An identifier that names a credential (`api_key`, `db.password`, `token`). */
+const KEY_NAME = /(api[_-]?key|secret|token|password|passwd|pwd|credential|(?:^|[_.-])key(?:$|[_.-]))/i;
+
+/**
+ * Screen items for an event's data: every string leaf (and object key) on its
+ * own, so key words and tokens in unrelated fields don't pair up; plus each
+ * value joined to its parent key (`token: <value>`) and to any credential-named
+ * sibling value (the `{field: 'api_key', value: ...}` pattern), so a secret
+ * stored under a key-word name is still caught.
+ */
 export function dataItems(where: string, data: unknown): ScreenItem[] {
   const out: ScreenItem[] = [];
-  const walk = (v: unknown, at: string): void => {
-    if (typeof v === 'string') out.push({ where: at, text: v, kind: 'data' });
-    else if (Array.isArray(v)) v.forEach((x, i) => walk(x, `${at}[${i}]`));
-    else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) { walk(k, `${at}.${k} (key)`); walk(x, `${at}.${k}`); }
+  const add = (at: string, text: string): void => { out.push({ where: at, text, kind: 'data' }); };
+  const walk = (v: unknown, at: string, key: string | null): void => {
+    if (typeof v === 'string') {
+      add(at, v);
+      if (key !== null && IDENT.test(key)) add(at, `${key}: ${v}`);
+    } else if (Array.isArray(v)) {
+      v.forEach((x, i) => walk(x, `${at}[${i}]`, key));
+    } else if (v && typeof v === 'object') {
+      const entries = Object.entries(v);
+      const names = entries.filter(([, x]) => typeof x === 'string' && IDENT.test(x) && KEY_NAME.test(x));
+      for (const [k, x] of entries) {
+        add(`${at}.${k} (key)`, k);
+        walk(x, `${at}.${k}`, k);
+        if (typeof x !== 'string') continue;
+        for (const [nk, name] of names) if (nk !== k) add(`${at}.${k}`, `${name as string}: ${x}`);
+      }
+    }
   };
-  walk(data, `${where} data`);
+  walk(data, `${where} data`, null);
   return out;
 }

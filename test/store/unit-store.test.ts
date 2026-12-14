@@ -129,6 +129,18 @@ describe('unit store', () => {
     expect(loadUnit(ctx, 'SIT-42')!.state.worktree).toBe(path.join(ctx.env.HARNESS_HOME!, 'wt/sit-42'));
   });
 
+  it('loadUnit with materialize:false writes nothing', () => {
+    const { ctx, u } = setup();
+    fs.rmSync(u.dir, { recursive: true, force: true });
+    const head = runGit(['rev-parse', 'HEAD'], ctx.vault);
+    const ro = loadUnit(ctx, 'SIT-42', { materialize: false })!;
+    expect(ro.state.id).toBe('SIT-42');
+    expect(ro.dir).toBe(u.dir);
+    expect(fs.existsSync(u.dir)).toBe(false);
+    expect(runGit(['rev-parse', 'HEAD'], ctx.vault)).toBe(head);
+    expect(runGit(['status', '--porcelain'], ctx.vault)).toBe('');
+  });
+
   it('actorOf prefers ctx.actor', () => {
     expect(actorOf(makeCtx()).agent).toBe('test-agent');
   });

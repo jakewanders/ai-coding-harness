@@ -5,7 +5,7 @@ import { gitRoot, remoteUrl } from '../git/exec.js';
 import type { ToolContext } from '../registry/tools.js';
 import { resolveActor, type Actor } from '../team/identity.js';
 import { EventSchema, newEventId, type EventData, type EventDraft, type HarnessEvent } from './events.js';
-import { isSafeId, readLocal, workdirFor } from './local.js';
+import { isSafeId, readLocal, workdirFor, workdirPath } from './local.js';
 import { appendEvents, ensureStore, eventsDir, readEvents } from './log.js';
 import { repoNamespace } from './paths.js';
 import { replayUnit } from './replay.js';
@@ -80,18 +80,27 @@ function replayed(root: string, ns: string, id: string) {
   };
 }
 
+export interface LoadOptions {
+  /** Copy shared docs into the working directory (default true). False is read-only: replay and local overlay only. */
+  materialize?: boolean;
+  /** Namespace; defaults to the cwd's. */
+  ns?: string;
+}
+
 /**
  * Load a unit: read its events in history order, replay them, overlay local
- * data (worktree), and materialize shared docs into the working directory.
- * Null when the unit has no events or no unit.created. `ns` defaults to the cwd's namespace.
+ * data (worktree), and (unless `materialize: false`) materialize shared docs
+ * into the working directory. Null when the unit has no events or no unit.created.
  */
-export function loadUnit(ctx: ToolContext, id: string, ns: string = namespaceFor(ctx.cwd)): LoadedUnit | null {
+export function loadUnit(ctx: ToolContext, id: string, opts: LoadOptions = {}): LoadedUnit | null {
   if (!isSafeId(id) || !hasStore(ctx.vault)) return null;
+  const ns = opts.ns ?? namespaceFor(ctx.cwd);
   const { events, state, skipped } = replayed(ctx.vault, ns, id);
   if (events.length === 0 || state === null) return null;
-  const dir = workdirFor(ctx.env, ns, id);
+  const write = opts.materialize ?? true;
+  const dir = write ? workdirFor(ctx.env, ns, id) : workdirPath(ctx.env, ns, id);
   const withLocal: UnitState = { ...state, worktree: readLocal(dir, ctx.env).worktree };
-  const { rejected, keptLocal } = materialize(ctx.vault, dir, withLocal);
+  const { rejected, keptLocal } = write ? materialize(ctx.vault, dir, withLocal) : { rejected: [], keptLocal: [] };
   const loaded: LoadedUnit = { id, dir, state: withLocal, ns };
   if (skipped.length || rejected.length || keptLocal.length) loaded.notes = { skipped, rejected, keptLocal };
   return loaded;
@@ -178,7 +187,7 @@ export function record(
   if (!state) throw new Error(`unit "${unit.id}" not found in ${unit.ns}`);
   const docs = captureDocs(ctx.vault, unit.dir, state);
   if (commitUnit(ctx, unit.ns, unit.id, drafts, docs, opts.message)) markCaptured(unit.dir, docs);
-  const loaded = loadUnit(ctx, unit.id, unit.ns);
+  const loaded = loadUnit(ctx, unit.id, { ns: unit.ns });
   if (!loaded) throw new Error(`unit "${unit.id}" could not be reloaded from ${unit.ns}`);
   return loaded;
 }
@@ -198,7 +207,7 @@ export function createUnit(
   }
   const docs = source === null ? [] : [{ name: 'source.md', content: source }];
   commitUnit(ctx, ns, id, [{ type: 'unit.created', data: created }], docs, `unit: create ${id}`);
-  const loaded = loadUnit(ctx, id, ns);
+  const loaded = loadUnit(ctx, id, { ns });
   if (!loaded) throw new Error(`unit "${id}" could not be loaded after creation in ${ns}`);
   return loaded;
 }

@@ -21,5 +21,11 @@ export declare class ScreenError extends Error {
  * rule, never the matched text. The event actor is not screened.
  */
 export declare function screenOutgoing(items: ScreenItem[]): ScreenResult;
-/** Screen items for every string leaf of an event's data, so key words and tokens only pair within one value. */
+/**
+ * Screen items for an event's data: every string leaf (and object key) on its
+ * own, so key words and tokens in unrelated fields don't pair up; plus each
+ * value joined to its parent key (`token: <value>`) and to any credential-named
+ * sibling value (the `{field: 'api_key', value: ...}` pattern), so a secret
+ * stored under a key-word name is still caught.
+ */
 export declare function dataItems(where: string, data: unknown): ScreenItem[];

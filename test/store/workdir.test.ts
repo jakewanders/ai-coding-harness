@@ -190,3 +190,40 @@ describe('workdir', () => {
     expect(localRoot({ HARNESS_HOME: '/h' })).toBe('/h/.harness/local');
   });
 });
+
+describe('workdir writes', () => {
+  const past = new Date('2020-01-01T00:00:00Z');
+
+  it('materialize writes nothing when nothing changed', () => {
+    const { store, state, workdir } = setup({ 'requirement.md': 'req' }, ['2026-01-01 a']);
+    materialize(store, workdir, state);
+    const files = ['requirement.md', '.materialized.json', 'history.md'].map((f) => path.join(workdir, f));
+    for (const f of files) fs.utimesSync(f, past, past);
+    const r = materialize(store, workdir, state);
+    expect(r.written).toEqual([]);
+    for (const f of files) expect(fs.statSync(f).mtime.getTime()).toBe(past.getTime());
+    expect(fs.readdirSync(workdir).filter((f) => f.includes('.tmp'))).toEqual([]);
+  });
+
+  it('markCaptured merges with a manifest written in between', () => {
+    const { store, state, workdir } = setup({ 'requirement.md': 'req' });
+    materialize(store, workdir, state);
+    fs.writeFileSync(path.join(workdir, 'plan.md'), 'plan');
+    const docs = captureDocs(store, workdir, state);
+    // Another process updates the manifest after our capture, before our markCaptured.
+    const file = path.join(workdir, '.materialized.json');
+    const other = { ...JSON.parse(fs.readFileSync(file, 'utf8')), 'digest.md': 'abc' };
+    fs.writeFileSync(file, JSON.stringify(other));
+    markCaptured(workdir, docs);
+    const m = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, string>;
+    expect(Object.keys(m).sort()).toEqual(['digest.md', 'plan.md', 'requirement.md']);
+  });
+
+  it('materialize keeps manifest entries written after it started', () => {
+    const { store, state, workdir } = setup({ 'requirement.md': 'req' });
+    const file = path.join(workdir, '.materialized.json');
+    fs.writeFileSync(file, JSON.stringify({ 'plan.md': 'abc' }));
+    materialize(store, workdir, state);
+    expect(Object.keys(JSON.parse(fs.readFileSync(file, 'utf8'))).sort()).toEqual(['plan.md', 'requirement.md']);
+  });
+});

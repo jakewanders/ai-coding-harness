@@ -9,13 +9,18 @@ export function isSafeId(id: string): boolean {
   return Boolean(id) && id !== '.' && id !== '..' && !/[/\\\0]/.test(id);
 }
 
-/** Local working directory for a unit; creates reviews/, runs/ and drafts/. */
-export function workdirFor(env: NodeJS.ProcessEnv, ns: string, id: string): string {
+/** Path of a unit's local working directory, validated but not created. */
+export function workdirPath(env: NodeJS.ProcessEnv, ns: string, id: string): string {
   const bad = (v: string) => new Error(`invalid workdir segment: ${JSON.stringify(v)}`);
   if (!isSafeId(id)) throw bad(id);
   if (!ns || ns.includes('\0') || ns.includes('\\')) throw bad(ns);
   if (ns.split('/').some((seg) => seg === '' || seg === '.' || seg === '..')) throw bad(ns);
-  const dir = path.join(localRoot(env), ns, id);
+  return path.join(localRoot(env), ns, id);
+}
+
+/** Local working directory for a unit; creates reviews/, runs/ and drafts/. */
+export function workdirFor(env: NodeJS.ProcessEnv, ns: string, id: string): string {
+  const dir = workdirPath(env, ns, id);
   for (const sub of ['reviews', 'runs', 'drafts']) fs.mkdirSync(path.join(dir, sub), { recursive: true });
   return dir;
 }

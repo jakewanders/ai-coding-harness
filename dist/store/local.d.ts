@@ -2,6 +2,8 @@ import { localRoot } from './paths.js';
 export { localRoot };
 /** A unit or ledger id usable as one path segment: non-empty, not `.`/`..`, no slash, backslash or NUL. */
 export declare function isSafeId(id: string): boolean;
+/** Path of a unit's local working directory, validated but not created. */
+export declare function workdirPath(env: NodeJS.ProcessEnv, ns: string, id: string): string;
 /** Local working directory for a unit; creates reviews/, runs/ and drafts/. */
 export declare function workdirFor(env: NodeJS.ProcessEnv, ns: string, id: string): string;
 export interface LocalData {

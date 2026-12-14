@@ -37,8 +37,29 @@ function readManifest(workdir) {
         return {};
     }
 }
-function writeManifest(workdir, m) {
-    fs.writeFileSync(path.join(workdir, MANIFEST), JSON.stringify(m, null, 2) + '\n');
+/** Write `file` only when its content differs, via a temp file and rename so readers never see a partial file. */
+function writeIfChanged(file, content) {
+    try {
+        if (fs.readFileSync(file, 'utf8') === content)
+            return;
+    }
+    catch {
+        // missing: write it
+    }
+    const tmp = `${file}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+    fs.writeFileSync(tmp, content);
+    try {
+        fs.renameSync(tmp, file);
+    }
+    catch (e) {
+        fs.rmSync(tmp, { force: true });
+        throw e;
+    }
+}
+/** Merge `patch` into the manifest as it is on disk right now, and write it if that changes anything. */
+function updateManifest(workdir, patch) {
+    const merged = { ...readManifest(workdir), ...patch };
+    writeIfChanged(path.join(workdir, MANIFEST), JSON.stringify(merged, null, 2) + '\n');
 }
 /**
  * Copy the latest version of each shared doc into the workdir, never
@@ -47,6 +68,7 @@ function writeManifest(workdir, m) {
 export function materialize(storeRoot, workdir, state) {
     fs.mkdirSync(workdir, { recursive: true });
     const manifest = readManifest(workdir);
+    const patch = {};
     const written = [];
     const keptLocal = [];
     const rejected = [];
@@ -81,22 +103,26 @@ export function materialize(storeRoot, workdir, state) {
             if (local !== manifest[name]) {
                 // Locally edited since last sync; keep it unless it already matches the store.
                 if (local === sha(fs.readFileSync(src)))
-                    manifest[name] = local;
+                    patch[name] = local;
                 else
                     keptLocal.push(name);
                 continue;
             }
         }
         const content = fs.readFileSync(src);
+        const hash = sha(content);
+        if (manifest[name] === hash && fs.existsSync(dest))
+            continue; // already current
         fs.mkdirSync(path.dirname(dest), { recursive: true });
-        fs.writeFileSync(dest, content);
-        manifest[name] = sha(content);
+        writeIfChanged(dest, content.toString('utf8'));
+        patch[name] = hash;
         written.push(name);
     }
-    writeManifest(workdir, manifest);
+    if (Object.keys(patch).length)
+        updateManifest(workdir, patch);
     const lines = (state.history ?? []).map((h) => `- ${h}\n`).join('');
     if (!isSymlink(path.join(workdir, 'history.md')))
-        fs.writeFileSync(path.join(workdir, 'history.md'), lines);
+        writeIfChanged(path.join(workdir, 'history.md'), lines);
     return { written, keptLocal, rejected };
 }
 function sharedNamesIn(workdir) {
@@ -133,8 +159,8 @@ export function captureDocs(_storeRoot, workdir, _state) {
 }
 /** Record that these docs were committed, so captureDocs stops returning them. */
 export function markCaptured(workdir, docs) {
-    const manifest = readManifest(workdir);
-    for (const d of docs)
-        manifest[d.name] = sha(d.content);
-    writeManifest(workdir, manifest);
+    if (docs.length === 0)
+        return;
+    // Re-read at write time and merge, so entries another writer added since our capture survive.
+    updateManifest(workdir, Object.fromEntries(docs.map((d) => [d.name, sha(d.content)])));
 }

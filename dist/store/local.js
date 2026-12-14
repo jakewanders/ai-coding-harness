@@ -6,8 +6,8 @@ export { localRoot };
 export function isSafeId(id) {
     return Boolean(id) && id !== '.' && id !== '..' && !/[/\\\0]/.test(id);
 }
-/** Local working directory for a unit; creates reviews/, runs/ and drafts/. */
-export function workdirFor(env, ns, id) {
+/** Path of a unit's local working directory, validated but not created. */
+export function workdirPath(env, ns, id) {
     const bad = (v) => new Error(`invalid workdir segment: ${JSON.stringify(v)}`);
     if (!isSafeId(id))
         throw bad(id);
@@ -15,7 +15,11 @@ export function workdirFor(env, ns, id) {
         throw bad(ns);
     if (ns.split('/').some((seg) => seg === '' || seg === '.' || seg === '..'))
         throw bad(ns);
-    const dir = path.join(localRoot(env), ns, id);
+    return path.join(localRoot(env), ns, id);
+}
+/** Local working directory for a unit; creates reviews/, runs/ and drafts/. */
+export function workdirFor(env, ns, id) {
+    const dir = workdirPath(env, ns, id);
     for (const sub of ['reviews', 'runs', 'drafts'])
         fs.mkdirSync(path.join(dir, sub), { recursive: true });
     return dir;
