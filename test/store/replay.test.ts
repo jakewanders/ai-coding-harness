@@ -45,6 +45,7 @@ describe('replayUnit', () => {
     const { state } = replayUnit([created(), created({ actor: bob })]);
     expect(state?.claim).toMatchObject({ email: 'bob@example.com', name: 'Bob', agent: 's2', acknowledged: [], takeover_of: null });
     expect(state?.created_by?.email).toBe('ada@example.com');
+    expect(state).toMatchObject({ stage: 'define', mode: 'standard', kind: 'feature', source: { kind: 'text', ref: null, pinned: false } });
   });
 
   it('claim.taken and claim.released set and clear claim', () => {
@@ -65,6 +66,7 @@ describe('replayUnit', () => {
     const b = adv('review', { at: '2026-12-14T10:10:00.000Z' });
     const { state } = replayUnit([created({ at: '2026-12-14T10:00:00.000Z' }), a, b]);
     expect(state?.timers).toEqual([
+      { stage: 'define', started_at: '2026-12-14T10:00:00.000Z', ended_at: a.at, idle_gaps_ms: 0 },
       { stage: 'build', started_at: a.at, ended_at: b.at, idle_gaps_ms: 0 },
       { stage: 'review', started_at: b.at, ended_at: null, idle_gaps_ms: 0 },
     ]);
@@ -149,6 +151,34 @@ describe('replayUnit', () => {
     const late = adv('build', { at: '2026-12-14T10:30:00.000Z' });
     const early = adv('review', { at: '2026-12-14T10:01:00.000Z' });
     expect(replayUnit([created(), late, early]).state?.stage).toBe('review');
+  });
+
+  it('mutating replayed state does not affect a second replay', () => {
+    const th = { id: 't', author: 'a', body: 'b', resolved: false };
+    const events = [
+      created(),
+      ev('claim.taken', { acknowledged: ['x'], takeover_of: null }),
+      ev('evidence.recorded', { record: { kind: 'self_critique', cycle: 0, recorded_at: 'a', payload: { k: [1] } } }),
+      prRec(),
+      ev('pr.threads', { threads: [th] }),
+      ev('field.set', { field: 'siblings', value: ['U-2'] }),
+      report('build', 0),
+      ev('run.recorded', { run: { id: 'r', command: 'c', exit: 0, summary: 's', log: 'l', started_at: 'a', ended_at: 'b' } }),
+    ];
+    const first = replayUnit(events).state!;
+    first.pr!.threads[0]!.body = 'mutated';
+    first.pr!.threads.push(th);
+    (first.evidence[0]!.payload as { k: number[] }).k.push(2);
+    first.claim!.acknowledged.push('y');
+    first.siblings!.push('U-3');
+    first.reports!.build![0]!.questions.push('q');
+    first.runs[0]!.summary = 'mutated';
+    first.timers.push({ stage: 'pr', started_at: 'z', ended_at: null, idle_gaps_ms: 0 });
+    expect(replayUnit(events).state).toEqual(replayUnit(events.map((e) => structuredClone(e))).state);
+    const second = replayUnit(events).state!;
+    expect(second.pr!.threads).toEqual([th]);
+    expect(second.claim!.acknowledged).toEqual(['x']);
+    expect((second.evidence[0]!.payload as { k: number[] }).k).toEqual([1]);
   });
 
   it('replay is deterministic', () => {

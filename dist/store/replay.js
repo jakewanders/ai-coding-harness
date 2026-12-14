@@ -2,14 +2,17 @@ import { EVENT_DATA_SCHEMAS, EVENT_TYPES, EVENT_SCHEMA } from './events.js';
 import { createState } from './state.js';
 import { applyTransition } from './transition.js';
 const LEDGER_TYPES = ['ledger.added', 'ledger.updated'];
-/** Check the envelope version, type and data shape; returns a skip reason or null. */
-function problem(ev) {
+/** Validate the envelope, type and data. Returns a deep copy of the event, or a skip reason. */
+function validate(ev) {
     if (ev.schema !== EVENT_SCHEMA)
-        return `unsupported schema ${String(ev.schema)}`;
+        return { reason: `unsupported schema ${String(ev.schema)}` };
     if (!EVENT_TYPES.includes(ev.type))
-        return `unknown type ${String(ev.type)}`;
+        return { reason: `unknown type ${String(ev.type)}` };
     const parsed = EVENT_DATA_SCHEMAS[ev.type].safeParse(ev.data);
-    return parsed.success ? null : `malformed ${ev.type} data`;
+    if (!parsed.success)
+        return { reason: `malformed ${ev.type} data` };
+    // structuredClone also detaches z.unknown() fields (evidence payload), which zod passes through by reference.
+    return { ev: { ...ev, data: structuredClone(parsed.data) } };
 }
 function data(ev) {
     return ev.data;
@@ -85,12 +88,13 @@ function step(state, ev) {
 export function replayUnit(events) {
     const skipped = [];
     let state = null;
-    for (const ev of events) {
-        const bad = problem(ev);
-        if (bad) {
-            skipped.push({ id: ev.id, reason: bad });
+    for (const raw of events) {
+        const v = validate(raw);
+        if ('reason' in v) {
+            skipped.push({ id: raw.id, reason: v.reason });
             continue;
         }
+        const ev = v.ev;
         if (LEDGER_TYPES.includes(ev.type)) {
             skipped.push({ id: ev.id, reason: 'ledger event in unit stream' });
             continue;
@@ -111,6 +115,7 @@ export function replayUnit(events) {
                 history: [],
                 docs: {},
                 created_by: { email: ev.actor.email, name: ev.actor.name },
+                timers: [{ stage: 'define', started_at: ev.at, ended_at: null, idle_gaps_ms: 0 }],
             };
         }
         else {
