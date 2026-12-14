@@ -31,9 +31,35 @@ function credentialRule(line: string): string | null {
   return null;
 }
 
+const EMAIL_ALL = new RegExp(EMAIL.source, 'g');
+
+/** Replace every email-shaped substring with `<email>`. */
+export function redactEmails(text: string): string {
+  return text.replace(EMAIL_ALL, '<email>');
+}
+
+function redactValue(v: unknown): unknown {
+  if (typeof v === 'string') return redactEmails(v);
+  if (Array.isArray(v)) return v.map(redactValue);
+  if (v && typeof v === 'object') {
+    return Object.fromEntries(Object.entries(v as Record<string, unknown>).map(([k, x]) => [redactEmails(k), redactValue(x)]));
+  }
+  return v;
+}
+
+/**
+ * R18: email addresses in event data are redacted to `<email>` (every string
+ * leaf and object key), not refused. Returns new drafts; the input is not
+ * changed. Docs are not touched (emails are allowed there), and credentials
+ * are left for screenOutgoing to refuse.
+ */
+export function redactOutgoing<T extends { data: unknown }>(drafts: T[]): T[] {
+  return drafts.map((d) => ({ ...d, data: redactValue(d.data) }));
+}
+
 /**
  * Screen text bound for the team store (§7.8). Credentials block everywhere;
- * email addresses block in event data only. Findings name the item and the
+ * email addresses block in event data only (record redacts them first, R18). Findings name the item and the
  * rule, never the matched text. The event actor is not screened.
  */
 export function screenOutgoing(items: ScreenItem[]): ScreenResult {

@@ -82,6 +82,17 @@ describe('pullreq record, threads, get', () => {
   });
 });
 
+describe('pullreq threads and the outgoing screen', () => {
+  it('a pr thread body email is redacted', async () => {
+    const ctx = makeCtx({ cwd: makeRepo({ 'README.md': 'x' }) });
+    await dispatch(unitTool, { action: 'start', source: 'ticket', ref: 'PR-9' }, ctx);
+    await dispatch(pullreqTool, { action: 'record', id: 'PR-9', url: 'https://example.test/o/n/pull/9', base: 'main', head: 'PR-9' }, ctx);
+    const r = await dispatch(pullreqTool, { action: 'threads', id: 'PR-9', threads: [{ id: 't1', author: 'rev', body: 'ping bob@acme.io about this', resolved: false }] }, ctx);
+    expect(r.envelope.ok).toBe(true);
+    expect(stateOf(ctx, 'PR-9').pr!.threads[0]!.body).toBe('ping <email> about this');
+  });
+});
+
 describe('worklog', () => {
   const t = (stage: TimerRecord['stage'], start: string, end: string | null, idle = 0): TimerRecord => ({ stage, started_at: start, ended_at: end, idle_gaps_ms: idle });
 

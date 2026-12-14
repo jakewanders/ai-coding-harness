@@ -11,6 +11,7 @@ import { resolveGates, transitionAllowed, type ResolvedGate } from '../registry/
 import { nextStageFor } from '../registry/stages.js';
 import { vaultRoot } from '../store/paths.js';
 import type { StageName } from '../store/state.js';
+import { readSharedDoc } from '../store/workdir.js';
 import type { HookPayload } from './adapter.js';
 import { KEY_ASSIGNMENT, KEY_WORDS, LONG_TOKEN, PEM } from './credentials.js';
 import { resolveUnitRecord, type ResolvedUnit } from './resolve-unit.js';
@@ -76,7 +77,7 @@ function modeFor(ctx: Ctx) {
 
 async function gatesFor(ctx: Ctx, stage: StageName): Promise<ResolvedGate[]> {
   const unit = ctx.unit!;
-  return resolveGates(stage, { state: unit.state, config: ctx.config.config, unitDir: unit.dir, worktree: unit.state.worktree, cwd: ctx.payload.cwd, vault: ctx.vault }, modeFor(ctx));
+  return resolveGates(stage, { state: unit.state, config: ctx.config.config, unitDir: unit.dir, worktree: unit.state.worktree, cwd: ctx.payload.cwd, vault: ctx.vault, readDoc: (name) => readSharedDoc(ctx.vault, unit.state, name) }, modeFor(ctx));
 }
 
 function gateLines(gates: ResolvedGate[]): string[] {

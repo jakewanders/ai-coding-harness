@@ -10,7 +10,7 @@ import { homeRelative } from '../store/paths.js';
 import { loadUnit, note, record } from '../store/units.js';
 export const DEFAULT_TIMEOUT_MS = 10 * 60 * 1000;
 export const SUMMARY_LINES = 20;
-/** Longest run summary stored in the team store; the full log stays local. */
+/** Longest run summary stored in the team store (its last characters); the full log stays local. */
 export const STORED_SUMMARY_CHARS = 300;
 /** A recorded run's log file, resolved inside the unit's working directory; null if it points outside. */
 function localLog(unit, log) {
@@ -102,7 +102,7 @@ export const execTool = defineTool({
                 fs.writeFileSync(logAbs, logLines.join('\n') + '\n');
                 const log = homeRelative(logAbs);
                 const run = {
-                    id, command: command, exit: out.exit, summary: summary.slice(0, STORED_SUMMARY_CHARS),
+                    id, command: command, exit: out.exit, summary: summary.slice(-STORED_SUMMARY_CHARS),
                     log: path.posix.join('runs', `${id}.log`), started_at: started.toISOString(), ended_at: ended.toISOString(), cycle: unit.state.cycle,
                 };
                 record(ctx, unit, [{ type: 'run.recorded', data: { run } }, note(`run ${id}: ${command} -> exit ${out.exit}${out.timedOut ? ' (timed out)' : ''}`)]);

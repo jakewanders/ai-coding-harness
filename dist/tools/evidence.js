@@ -7,6 +7,7 @@ import { resolveGates } from '../registry/gates.js';
 import { isCoreStage, CORE_ORDER } from '../registry/stages.js';
 import { action, defineTool, fail, result } from '../registry/tools.js';
 import { loadUnit, note, record, withDocs } from '../store/units.js';
+import { readSharedDoc } from '../store/workdir.js';
 import { requiredColumns } from '../review/columns.js';
 import { latestPerColumn, synthesize } from '../review/synthesize.js';
 function withUnit(ctx, id, fn) {
@@ -26,7 +27,7 @@ export function modeFor(unit, ctx) {
     }
 }
 export async function gatesForUnit(unit, ctx, stage) {
-    return resolveGates(stage, { state: unit.state, config: ctx.config.config, unitDir: unit.dir, worktree: unit.state.worktree, cwd: ctx.cwd, vault: ctx.vault }, modeFor(unit, ctx));
+    return resolveGates(stage, { state: unit.state, config: ctx.config.config, unitDir: unit.dir, worktree: unit.state.worktree, cwd: ctx.cwd, vault: ctx.vault, readDoc: (name) => readSharedDoc(ctx.vault, unit.state, name) }, modeFor(unit, ctx));
 }
 function gateLine(g) {
     return `- ${g.id} [${g.severity}] ${g.status}${g.remedy ? ` — ${g.remedy}` : ''}${g.demoted_by ? ` (demoted by ${g.demoted_by})` : ''}`;

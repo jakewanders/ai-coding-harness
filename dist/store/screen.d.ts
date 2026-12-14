@@ -17,9 +17,20 @@ export declare class ScreenError extends Error {
     readonly findings: string[];
     constructor(findings: string[]);
 }
+/** Replace every email-shaped substring with `<email>`. */
+export declare function redactEmails(text: string): string;
+/**
+ * R18: email addresses in event data are redacted to `<email>` (every string
+ * leaf and object key), not refused. Returns new drafts; the input is not
+ * changed. Docs are not touched (emails are allowed there), and credentials
+ * are left for screenOutgoing to refuse.
+ */
+export declare function redactOutgoing<T extends {
+    data: unknown;
+}>(drafts: T[]): T[];
 /**
  * Screen text bound for the team store (§7.8). Credentials block everywhere;
- * email addresses block in event data only. Findings name the item and the
+ * email addresses block in event data only (record redacts them first, R18). Findings name the item and the
  * rule, never the matched text. The event actor is not screened.
  */
 export declare function screenOutgoing(items: ScreenItem[]): ScreenResult;

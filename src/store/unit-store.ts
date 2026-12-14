@@ -9,7 +9,7 @@ import { isSafeId, readLocal, workdirFor, workdirPath } from './local.js';
 import { appendEvents, ensureStore, eventsDir, readEvents } from './log.js';
 import { repoNamespace } from './paths.js';
 import { replayUnit } from './replay.js';
-import { ScreenError, dataItems, screenOutgoing, type ScreenItem } from './screen.js';
+import { ScreenError, dataItems, redactOutgoing, screenOutgoing, type ScreenItem } from './screen.js';
 import type { UnitState } from './state.js';
 import { captureDocs, markCaptured, materialize } from './workdir.js';
 
@@ -143,7 +143,7 @@ function commitUnit(
     return { ...d, eid, rel: path.posix.join(unitRel, 'docs', d.name, `${eid}${path.posix.extname(d.name)}`) };
   });
   const allDrafts: EventDraft[] = [
-    ...drafts,
+    ...redactOutgoing(drafts),
     ...docFiles.map((d) => ({ type: 'doc.written' as const, data: { name: d.name, file: d.rel } })),
   ];
   const events: HarnessEvent[] = allDrafts.map((d, i) => ({

@@ -8,6 +8,7 @@ import { dispatch } from '../../src/registry/tools.js';
 import { STAGES } from '../../src/registry/stages.js';
 import { namespaceFor, unitDirFor } from '../../src/store/units.js';
 import { readEvents, eventsDir } from '../../src/store/log.js';
+import { specTool } from '../../src/tools/spec.js';
 import { unitTool } from '../../src/tools/unit.js';
 import { makeCtx } from '../helpers/ctx.js';
 import { makeRepo } from '../helpers/git.js';
@@ -224,6 +225,9 @@ describe('unit advance into wrap_up', () => {
   async function unitAtPr(id: string) {
     const ctx = ctxInRepo();
     await dispatch(unitTool, { action: 'start', source: 'text', id, text: 'a' }, ctx);
+    // criteria_validated reads the store's requirement.md and fails closed without one.
+    await dispatch(specTool, { action: 'record', id, title: 'Thing', body: 'Do the thing.' }, ctx);
+    await dispatch(specTool, { action: 'criteria', id, set: ['It works'] }, ctx);
     moveTo(ctx, id, 'pr');
     seed(ctx, id, prGatesGreen.map(evidence));
     return { ctx };

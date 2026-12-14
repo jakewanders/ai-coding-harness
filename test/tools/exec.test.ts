@@ -10,7 +10,7 @@ import { execTool } from '../../src/tools/exec.js';
 import { unitTool } from '../../src/tools/unit.js';
 import { makeCtx } from '../helpers/ctx.js';
 import { run, seed, stateOf } from '../helpers/units.js';
-import { makeRepo } from '../helpers/git.js';
+import { makeRepo, runGit } from '../helpers/git.js';
 
 async function unitCtx(files: Record<string, string> = { 'README.md': 'x' }, id = 'ABC-1') {
   const ctx = makeCtx({ cwd: makeRepo(files) });
@@ -73,7 +73,7 @@ describe('exec run', () => {
     expect(runs).toHaveLength(1);
     const run = (runs[0]!.data as { run: { summary: string; log: string } }).run;
     expect(run.summary).toHaveLength(300);
-    expect(run.summary).toBe(data.summary.slice(0, 300));
+    expect(run.summary).toBe(data.summary.slice(-300));
     expect(run.log).toBe(`runs/${data.run}.log`);
     const logAbs = path.join(unitDirFor(ctx, 'ABC-1'), run.log);
     expect(fs.readFileSync(logAbs, 'utf8')).toContain('line-15-');
@@ -81,6 +81,37 @@ describe('exec run', () => {
     expect(fs.existsSync(path.join(ctx.vault, namespaceFor(ctx.cwd), 'units', 'ABC-1', 'runs'))).toBe(false);
     const logs = await dispatch(execTool, { action: 'logs', id: 'ABC-1', run: data.run }, ctx);
     expect(logs.text).toContain('line-15-');
+  });
+
+  it('long run output keeps its tail in the summary', async () => {
+    const ctx = await unitCtx();
+    const r = await dispatch(execTool, { action: 'run', id: 'ABC-1', command: 'for i in $(seq 1 15); do printf "line-%02d-%s\\n" $i $(printf "x%.0s" $(seq 1 40)); done' }, ctx);
+    const data = r.envelope.data as { summary: string };
+    const stored = stateOf(ctx, 'ABC-1').runs[0]!.summary;
+    expect(stored).toHaveLength(300);
+    expect(stored).toBe(data.summary.slice(-300));
+    expect(stored.endsWith('line-15-' + 'x'.repeat(40))).toBe(true);
+  });
+
+  it('exec run output with an email is recorded with <email>', async () => {
+    const ctx = await unitCtx();
+    const r = await dispatch(execTool, { action: 'run', id: 'ABC-1', command: 'echo "sent to jane.doe@acme.io ok"' }, ctx);
+    expect(r.envelope.ok).toBe(true);
+    const s = stateOf(ctx, 'ABC-1');
+    expect(s.runs[0]!.summary).toBe('sent to <email> ok');
+    expect(s.history!.at(-1)).toContain('<email>');
+    expect(s.history!.join('\n')).not.toContain('jane.doe');
+    expect(runGit(['log', '-p', '--all'], ctx.vault)).not.toContain('jane.doe@acme.io');
+    // The local log keeps the real output.
+    expect(fs.readFileSync(path.join(unitDirFor(ctx, 'ABC-1'), s.runs[0]!.log), 'utf8')).toContain('jane.doe@acme.io');
+  });
+
+  it('a credential in run output is still refused', async () => {
+    const ctx = await unitCtx();
+    const r = await dispatch(execTool, { action: 'run', id: 'ABC-1', command: 'echo "-----BEGIN RSA PRIVATE KEY-----"' }, ctx);
+    expect(r.envelope.ok).toBe(false);
+    expect(r.envelope.summary).toMatch(/private key/);
+    expect(stateOf(ctx, 'ABC-1').runs).toHaveLength(0);
   });
 
   it('exec logs refuses a recorded log path outside the working directory', async () => {

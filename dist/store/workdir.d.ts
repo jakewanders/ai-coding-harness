@@ -21,3 +21,9 @@ export declare function markCaptured(workdir: string, docs: Array<{
     name: string;
     content: string;
 }>): void;
+/**
+ * Read-only: the store's current version of shared doc `name` for a unit, as
+ * pinned by its doc.written events, or null when there is none or the pinned
+ * file is missing, a symlink out of the store, or not a regular file. Writes nothing.
+ */
+export declare function readSharedDoc(storeRoot: string, state: UnitState, name: string): string | null;

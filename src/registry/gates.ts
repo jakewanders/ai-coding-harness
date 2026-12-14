@@ -17,6 +17,13 @@ export interface GateContext {
   cwd?: string;
   /** Vault root, for gates that read repo-level records such as the ledger. */
   vault?: string;
+  /**
+   * The store's current version of a shared doc (requirement.md, reviews/cycle-N.json, ...),
+   * or null when none is recorded. Gates read docs only through this, never from unitDir,
+   * so an unmaterialized or locally edited working directory cannot change a verdict.
+   * Absent means no docs: gates that need one fail closed.
+   */
+  readDoc?: (name: string) => string | null;
 }
 
 export interface GateOutcome {

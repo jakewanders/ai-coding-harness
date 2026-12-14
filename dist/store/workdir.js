@@ -165,3 +165,25 @@ export function markCaptured(workdir, docs) {
     // Re-read at write time and merge, so entries another writer added since our capture survive.
     updateManifest(workdir, Object.fromEntries(docs.map((d) => [d.name, sha(d.content)])));
 }
+/**
+ * Read-only: the store's current version of shared doc `name` for a unit, as
+ * pinned by its doc.written events, or null when there is none or the pinned
+ * file is missing, a symlink out of the store, or not a regular file. Writes nothing.
+ */
+export function readSharedDoc(storeRoot, state, name) {
+    if (!isSharedDoc(name))
+        return null;
+    const rel = state.docs?.[name];
+    if (!rel)
+        return null;
+    try {
+        const realStore = fs.realpathSync(storeRoot);
+        const src = fs.realpathSync(path.join(storeRoot, rel));
+        if (!src.startsWith(realStore + path.sep) || !fs.statSync(src).isFile())
+            return null;
+        return fs.readFileSync(src, 'utf8');
+    }
+    catch {
+        return null;
+    }
+}

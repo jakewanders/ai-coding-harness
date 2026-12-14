@@ -111,6 +111,27 @@ describe('vcs worktree and branch', () => {
     }
   });
 
+  it('refused record leaves local.json unchanged', async () => {
+    const { repo, ctx } = await unitInRepo({ under: process.env.HARNESS_HOME! });
+    const dir = unitDirFor(ctx, 'VCS-1');
+    const localJson = path.join(dir, 'local.json');
+    // An uncaptured doc with a credential makes the next record refuse.
+    fs.writeFileSync(path.join(dir, 'plan.md'), '-----BEGIN RSA PRIVATE KEY-----\n');
+    const refused = await dispatch(vcsTool, { action: 'worktree', id: 'VCS-1' }, ctx);
+    expect(refused.envelope.ok).toBe(false);
+    expect(fs.existsSync(localJson)).toBe(false);
+    expect(stateOf(ctx, 'VCS-1').worktree).toBeNull();
+    // Now a clean worktree, then a refused cleanup keeps it recorded.
+    fs.rmSync(path.join(dir, 'plan.md'));
+    runGit(['worktree', 'remove', '--force', path.join(path.dirname(repo), `${path.basename(repo)}-VCS-1`)], repo);
+    expect((await dispatch(vcsTool, { action: 'worktree', id: 'VCS-1' }, ctx)).envelope.ok).toBe(true);
+    const before = fs.readFileSync(localJson, 'utf8');
+    fs.writeFileSync(path.join(dir, 'plan.md'), '-----BEGIN RSA PRIVATE KEY-----\n');
+    const cleanup = await dispatch(vcsTool, { action: 'cleanup', id: 'VCS-1' }, ctx);
+    expect(cleanup.envelope.ok).toBe(false);
+    expect(fs.readFileSync(localJson, 'utf8')).toBe(before);
+  });
+
   it('creates the branch in place when isolation is branch', async () => {
     const { repo, ctx } = await unitInRepo({ remote: false });
     const ns = stateOf(ctx, 'VCS-1').repo;

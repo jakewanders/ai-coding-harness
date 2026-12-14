@@ -14,6 +14,7 @@ import { branchNameFor } from '../store/ids.js';
 import { writeLocal } from '../store/local.js';
 import { homeRelative } from '../store/paths.js';
 import { loadUnit, note, record } from '../store/units.js';
+import { readSharedDoc } from '../store/workdir.js';
 function setBranch(value) {
     return { type: 'field.set', data: { field: 'branch', value } };
 }
@@ -120,8 +121,8 @@ export const vcsTool = defineTool({
                     const r = createOrCheckoutBranch(root, branch, base);
                     if (!r.ok)
                         return fail(`vcs worktree: ${r.error}`);
-                    writeLocal(unit.dir, { worktree: null }, ctx.env);
                     record(ctx, unit, [setBranch(branch), note(`branch isolation: ${branch} in place`)]);
+                    writeLocal(unit.dir, { worktree: null }, ctx.env);
                     return result(`Branch ${branch} ${r.created ? 'created' : 'checked out'} in place (isolation: branch).`, envelope(true, `branch ${branch} in place`, { id: unit.id, isolation, worktree: null, branch, created: r.created }));
                 }
                 const dir = unit.state.worktree ?? worktreePathFor(root, unit.id);
@@ -131,9 +132,10 @@ export const vcsTool = defineTool({
                 const r = addWorktree(root, dir, branch, base);
                 if (!r.ok)
                     return fail(`vcs worktree: ${r.error}`);
-                // The worktree path is local to this machine: it goes to local.json, never into the store.
-                writeLocal(unit.dir, { worktree: dir }, ctx.env);
+                // The worktree path is local to this machine: it goes to local.json, never into the store,
+                // and only once the record succeeded, so a refused write leaves local.json as it was.
                 record(ctx, unit, [setBranch(branch), note(`worktree created on ${branch}`)]);
+                writeLocal(unit.dir, { worktree: dir }, ctx.env);
                 return result(`Worktree created at ${homeRelative(dir)} on branch ${branch}.`, envelope(true, `worktree ${homeRelative(dir)}`, { id: unit.id, isolation, worktree: dir, branch, created: true }));
             }),
         }),
@@ -171,7 +173,7 @@ export const vcsTool = defineTool({
                         throw e;
                     mode = resolveMode('thorough', ctx.config.config);
                 }
-                const gates = await resolveGates('build', { state: unit.state, config: ctx.config.config, unitDir: unit.dir, worktree: unit.state.worktree, cwd: ctx.cwd, vault: ctx.vault }, mode);
+                const gates = await resolveGates('build', { state: unit.state, config: ctx.config.config, unitDir: unit.dir, worktree: unit.state.worktree, cwd: ctx.cwd, vault: ctx.vault, readDoc: (name) => readSharedDoc(ctx.vault, unit.state, name) }, mode);
                 const verdict = transitionAllowed(gates);
                 if (!verdict.ok) {
                     const lines = ['Commit refused: build-stage gates are failing.', ...verdict.blocking.map((g) => `- ${g.id}: ${g.remedy ?? 'no remedy given'}`)];
@@ -234,8 +236,8 @@ export const vcsTool = defineTool({
                         shared.push(notes.at(-1));
                     }
                 }
-                writeLocal(unit.dir, { worktree: null }, ctx.env);
                 record(ctx, unit, [...(branchDeleted ? [setBranch(null)] : []), note(`cleanup: ${shared.join('; ') || 'nothing to do'}`)]);
+                writeLocal(unit.dir, { worktree: null }, ctx.env);
                 return result(notes.join('\n') || 'Nothing to clean up.', envelope(true, 'cleanup done', { id: unit.id, worktree_removed: worktreeRemoved, branch_deleted: branchDeleted, notes }));
             }),
         }),

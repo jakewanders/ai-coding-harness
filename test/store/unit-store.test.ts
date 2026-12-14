@@ -105,9 +105,16 @@ describe('unit store', () => {
     expect(captureDocs(ctx.vault, u.dir, u.state).map((d) => d.name)).toEqual(['plan.md']);
   });
 
-  it('record refuses an email in event data', () => {
+  it('record redacts an email in event data instead of refusing it', () => {
     const { ctx, u } = setup();
-    expect(() => record(ctx, u, [{ type: 'history.note', data: { text: 'asked bob@acme.io' } }])).toThrow(ScreenError);
+    const after = record(ctx, u, [{ type: 'answers.recorded', data: { answers: { 'Ask bob@acme.io?': 'mail jane.doe@acme.io' } } }, { type: 'history.note', data: { text: 'asked bob@acme.io' } }]);
+    expect(after.state.history!.at(-1)).toMatch(/asked <email>$/);
+    expect(after.state.answers).toEqual({ 'Ask <email>?': 'mail <email>' });
+  });
+
+  it('record still refuses a credential in event data', () => {
+    const { ctx, u } = setup();
+    expect(() => record(ctx, u, [{ type: 'history.note', data: { text: '-----BEGIN RSA PRIVATE KEY-----' } }])).toThrow(ScreenError);
   });
 
   it('record leaves docs uncaptured when the commit fails', () => {

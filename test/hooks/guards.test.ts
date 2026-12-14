@@ -6,10 +6,12 @@ import { runPreBash, runStop, type GuardDeps } from '../../src/hooks/guards.js';
 import { resolveUnit } from '../../src/hooks/resolve-unit.js';
 import { dispatch } from '../../src/registry/tools.js';
 import { unitDirFor } from '../../src/store/units.js';
+import { specTool } from '../../src/tools/spec.js';
 import { unitTool } from '../../src/tools/unit.js';
 import { makeCtx } from '../helpers/ctx.js';
 import { evidence, moveTo, run, seed } from '../helpers/units.js';
 import { makeRepo, runGit } from '../helpers/git.js';
+import { makeTmpDir } from '../helpers/tmp.js';
 
 function deps(over: Partial<GuardDeps> = {}): GuardDeps {
   return { env: { ...process.env }, now: () => new Date('2026-09-04T12:00:00.000Z'), ...over };
@@ -155,6 +157,28 @@ describe('commit_gate and pr_gate', () => {
       expect(r.guards.find((g) => g.id === 'pr_gate')?.outcome, cmd).toBe('block');
       expect(r.messages.join('\n'), cmd).toMatch(/challenge_passed|criteria_validated|claims_audited/);
     }
+  });
+});
+
+describe('hook gates read the store', () => {
+  it("pr_gate in a hook evaluates against the store's requirement.md without a materialized workdir, and writes no files", async () => {
+    const { repo, ctx } = await repoWithUnit();
+    await dispatch(specTool, { action: 'record', id: 'ABC-1', title: 'Export', body: 'Add export.' }, ctx);
+    await dispatch(specTool, { action: 'criteria', id: 'ABC-1', set: ['Button visible', 'CSV downloads'] }, ctx);
+    moveTo(ctx, 'ABC-1', 'pr');
+    const at = '2026-09-04T00:00:00.000Z';
+    seed(ctx, 'ABC-1', [evidence({ kind: 'criteria_validation', cycle: 0, recorded_at: at, payload: { results: [{ criterion: 'AC-1', status: 'proven', proof: 'test' }] } })]);
+    // Another machine: same store, no working directory for the unit.
+    const local = makeTmpDir('harness-other-local');
+    const head = runGit(['rev-parse', 'HEAD'], ctx.vault);
+    const r = await runPreBash({ event: 'pre-bash', command: 'gh pr create --fill', cwd: repo }, deps({ vault: ctx.vault, env: { ...process.env, HARNESS_LOCAL: local } }));
+    expect(r.guards.find((g) => g.id === 'pr_gate')?.outcome).toBe('block');
+    const text = r.messages.join('\n');
+    expect(text).toContain('criteria_validated');
+    expect(text).toContain('AC-2');
+    expect(fs.readdirSync(local)).toEqual([]);
+    expect(runGit(['rev-parse', 'HEAD'], ctx.vault)).toBe(head);
+    expect(runGit(['status', '--porcelain'], ctx.vault)).toBe('');
   });
 });
 

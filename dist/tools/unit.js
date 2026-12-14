@@ -14,6 +14,7 @@ import { selectDocs } from '../kits/select.js';
 import { syntheticId } from '../store/ids.js';
 import { applyTransition } from '../store/transition.js';
 import { createUnit, listUnitIds, loadUnit, namespaceFor, note, record, resolveUnit } from '../store/units.js';
+import { readSharedDoc } from '../store/workdir.js';
 const SOURCE_KINDS = ['ticket', 'pr', 'url', 'file', 'conversation', 'text'];
 function statusLine(s) {
     return `${s.id} · ${s.stage} · cycle ${s.cycle} · ${s.mode} · ${s.branch ?? 'no branch'}`;
@@ -42,7 +43,7 @@ async function gatesForMove(from, to, unit, ctx, mode) {
     return to === terminal && from !== terminal ? [...exit, ...(await gatesFor(terminal, unit, ctx, mode))] : exit;
 }
 async function gatesFor(stage, unit, ctx, mode) {
-    return resolveGates(stage, { state: unit.state, config: ctx.config.config, unitDir: unit.dir, worktree: unit.state.worktree, cwd: ctx.cwd, vault: ctx.vault }, mode);
+    return resolveGates(stage, { state: unit.state, config: ctx.config.config, unitDir: unit.dir, worktree: unit.state.worktree, cwd: ctx.cwd, vault: ctx.vault, readDoc: (name) => readSharedDoc(ctx.vault, unit.state, name) }, mode);
 }
 function routing(state, ctx, mode) {
     return { skip: mode.skip_stages, browserUi: hasCapability(ctx.config.config, state.repo, 'browser_ui') };

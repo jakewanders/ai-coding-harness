@@ -16,6 +16,7 @@ import { syntheticId } from '../store/ids.js';
 import type { Report, SourceKind, StageName, UnitState } from '../store/state.js';
 import { applyTransition } from '../store/transition.js';
 import { createUnit, listUnitIds, loadUnit, namespaceFor, note, record, resolveUnit, type LoadedUnit } from '../store/units.js';
+import { readSharedDoc } from '../store/workdir.js';
 
 const SOURCE_KINDS = ['ticket', 'pr', 'url', 'file', 'conversation', 'text'] as const;
 
@@ -48,7 +49,7 @@ async function gatesForMove(from: StageName, to: StageName, unit: LoadedUnit, ct
 }
 
 async function gatesFor(stage: StageName, unit: LoadedUnit, ctx: ToolContext, mode: ModeDef): Promise<ResolvedGate[]> {
-  return resolveGates(stage, { state: unit.state, config: ctx.config.config, unitDir: unit.dir, worktree: unit.state.worktree, cwd: ctx.cwd, vault: ctx.vault }, mode);
+  return resolveGates(stage, { state: unit.state, config: ctx.config.config, unitDir: unit.dir, worktree: unit.state.worktree, cwd: ctx.cwd, vault: ctx.vault, readDoc: (name) => readSharedDoc(ctx.vault, unit.state, name) }, mode);
 }
 
 function routing(state: UnitState, ctx: ToolContext, mode: ModeDef) {

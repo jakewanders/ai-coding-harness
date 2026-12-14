@@ -10,6 +10,7 @@ import { resolveMode, UnknownModeError } from '../modes.js';
 import { resolveGates, transitionAllowed } from '../registry/gates.js';
 import { nextStageFor } from '../registry/stages.js';
 import { vaultRoot } from '../store/paths.js';
+import { readSharedDoc } from '../store/workdir.js';
 import { KEY_ASSIGNMENT, KEY_WORDS, LONG_TOKEN, PEM } from './credentials.js';
 import { resolveUnitRecord } from './resolve-unit.js';
 export const OVERSIZE_BYTES = 5 * 1024 * 1024;
@@ -38,7 +39,7 @@ function modeFor(ctx) {
 }
 async function gatesFor(ctx, stage) {
     const unit = ctx.unit;
-    return resolveGates(stage, { state: unit.state, config: ctx.config.config, unitDir: unit.dir, worktree: unit.state.worktree, cwd: ctx.payload.cwd, vault: ctx.vault }, modeFor(ctx));
+    return resolveGates(stage, { state: unit.state, config: ctx.config.config, unitDir: unit.dir, worktree: unit.state.worktree, cwd: ctx.payload.cwd, vault: ctx.vault, readDoc: (name) => readSharedDoc(ctx.vault, unit.state, name) }, modeFor(ctx));
 }
 function gateLines(gates) {
     return gates.map((g) => `- ${g.id} [${g.severity}] ${g.status}${g.remedy ? ` — ${g.remedy}` : ''}`);

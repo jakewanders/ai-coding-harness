@@ -8,6 +8,7 @@ import { isCoreStage, CORE_ORDER } from '../registry/stages.js';
 import { action, defineTool, fail, result, type ToolContext, type ToolResult } from '../registry/tools.js';
 import type { EvidenceRecord, StageName } from '../store/state.js';
 import { loadUnit, note, record, withDocs, type LoadedUnit } from '../store/units.js';
+import { readSharedDoc } from '../store/workdir.js';
 import { requiredColumns } from '../review/columns.js';
 import { latestPerColumn, synthesize, type ReviewColumnRecord } from '../review/synthesize.js';
 
@@ -27,7 +28,7 @@ export function modeFor(unit: LoadedUnit, ctx: ToolContext): ModeDef {
 }
 
 export async function gatesForUnit(unit: LoadedUnit, ctx: ToolContext, stage: StageName): Promise<ResolvedGate[]> {
-  return resolveGates(stage, { state: unit.state, config: ctx.config.config, unitDir: unit.dir, worktree: unit.state.worktree, cwd: ctx.cwd, vault: ctx.vault }, modeFor(unit, ctx));
+  return resolveGates(stage, { state: unit.state, config: ctx.config.config, unitDir: unit.dir, worktree: unit.state.worktree, cwd: ctx.cwd, vault: ctx.vault, readDoc: (name) => readSharedDoc(ctx.vault, unit.state, name) }, modeFor(unit, ctx));
 }
 
 function gateLine(g: ResolvedGate): string {
