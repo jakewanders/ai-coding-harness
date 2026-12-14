@@ -71,3 +71,9 @@ export function repoNamespace(remoteUrl: string | null, dirName: string): string
 export function unitDir(vault: string, ns: string, id: string): string {
   return path.join(vault, ns, 'units', id);
 }
+
+/** Local (never shared) data root: HARNESS_LOCAL, else `<home>/.harness/local`. */
+export function localRoot(env: NodeJS.ProcessEnv = process.env): string {
+  if (env.HARNESS_LOCAL) return env.HARNESS_LOCAL;
+  return path.join(defaultHome(env), '.harness', 'local');
+}
