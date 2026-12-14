@@ -128,3 +128,12 @@ describe('EventSchema', () => {
     expect(EventSchema.safeParse(make('ledger.updated', { patch: { status: undefined } })).success).toBe(false);
   });
 });
+
+describe('event addressing ids', () => {
+  it('rejects unit and ledger ids that are not safe path segments', () => {
+    expect(EventSchema.safeParse(make('activity', {}, { unit: '../x' })).success).toBe(false);
+    expect(EventSchema.safeParse(make('activity', {}, { unit: 'a/b' })).success).toBe(false);
+    expect(EventSchema.safeParse(make('ledger.added', { entry }, { ledger: '..' })).success).toBe(false);
+    expect(EventSchema.safeParse(make('activity', {}, { unit: 'SIT-42' })).success).toBe(true);
+  });
+});

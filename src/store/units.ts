@@ -1,22 +1,30 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { currentBranch, gitRoot, remoteUrl } from '../git/exec.js';
+import { currentBranch } from '../git/exec.js';
 import type { ToolContext } from '../registry/tools.js';
 import { unitFromBranch } from './ids.js';
-import { repoNamespace, unitDir } from './paths.js';
+import { unitDir } from './paths.js';
 import { readState, type UnitState } from './state.js';
+import { namespaceFor } from './unit-store.js';
 
-/** Repo namespace for the checkout containing `cwd` (or `local/<dir>` outside git). */
-export function namespaceFor(cwd: string): string {
-  const root = gitRoot(cwd);
-  return repoNamespace(root ? remoteUrl(root) : null, path.basename(root ?? path.resolve(cwd)));
-}
+// The event-backed facade. loadUnit, listUnitIds and LoadedUnit below are the
+// old state.json versions still used by tools; the facade's live in unit-store.ts.
+export { namespaceFor };
+export {
+  actorOf,
+  createUnit,
+  record,
+  ScreenError,
+  screenOutgoing,
+  type LoadNotes,
+  type UnitCreatedData,
+} from './unit-store.js';
 
 export function unitDirFor(ctx: ToolContext, id: string): string {
   return unitDir(ctx.vault, namespaceFor(ctx.cwd), id);
 }
 
-/** Ids of every unit recorded under the namespace, sorted. */
+/** @deprecated Task 8-10: use listUnitIds from unit-store.ts. Ids of every unit with a state.json, sorted. */
 export function listUnitIds(vault: string, ns: string): string[] {
   const dir = path.join(vault, ns, 'units');
   if (!fs.existsSync(dir)) return [];
@@ -27,13 +35,14 @@ export function listUnitIds(vault: string, ns: string): string[] {
     .sort();
 }
 
+/** @deprecated Task 8-10: use LoadedUnit from unit-store.ts. */
 export interface LoadedUnit {
   id: string;
   dir: string;
   state: UnitState;
 }
 
-/** Load a unit by id, or null when it does not exist in the current namespace. */
+/** @deprecated Task 8-10: use loadUnit from unit-store.ts. Load a unit's state.json, or null when absent. */
 export function loadUnit(ctx: ToolContext, id: string): LoadedUnit | null {
   const dir = unitDirFor(ctx, id);
   if (!fs.existsSync(path.join(dir, 'state.json'))) return null;

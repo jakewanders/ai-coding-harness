@@ -1,0 +1,145 @@
+import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { eventsDir, readEvents } from '../../src/store/log.js';
+import { captureDocs } from '../../src/store/workdir.js';
+import {
+  ScreenError,
+  actorOf,
+  createUnit,
+  listUnitIds,
+  loadUnit,
+  namespaceFor,
+  record,
+  type UnitCreatedData,
+} from '../../src/store/unit-store.js';
+import { makeCtx } from '../helpers/ctx.js';
+import { makeRepo, runGit } from '../helpers/git.js';
+
+const created: UnitCreatedData = {
+  source: { kind: 'ticket', ref: 'SIT-42', pinned: true },
+  mode: 'standard',
+  base_branch: 'main',
+  tracked: true,
+  kind: 'feature',
+};
+const PEM_LINE = '-----BEGIN RSA PRIVATE KEY-----';
+
+function commits(root: string): number {
+  return Number(runGit(['rev-list', '--count', 'HEAD'], root));
+}
+
+function setup() {
+  const ctx = makeCtx();
+  const ns = namespaceFor(ctx.cwd);
+  const u = createUnit(ctx, ns, 'SIT-42', created, '# Ticket\n\nDo the thing.\n');
+  return { ctx, ns, u };
+}
+
+describe('unit store', () => {
+  it('createUnit then loadUnit round-trips', () => {
+    const { ctx, ns, u } = setup();
+    expect(u.ns).toBe(ns);
+    expect(u.state.id).toBe('SIT-42');
+    expect(u.state.created_by).toEqual({ email: 'harness@example.test', name: 'Harness Test' });
+    const again = loadUnit(ctx, 'SIT-42')!;
+    expect(again.state).toEqual(u.state);
+    expect(again.dir).toBe(u.dir);
+    expect(fs.readFileSync(path.join(u.dir, 'source.md'), 'utf8')).toBe('# Ticket\n\nDo the thing.\n');
+    expect(u.state.docs!['source.md']).toMatch(new RegExp(`^${ns}/units/SIT-42/docs/source\\.md/[^/]+\\.md$`));
+    expect(commits(ctx.vault)).toBe(2); // init + create (unit.created and source.md together)
+    expect(listUnitIds(ctx.vault, ns)).toEqual(['SIT-42']);
+    expect(loadUnit(ctx, 'NOPE-1')).toBeNull();
+    expect(() => createUnit(ctx, ns, 'SIT-42', created, null)).toThrow(/already exists/);
+  });
+
+  it('record appends one commit and returns replayed state', () => {
+    const { ctx, u } = setup();
+    const before = commits(ctx.vault);
+    const next = record(ctx, u, [
+      { type: 'stage.advanced', data: { to: 'build' } },
+      { type: 'history.note', data: { text: 'first' } },
+      { type: 'history.note', data: { text: 'second' } },
+    ]);
+    expect(commits(ctx.vault)).toBe(before + 1);
+    expect(next.state.stage).toBe('build');
+    expect(next.state.history!.map((h) => h.split(' ').slice(1).join(' '))).toEqual(['first', 'second']);
+    const { events } = readEvents(ctx.vault, eventsDir(ctx.vault, u.ns, u.id));
+    expect(events.map((e) => e.type)).toEqual(['unit.created', 'doc.written', 'stage.advanced', 'history.note', 'history.note']);
+    expect(events.every((e) => e.actor.email === 'harness@example.test')).toBe(true);
+  });
+
+  it('record captures an agent-written plan.md as doc.written', () => {
+    const { ctx, u } = setup();
+    fs.writeFileSync(path.join(u.dir, 'plan.md'), '# Plan\n');
+    const next = record(ctx, u, []);
+    const rel = next.state.docs!['plan.md']!;
+    expect(rel).toMatch(new RegExp(`^${u.ns}/units/SIT-42/docs/plan\\.md/[^/]+\\.md$`));
+    expect(fs.readFileSync(path.join(ctx.vault, rel), 'utf8')).toBe('# Plan\n');
+    const after = commits(ctx.vault);
+    record(ctx, u, []);
+    expect(commits(ctx.vault)).toBe(after); // nothing changed, nothing committed
+  });
+
+  it('record stores a review json under its own extension', () => {
+    const { ctx, u } = setup();
+    fs.writeFileSync(path.join(u.dir, 'reviews', 'cycle-1.json'), '{"ok":true}');
+    const next = record(ctx, u, []);
+    expect(next.state.docs!['reviews/cycle-1.json']).toMatch(/\/docs\/reviews\/cycle-1\.json\/[^/]+\.json$/);
+  });
+
+  it('record refuses a payload with a private key', () => {
+    const { ctx, u } = setup();
+    const before = commits(ctx.vault);
+    expect(() => record(ctx, u, [{ type: 'history.note', data: { text: `oops ${PEM_LINE}` } }])).toThrow(ScreenError);
+    fs.writeFileSync(path.join(u.dir, 'plan.md'), `${PEM_LINE}\n`);
+    try {
+      record(ctx, u, [{ type: 'history.note', data: { text: 'fine' } }]);
+      expect.unreachable();
+    } catch (e) {
+      expect(e).toBeInstanceOf(ScreenError);
+      expect((e as ScreenError).findings.join(' ')).toContain('plan.md');
+    }
+    expect(commits(ctx.vault)).toBe(before);
+    expect(captureDocs(ctx.vault, u.dir, u.state).map((d) => d.name)).toEqual(['plan.md']);
+  });
+
+  it('record refuses an email in event data', () => {
+    const { ctx, u } = setup();
+    expect(() => record(ctx, u, [{ type: 'history.note', data: { text: 'asked bob@acme.io' } }])).toThrow(ScreenError);
+  });
+
+  it('record leaves docs uncaptured when the commit fails', () => {
+    const { ctx, u } = setup();
+    fs.writeFileSync(path.join(u.dir, 'plan.md'), '# Plan\n');
+    const lock = path.join(ctx.vault, '.git', 'index.lock');
+    fs.writeFileSync(lock, '');
+    try {
+      expect(() => record(ctx, u, [])).toThrow();
+    } finally {
+      fs.rmSync(lock);
+    }
+    expect(captureDocs(ctx.vault, u.dir, u.state).map((d) => d.name)).toEqual(['plan.md']);
+  });
+
+  it('loadUnit overlays the local worktree', () => {
+    const { ctx, u } = setup();
+    fs.writeFileSync(path.join(u.dir, 'local.json'), JSON.stringify({ worktree: '~/wt/sit-42' }));
+    expect(loadUnit(ctx, 'SIT-42')!.state.worktree).toBe(path.join(ctx.env.HARNESS_HOME!, 'wt/sit-42'));
+  });
+
+  it('actorOf prefers ctx.actor', () => {
+    expect(actorOf(makeCtx()).agent).toBe('test-agent');
+  });
+
+  it('team mode namespaces remoteless repos per person', () => {
+    const repo = makeRepo({});
+    const dir = path.basename(repo);
+    const hash = createHash('sha256').update('dev@acme.io').digest('hex').slice(0, 8);
+    expect(namespaceFor(repo)).toBe(`local/${dir}`);
+    expect(namespaceFor(repo, { personalEmail: 'dev@acme.io' })).toBe(`local/${hash}/${dir}`);
+    const remote = makeRepo({}, { remote: 'git@github.com:acme/web.git' });
+    expect(namespaceFor(remote, { personalEmail: 'dev@acme.io' })).toBe('github.com/acme/web');
+  });
+});

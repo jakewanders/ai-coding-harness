@@ -10,16 +10,14 @@ import { resolveMode, UnknownModeError } from '../modes.js';
 import { resolveGates, transitionAllowed } from '../registry/gates.js';
 import { nextStageFor } from '../registry/stages.js';
 import { vaultRoot } from '../store/paths.js';
+import { KEY_ASSIGNMENT, KEY_WORDS, LONG_TOKEN, PEM } from './credentials.js';
 import { resolveUnitRecord } from './resolve-unit.js';
 export const OVERSIZE_BYTES = 5 * 1024 * 1024;
 const GIT_COMMIT = /\bgit\b[^|;&]*\bcommit\b/;
 const GIT_PUSH = /\bgit\b[^|;&]*\bpush\b/;
 const PR_CREATE = /\b(pr|pull-request|pull_request|merge-request|mr)\s+create\b|\bpull-request\b|\bmerge-request\b/;
 const UNIT_ADVANCE = /\bunit\s+advance\b/;
-const PEM = /-----BEGIN [A-Z ]*PRIVATE KEY-----/;
-const KEY_ASSIGNMENT = /\b(api[_-]?key|secret|token|password|passwd|pwd|private[_-]?key|access[_-]?key)\b[^\n]{0,40}[=:]\s*['"`]?([A-Za-z0-9_\-/+=.]{20,})/i;
-const LONG_TOKEN = /\b(?:[A-Fa-f0-9]{40,}|[A-Za-z0-9+/]{40,}={0,2})\b/;
-const KEY_WORDS = /\b(key|secret|token|password|passwd|credential)\b/i;
+export { KEY_ASSIGNMENT, KEY_WORDS, LONG_TOKEN, PEM };
 function stagedDiff(ctx) {
     if (ctx.staged === null) {
         const r = ctx.root ? git(['diff', '--cached', '--unified=0'], ctx.root) : { ok: false, stdout: '' };

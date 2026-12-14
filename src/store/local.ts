@@ -4,10 +4,15 @@ import { defaultHome, expandHome, homeRelative, localRoot } from './paths.js';
 
 export { localRoot };
 
+/** A unit or ledger id usable as one path segment: non-empty, not `.`/`..`, no slash, backslash or NUL. */
+export function isSafeId(id: string): boolean {
+  return Boolean(id) && id !== '.' && id !== '..' && !/[/\\\0]/.test(id);
+}
+
 /** Local working directory for a unit; creates reviews/, runs/ and drafts/. */
 export function workdirFor(env: NodeJS.ProcessEnv, ns: string, id: string): string {
   const bad = (v: string) => new Error(`invalid workdir segment: ${JSON.stringify(v)}`);
-  if (!id || id === '.' || id === '..' || /[/\\\0]/.test(id)) throw bad(id);
+  if (!isSafeId(id)) throw bad(id);
   if (!ns || ns.includes('\0') || ns.includes('\\')) throw bad(ns);
   if (ns.split('/').some((seg) => seg === '' || seg === '.' || seg === '..')) throw bad(ns);
   const dir = path.join(localRoot(env), ns, id);

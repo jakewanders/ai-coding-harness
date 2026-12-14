@@ -12,6 +12,7 @@ import { nextStageFor } from '../registry/stages.js';
 import { vaultRoot } from '../store/paths.js';
 import type { StageName } from '../store/state.js';
 import type { HookPayload } from './adapter.js';
+import { KEY_ASSIGNMENT, KEY_WORDS, LONG_TOKEN, PEM } from './credentials.js';
 import { resolveUnitRecord, type ResolvedUnit } from './resolve-unit.js';
 
 export interface GuardDeps {
@@ -42,10 +43,7 @@ const GIT_PUSH = /\bgit\b[^|;&]*\bpush\b/;
 const PR_CREATE = /\b(pr|pull-request|pull_request|merge-request|mr)\s+create\b|\bpull-request\b|\bmerge-request\b/;
 const UNIT_ADVANCE = /\bunit\s+advance\b/;
 
-const PEM = /-----BEGIN [A-Z ]*PRIVATE KEY-----/;
-const KEY_ASSIGNMENT = /\b(api[_-]?key|secret|token|password|passwd|pwd|private[_-]?key|access[_-]?key)\b[^\n]{0,40}[=:]\s*['"`]?([A-Za-z0-9_\-/+=.]{20,})/i;
-const LONG_TOKEN = /\b(?:[A-Fa-f0-9]{40,}|[A-Za-z0-9+/]{40,}={0,2})\b/;
-const KEY_WORDS = /\b(key|secret|token|password|passwd|credential)\b/i;
+export { KEY_ASSIGNMENT, KEY_WORDS, LONG_TOKEN, PEM };
 
 interface Ctx {
   payload: HookPayload;

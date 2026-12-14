@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { z } from 'zod';
+import { isSafeId } from './local.js';
 import { CommitRecordSchema, EvidenceRecordSchema, PrRecordSchema, REVIEW_VERDICTS, ReportSchema, RunRecordSchema, SOURCE_KINDS, STAGE_NAMES, ThreadSchema, UNIT_KINDS, } from './schema.js';
 /** Version of the event file format. */
 export const EVENT_SCHEMA = 1;
@@ -106,6 +107,10 @@ export const EventSchema = z
     else if (!e.unit || e.ledger !== undefined) {
         ctx.addIssue({ code: 'custom', message: `${e.type} needs a non-empty unit and no ledger id` });
     }
+    if (e.unit !== null && e.unit !== undefined && !isSafeId(e.unit))
+        ctx.addIssue({ code: 'custom', message: 'unit is not a safe id' });
+    if (e.ledger !== undefined && !isSafeId(e.ledger))
+        ctx.addIssue({ code: 'custom', message: 'ledger is not a safe id' });
 });
 const pad = (n, w) => String(n).padStart(w, '0');
 /** Sortable event id: UTC timestamp, short hash of the actor email, 4 random hex chars. */

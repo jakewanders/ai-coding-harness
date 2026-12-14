@@ -2,10 +2,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { defaultHome, expandHome, homeRelative, localRoot } from './paths.js';
 export { localRoot };
+/** A unit or ledger id usable as one path segment: non-empty, not `.`/`..`, no slash, backslash or NUL. */
+export function isSafeId(id) {
+    return Boolean(id) && id !== '.' && id !== '..' && !/[/\\\0]/.test(id);
+}
 /** Local working directory for a unit; creates reviews/, runs/ and drafts/. */
 export function workdirFor(env, ns, id) {
     const bad = (v) => new Error(`invalid workdir segment: ${JSON.stringify(v)}`);
-    if (!id || id === '.' || id === '..' || /[/\\\0]/.test(id))
+    if (!isSafeId(id))
         throw bad(id);
     if (!ns || ns.includes('\0') || ns.includes('\\'))
         throw bad(ns);

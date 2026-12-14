@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { LoadedConfig } from '../config/load.js';
 import { type Envelope } from '../contracts/envelope.js';
+import type { Actor } from '../team/identity.js';
 export interface ToolContext {
     cwd: string;
     env: NodeJS.ProcessEnv;
@@ -8,6 +9,8 @@ export interface ToolContext {
     vault: string;
     root: string;
     now: () => Date;
+    /** Who is acting; resolved from git config / HARNESS_IDENTITY when absent. */
+    actor?: Actor;
 }
 export interface ToolResult {
     text: string;

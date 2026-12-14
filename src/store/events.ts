@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { z } from 'zod';
 import type { Actor } from '../team/identity.js';
+import { isSafeId } from './local.js';
 import {
   CommitRecordSchema,
   EvidenceRecordSchema,
@@ -154,6 +155,8 @@ export const EventSchema = z
     } else if (!e.unit || e.ledger !== undefined) {
       ctx.addIssue({ code: 'custom', message: `${e.type} needs a non-empty unit and no ledger id` });
     }
+    if (e.unit !== null && e.unit !== undefined && !isSafeId(e.unit)) ctx.addIssue({ code: 'custom', message: 'unit is not a safe id' });
+    if (e.ledger !== undefined && !isSafeId(e.ledger)) ctx.addIssue({ code: 'custom', message: 'ledger is not a safe id' });
   }) as unknown as z.ZodType<HarnessEvent>;
 
 const pad = (n: number, w: number): string => String(n).padStart(w, '0');
