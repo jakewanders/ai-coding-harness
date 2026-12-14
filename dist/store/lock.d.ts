@@ -4,7 +4,7 @@ export declare class LockTimeoutError extends Error {
     constructor(file: string, holderPid: number | null);
 }
 /**
- * Run fn while holding an exclusive lock file. Synchronous and cross-process.
+ * Run fn while holding an exclusive lock file. Synchronous and cross-process; not reentrant.
  * Stale locks (older than staleMs, or held by a dead pid) are broken.
  */
 export declare function withLock<T>(file: string, fn: () => T, opts?: {

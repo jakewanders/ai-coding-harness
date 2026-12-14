@@ -13,6 +13,41 @@ function deadPid(): number {
   return r.pid ?? 999_999;
 }
 
+function ensureDist(): void {
+  if (!fs.existsSync(distLock)) {
+    const b = spawnSync('npm', ['run', 'build'], { cwd: root, encoding: 'utf8' });
+    expect(b.status, b.stderr).toBe(0);
+  }
+}
+
+const writerScript = `
+  const [lib, lockFile, out, n] = process.argv.slice(1);
+  const { withLock } = await import(lib);
+  const fs = await import('node:fs');
+  const line = String(process.pid).padEnd(40, 'x') + '\\n';
+  for (let i = 0; i < Number(n); i++) {
+    withLock(lockFile, () => {
+      const fd = fs.openSync(out, 'a');
+      const half = Math.floor(line.length / 2);
+      fs.writeSync(fd, line.slice(0, half));
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1);
+      fs.writeSync(fd, line.slice(half));
+      fs.closeSync(fd);
+    }, { waitMs: 15000 });
+  }
+`;
+
+function runWriter(lockFile: string, out: string, n: number): Promise<number | null> {
+  return new Promise((resolve) => {
+    const c = spawn(
+      process.execPath,
+      ['--input-type=module', '-e', writerScript, distLock, lockFile, out, String(n)],
+      { stdio: 'inherit' },
+    );
+    c.on('close', resolve);
+  });
+}
+
 describe('withLock', () => {
   it('runs fn and removes the lock', () => {
     const file = path.join(makeTmpDir('lock'), 'a.lock');
@@ -66,44 +101,62 @@ describe('withLock', () => {
   });
 
   it('serializes concurrent writers across processes', async () => {
-    if (!fs.existsSync(distLock)) {
-      const b = spawnSync('npm', ['run', 'build'], { cwd: root, encoding: 'utf8' });
-      expect(b.status, b.stderr).toBe(0);
-    }
+    ensureDist();
     const dir = makeTmpDir('lock-mp');
     const lockFile = path.join(dir, 'w.lock');
     const out = path.join(dir, 'out.txt');
-    const script = `
-      const [lib, lockFile, out] = process.argv.slice(1);
-      const { withLock } = await import(lib);
-      const fs = await import('node:fs');
-      const line = String(process.pid).padEnd(40, 'x') + '\\n';
-      for (let i = 0; i < 50; i++) {
-        withLock(lockFile, () => {
-          const fd = fs.openSync(out, 'a');
-          const half = Math.floor(line.length / 2);
-          fs.writeSync(fd, line.slice(0, half));
-          Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1);
-          fs.writeSync(fd, line.slice(half));
-          fs.closeSync(fd);
-        }, { waitMs: 15000 });
-      }
-    `;
-    const runs = Array.from({ length: 4 }, () =>
-      new Promise<number | null>((resolve) => {
-        const c = spawn(
-          process.execPath,
-          ['--input-type=module', '-e', script, distLock, lockFile, out],
-          { stdio: 'inherit' },
-        );
-        c.on('close', resolve);
-      }),
-    );
-    const codes = await Promise.all(runs);
+    const codes = await Promise.all(Array.from({ length: 4 }, () => runWriter(lockFile, out, 50)));
     expect(codes).toEqual([0, 0, 0, 0]);
     const lines = fs.readFileSync(out, 'utf8').split('\n').filter(Boolean);
     expect(lines).toHaveLength(200);
     for (const l of lines) expect(l).toMatch(/^\d+x+$/);
     expect(fs.existsSync(lockFile)).toBe(false);
+  });
+
+  it('breaking a stale lock is exclusive across processes', async () => {
+    ensureDist();
+    for (let round = 0; round < 3; round++) {
+      const dir = makeTmpDir('lock-stale');
+      const lockFile = path.join(dir, 'w.lock');
+      const out = path.join(dir, 'out.txt');
+      fs.writeFileSync(lockFile, JSON.stringify({ pid: deadPid(), at: Date.now() - 120_000 }));
+      const codes = await Promise.all(Array.from({ length: 4 }, () => runWriter(lockFile, out, 25)));
+      expect(codes).toEqual([0, 0, 0, 0]);
+      const lines = fs.readFileSync(out, 'utf8').split('\n').filter(Boolean);
+      expect(lines).toHaveLength(100);
+      for (const l of lines) expect(l).toMatch(/^\d+x+$/);
+      expect(fs.existsSync(lockFile)).toBe(false);
+    }
+  });
+
+  it('release does not remove a lock another process now holds', () => {
+    const file = path.join(makeTmpDir('lock'), 'a.lock');
+    const foreign = JSON.stringify({ pid: process.pid, at: Date.now(), other: true });
+    withLock(file, () => {
+      fs.writeFileSync(file, foreign); // someone broke our lock and took it
+    });
+    expect(fs.readFileSync(file, 'utf8')).toBe(foreign);
+  });
+
+  it('lock content is stamped at acquisition time', async () => {
+    ensureDist();
+    const dir = makeTmpDir('lock-at');
+    const lockFile = path.join(dir, 'w.lock');
+    const script = `
+      const { withLock } = await import(process.argv[1]);
+      withLock(process.argv[2], () => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 400));
+    `;
+    const child = spawn(process.execPath, ['--input-type=module', '-e', script, distLock, lockFile], {
+      stdio: 'inherit',
+    });
+    const closed = new Promise((r) => child.on('close', r));
+    while (!fs.existsSync(lockFile)) await new Promise((r) => setTimeout(r, 5));
+    const waitStart = Date.now();
+    let at = 0;
+    withLock(lockFile, () => {
+      at = (JSON.parse(fs.readFileSync(lockFile, 'utf8')) as { at: number }).at;
+    }, { waitMs: 5000 });
+    await closed;
+    expect(at).toBeGreaterThanOrEqual(waitStart + 200);
   });
 });

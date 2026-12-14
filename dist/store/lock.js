@@ -50,16 +50,61 @@ function isStale(held, staleMs) {
     // A crash mid-write can leave an empty or partial file; judge it by age.
     return now - held.mtimeMs > staleMs;
 }
+const GUARD_STALE_MS = 5_000;
 /**
- * Run fn while holding an exclusive lock file. Synchronous and cross-process.
+ * Run fn holding the short guard lock `file + '.break'`. Every compare-and-unlink
+ * on the main lock file happens under it, so check and act cannot interleave.
+ * Returns false (without running fn) if the guard stays busy until deadline.
+ */
+function underGuard(file, deadline, fn) {
+    const guard = file + '.break';
+    for (;;) {
+        try {
+            fs.closeSync(fs.openSync(guard, 'wx'));
+            break;
+        }
+        catch (e) {
+            if (e.code !== 'EEXIST')
+                throw e;
+        }
+        try {
+            if (Date.now() - fs.statSync(guard).mtimeMs > GUARD_STALE_MS) {
+                fs.unlinkSync(guard);
+                continue;
+            }
+        }
+        catch {
+            continue; // guard vanished; retry
+        }
+        if (Date.now() >= deadline)
+            return false;
+        sleep(5);
+    }
+    try {
+        fn();
+    }
+    finally {
+        try {
+            fs.unlinkSync(guard);
+        }
+        catch {
+            // already gone
+        }
+    }
+    return true;
+}
+/**
+ * Run fn while holding an exclusive lock file. Synchronous and cross-process; not reentrant.
  * Stale locks (older than staleMs, or held by a dead pid) are broken.
  */
 export function withLock(file, fn, opts = {}) {
     const staleMs = opts.staleMs ?? 60_000;
     const waitMs = opts.waitMs ?? 10_000;
     const deadline = Date.now() + waitMs;
-    const mine = JSON.stringify({ pid: process.pid, at: Date.now() });
+    let mine = '';
     for (;;) {
+        // Stamp right before creating, so a long wait does not make the new lock look old.
+        mine = JSON.stringify({ pid: process.pid, at: Date.now() });
         try {
             const fd = fs.openSync(file, 'wx');
             try {
@@ -76,15 +121,17 @@ export function withLock(file, fn, opts = {}) {
         }
         const held = readLock(file);
         if (held && isStale(held, staleMs)) {
-            // Re-check the contents so we do not delete a lock someone else just took.
-            if (readLock(file)?.raw === held.raw) {
-                try {
-                    fs.unlinkSync(file);
+            underGuard(file, deadline, () => {
+                const again = readLock(file);
+                if (again && again.raw === held.raw && isStale(again, staleMs)) {
+                    try {
+                        fs.unlinkSync(file);
+                    }
+                    catch {
+                        // already gone
+                    }
                 }
-                catch {
-                    // another waiter broke it first
-                }
-            }
+            });
             continue;
         }
         if (Date.now() >= deadline)
@@ -95,14 +142,16 @@ export function withLock(file, fn, opts = {}) {
         return fn();
     }
     finally {
-        // Release only if the file is still ours (it may have been broken as stale).
-        if (readLock(file)?.raw === mine) {
-            try {
-                fs.unlinkSync(file);
+        // Release only if the file is still exactly ours, checked under the guard.
+        underGuard(file, Date.now() + 5_000, () => {
+            if (readLock(file)?.raw === mine) {
+                try {
+                    fs.unlinkSync(file);
+                }
+                catch {
+                    // already gone
+                }
             }
-            catch {
-                // already gone
-            }
-        }
+        });
     }
 }
