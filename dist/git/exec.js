@@ -1,13 +1,16 @@
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
-/** Run git synchronously in `cwd`. Never throws; a missing binary reports ok: false. */
-export function git(args, cwd) {
+/**
+ * Run git synchronously in `cwd`. Never throws; a missing binary reports ok: false.
+ * `env` is merged over `process.env`.
+ */
+export function git(args, cwd, env) {
     try {
         const r = spawnSync('git', args, {
             cwd,
             encoding: 'utf8',
             stdio: ['ignore', 'pipe', 'pipe'],
-            env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' },
+            env: { ...process.env, ...env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' },
         });
         if (r.error)
             return { ok: false, stdout: '', stderr: r.error.message };

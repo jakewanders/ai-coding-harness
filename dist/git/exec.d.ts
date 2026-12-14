@@ -3,8 +3,11 @@ export interface GitResult {
     stdout: string;
     stderr: string;
 }
-/** Run git synchronously in `cwd`. Never throws; a missing binary reports ok: false. */
-export declare function git(args: string[], cwd: string): GitResult;
+/**
+ * Run git synchronously in `cwd`. Never throws; a missing binary reports ok: false.
+ * `env` is merged over `process.env`.
+ */
+export declare function git(args: string[], cwd: string, env?: NodeJS.ProcessEnv): GitResult;
 /** Top-level directory of the checkout containing `cwd`, or null. */
 export declare function gitRoot(cwd: string): string | null;
 /** The `origin` remote url, or null when there is no origin. */

@@ -7,14 +7,17 @@ export interface GitResult {
   stderr: string;
 }
 
-/** Run git synchronously in `cwd`. Never throws; a missing binary reports ok: false. */
-export function git(args: string[], cwd: string): GitResult {
+/**
+ * Run git synchronously in `cwd`. Never throws; a missing binary reports ok: false.
+ * `env` is merged over `process.env`.
+ */
+export function git(args: string[], cwd: string, env?: NodeJS.ProcessEnv): GitResult {
   try {
     const r = spawnSync('git', args, {
       cwd,
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
-      env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' },
+      env: { ...process.env, ...env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' },
     });
     if (r.error) return { ok: false, stdout: '', stderr: r.error.message };
     return { ok: r.status === 0, stdout: (r.stdout ?? '').trim(), stderr: (r.stderr ?? '').trim() };
