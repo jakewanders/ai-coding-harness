@@ -93,4 +93,32 @@ describe('EventSchema', () => {
       expect(r.success, `${type}: ${JSON.stringify(r.error?.issues)}`).toBe(true);
     }
   });
+  it('rejects an at that is not an ISO timestamp', () => {
+    for (const bad of ['yesterday', '', '2026-12-14 12:44']) {
+      expect(EventSchema.safeParse(make('activity', {}, { at: bad })).success, bad).toBe(false);
+    }
+  });
+  it('accepts an ISO at with milliseconds', () => {
+    expect(EventSchema.safeParse(make('activity', {}, { at: '2026-12-14T12:44:01.233Z' })).success).toBe(true);
+  });
+  it('field.set validates each variant', () => {
+    const cases: Array<[string, unknown, unknown[]]> = [
+      ['kind', 'bug', ['epic']],
+      ['branch', 'SIT-1-x', [42]],
+      ['source', { kind: 'ticket', ref: 'SIT-1', pinned: true }, [{ kind: 'email', ref: null, pinned: true }]],
+      ['siblings', ['SIT-2'], ['SIT-2']],
+      ['bot', { round: 0, status: 'idle', threads: [] }, [{ round: -1, status: 'idle', threads: [] }]],
+      ['mode', 'thorough', ['']],
+    ];
+    for (const [field, valid, invalids] of cases) {
+      expect(EventSchema.safeParse(make('field.set', { field, value: valid })).success, `${field} valid`).toBe(true);
+      for (const value of invalids) {
+        expect(EventSchema.safeParse(make('field.set', { field, value })).success, `${field} invalid`).toBe(false);
+      }
+    }
+    expect(EventSchema.safeParse(make('field.set', { field: 'branch', value: null })).success).toBe(true);
+  });
+  it('rejects a ledger patch with only undefined values', () => {
+    expect(EventSchema.safeParse(make('ledger.updated', { patch: { status: undefined } })).success).toBe(false);
+  });
 });

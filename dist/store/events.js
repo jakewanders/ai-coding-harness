@@ -49,7 +49,7 @@ const LedgerPatchSchema = z
     last_checked_unit: z.string(),
 })
     .partial()
-    .refine((p) => Object.keys(p).length > 0, 'patch must have at least one key');
+    .refine((p) => Object.values(p).some((v) => v !== undefined), 'patch must have at least one key');
 /** The data schema for each event type. */
 export const EVENT_DATA_SCHEMAS = {
     'unit.created': z.object({
@@ -84,7 +84,7 @@ const envelope = {
     repo: z.string().min(1),
     unit: z.string().nullable(),
     ledger: z.string().optional(),
-    at: z.string().min(1),
+    at: z.iso.datetime(),
     actor: ActorSchema,
 };
 const variants = EVENT_TYPES.map((type) => z.object({ ...envelope, type: z.literal(type), data: EVENT_DATA_SCHEMAS[type] }));
