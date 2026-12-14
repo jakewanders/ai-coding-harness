@@ -1,0 +1,165 @@
+import { spawn, spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { describe, expect, it } from 'vitest';
+import type { Actor } from '../../src/team/identity.js';
+import { EVENT_SCHEMA, newEventId, type HarnessEvent } from '../../src/store/events.js';
+import { appendEvents, ensureStore, eventsDir, readEvents, storeHead } from '../../src/store/log.js';
+import { makeTmpDir } from '../helpers/tmp.js';
+
+const repoRoot = path.resolve(__dirname, '../..');
+const NS = 'github.com/acme/app';
+
+const actor = (email: string, name = 'Ada Lovelace'): Actor => ({ email, name, agent: 's1', machine: 'm1' });
+
+function ev(a: Actor, at: Date, unit = 'U-1', id?: string): HarnessEvent {
+  return {
+    schema: EVENT_SCHEMA,
+    id: id ?? newEventId(at, a),
+    repo: NS,
+    unit,
+    type: 'history.note',
+    at: at.toISOString(),
+    actor: a,
+    data: { text: 'hi' },
+  };
+}
+
+const gitOut = (root: string, ...args: string[]): string =>
+  spawnSync('git', args, { cwd: root, encoding: 'utf8' }).stdout.trim();
+
+describe('ensureStore', () => {
+  it('is idempotent and commits harness-team.yaml once', () => {
+    const root = path.join(makeTmpDir('log-t'), 'nested', 'store');
+    ensureStore(root);
+    ensureStore(root);
+    expect(fs.readFileSync(path.join(root, 'harness-team.yaml'), 'utf8')).toBe('schema: 1\nname: null\n');
+    expect(gitOut(root, 'rev-list', '--count', 'HEAD')).toBe('1');
+    expect(gitOut(root, 'symbolic-ref', '--short', 'HEAD')).toBe('main');
+    expect(storeHead(root)).toMatch(/^[0-9a-f]{40}$/);
+  });
+});
+
+describe('appendEvents', () => {
+  it('makes one commit per call with the actor as author', () => {
+    const root = makeTmpDir('log-t');
+    ensureStore(root);
+    const a = actor('ada@example.com');
+    const t = new Date('2026-12-14T10:00:00.000Z');
+    appendEvents(root, [ev(a, t), ev(a, new Date(t.getTime() + 1))]);
+    expect(gitOut(root, 'rev-list', '--count', 'HEAD')).toBe('2');
+    expect(gitOut(root, 'log', '-1', '--format=%an <%ae>')).toBe('Ada Lovelace <ada@example.com>');
+    expect(readEvents(root, eventsDir(root, NS, 'U-1')).events).toHaveLength(2);
+    appendEvents(root, []);
+    expect(gitOut(root, 'rev-list', '--count', 'HEAD')).toBe('2');
+  });
+
+  it('commits docs alongside events', () => {
+    const root = makeTmpDir('log-t');
+    ensureStore(root);
+    appendEvents(root, [ev(actor('a@x.io'), new Date())], [{ rel: `${NS}/units/U-1/docs/plan.md`, content: 'x' }]);
+    expect(gitOut(root, 'status', '--porcelain')).toBe('');
+    expect(fs.readFileSync(path.join(root, NS, 'units/U-1/docs/plan.md'), 'utf8')).toBe('x');
+  });
+
+  it('removes written files and throws git stderr when the commit fails', () => {
+    const root = makeTmpDir('log-t');
+    ensureStore(root);
+    const hook = path.join(root, '.git', 'hooks', 'pre-commit');
+    fs.mkdirSync(path.dirname(hook), { recursive: true });
+    fs.writeFileSync(hook, '#!/bin/sh\necho nope-from-hook >&2\nexit 1\n', { mode: 0o755 });
+    const e = ev(actor('a@x.io'), new Date());
+    expect(() => appendEvents(root, [e])).toThrow(/nope-from-hook/);
+    expect(fs.existsSync(path.join(eventsDir(root, NS, 'U-1'), `${e.id}.json`))).toBe(false);
+    expect(gitOut(root, 'status', '--porcelain')).toBe('');
+  });
+
+  it('appendEvents from two processes both commit', async () => {
+    const dist = path.join(repoRoot, 'dist/store/log.js');
+    if (!fs.existsSync(dist)) {
+      const b = spawnSync('npm', ['run', 'build'], { cwd: repoRoot, encoding: 'utf8' });
+      expect(b.status, b.stderr).toBe(0);
+    }
+    const root = makeTmpDir('log-t');
+    ensureStore(root);
+    const script = `
+      const [lib, evlib, root, who, n] = process.argv.slice(1);
+      const { appendEvents } = await import(lib);
+      const { newEventId } = await import(evlib);
+      const actor = { email: who + '@x.io', name: who, agent: 's', machine: 'm' };
+      for (let i = 0; i < Number(n); i++) {
+        const at = new Date();
+        appendEvents(root, [{ schema: 1, id: newEventId(at, actor), repo: '${NS}', unit: 'U-1',
+          type: 'history.note', at: at.toISOString(), actor, data: { text: who + i } }]);
+      }`;
+    const run = (who: string): Promise<number | null> =>
+      new Promise((resolve) => {
+        const c = spawn(
+          process.execPath,
+          ['--input-type=module', '-e', script, dist, path.join(repoRoot, 'dist/store/events.js'), root, who, '5'],
+          { stdio: 'inherit' },
+        );
+        c.on('close', resolve);
+      });
+    const codes = await Promise.all([run('amy'), run('bob')]);
+    expect(codes).toEqual([0, 0]);
+    expect(gitOut(root, 'rev-list', '--count', 'HEAD')).toBe('11');
+    const r = readEvents(root, eventsDir(root, NS, 'U-1'));
+    expect(r.skipped).toEqual([]);
+    expect(r.events).toHaveLength(10);
+    expect(gitOut(root, 'status', '--porcelain')).toBe('');
+  }, 60_000);
+});
+
+describe('readEvents', () => {
+  it('returns events in commit order even when ids sort the other way', () => {
+    const root = makeTmpDir('log-t');
+    ensureStore(root);
+    const a = actor('a@x.io');
+    const late = ev(a, new Date('2026-12-14T12:00:00.000Z'));
+    const early = ev(a, new Date('2026-12-14T09:00:00.000Z'));
+    expect(early.id < late.id).toBe(true);
+    appendEvents(root, [late]);
+    appendEvents(root, [early]);
+    const got = readEvents(root, eventsDir(root, NS, 'U-1')).events.map((e) => e.id);
+    expect(got).toEqual([late.id, early.id]);
+    // relative dir works too
+    expect(readEvents(root, `${NS}/units/U-1/events`).events).toHaveLength(2);
+  });
+
+  it('orders by id within one commit', () => {
+    const root = makeTmpDir('log-t');
+    ensureStore(root);
+    const a = actor('a@x.io');
+    const t = new Date('2026-12-14T09:00:00.000Z');
+    const e1 = ev(a, t);
+    const e2 = ev(a, new Date(t.getTime() + 5));
+    appendEvents(root, [e2, e1]);
+    expect(readEvents(root, eventsDir(root, NS, 'U-1')).events.map((e) => e.id)).toEqual([e1.id, e2.id]);
+  });
+
+  it('reports malformed json and schema failures in skipped', () => {
+    const root = makeTmpDir('log-t');
+    ensureStore(root);
+    const dir = eventsDir(root, NS, 'U-1');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'bad.json'), '{not json');
+    fs.writeFileSync(path.join(dir, 'odd.json'), '{"schema":2}');
+    spawnSync('git', ['add', '.'], { cwd: root });
+    spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@x.io', 'commit', '-q', '-m', 'bad'], { cwd: root });
+    appendEvents(root, [ev(actor('a@x.io'), new Date())]);
+    const r = readEvents(root, dir);
+    expect(r.events).toHaveLength(1);
+    expect(r.skipped.map((s) => path.basename(s.file)).sort()).toEqual(['bad.json', 'odd.json']);
+    expect(r.skipped.every((s) => s.reason.length > 0)).toBe(true);
+  });
+
+  it('does not return uncommitted files', () => {
+    const root = makeTmpDir('log-t');
+    ensureStore(root);
+    const dir = eventsDir(root, NS, 'U-1');
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'x.json'), '{}');
+    expect(readEvents(root, dir)).toEqual({ events: [], skipped: [] });
+  });
+});

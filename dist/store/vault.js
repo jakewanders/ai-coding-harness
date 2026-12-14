@@ -1,16 +1,16 @@
-import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { ensureStore } from './log.js';
 import { unitDir } from './paths.js';
-/** Create the vault directory and git-initialize it when `.git` is absent. */
+/** @deprecated removed in Task 8 */
 export function ensureVault(root) {
-    fs.mkdirSync(root, { recursive: true });
-    if (fs.existsSync(path.join(root, '.git')))
-        return;
-    execFileSync('git', ['-c', 'init.defaultBranch=main', 'init', '-q'], { cwd: root, stdio: 'ignore' });
+    ensureStore(root);
 }
 export const UNIT_SUBDIRS = ['reviews', 'runs', 'drafts'];
-/** Create `units/<id>` with its reviews, runs and drafts subdirectories. */
+/**
+ * Create `units/<id>` with its reviews, runs and drafts subdirectories.
+ * @deprecated removed in Task 8
+ */
 export function ensureUnitDir(vault, ns, id) {
     const dir = unitDir(vault, ns, id);
     for (const sub of UNIT_SUBDIRS)
