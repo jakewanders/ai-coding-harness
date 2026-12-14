@@ -110,7 +110,7 @@ Per-repo carry-forward ledger: standing asks and past landings that every later 
 
 Story summaries for a unit: the digest and its keyword index, the running history, and the wrap-up. Actions: write, get, history, wrapup.
 
-- `write` — Write digest.md (summary, decisions, tags) and update the cross-unit keyword index.
+- `write` — Write digest.md (summary, decisions, tags); the cross-unit keyword index picks it up on the next search.
 - `get` — Return the digest for a unit.
 - `history` — Append a line to the unit history when `line` is given; otherwise return the history.
 - `wrapup` — Render the wrap-up: PR link, stage table, scope ledger, not-built list, held drafts, and Not proven for reduced modes.
@@ -120,7 +120,7 @@ Story summaries for a unit: the digest and its keyword index, the running histor
 Cross-unit search over digests by keyword, and rebuilding of the digest index. Actions: search, reindex.
 
 - `search` — Keyword search over all digests (term overlap, tags weigh double); returns the top hits.
-- `reindex` — Rebuild index/digests.json from every digest.md in the vault.
+- `reindex` — Rebuild the local digest index cache from every digest.md in the team store.
 
 ## `system`
 

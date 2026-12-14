@@ -27,12 +27,20 @@ export interface LoadedUnit {
 }
 /**
  * Repo namespace for the checkout containing `cwd` (or `local/<dir>` outside
- * git). With `personalEmail` (team mode), a repo without a usable remote gets
+ * git; `<dir>` is the folder name slugged, see localDirSegment). With
+ * `personalEmail` (team mode), a repo without a usable remote gets
  * `local/<sha256(email)[0..8]>/<dir>` so teammates' unrelated checkouts don't merge (§7.2).
  */
 export declare function namespaceFor(cwd: string, opts?: {
     personalEmail?: string;
 }): string;
+/** What toolNamespace needs: the checkout, and (for team mode) the config and acting person. */
+export type NamespaceContext = Pick<ToolContext, 'cwd' | 'env'> & Partial<Pick<ToolContext, 'config' | 'actor'>>;
+/**
+ * The namespace tools use for `ctx.cwd`: namespaceFor, made per-person
+ * (R15) when `team.remote` is configured.
+ */
+export declare function toolNamespace(ctx: NamespaceContext): string;
 /** The acting person: ctx.actor when set, else resolved from git config / HARNESS_IDENTITY. */
 export declare function actorOf(ctx: ToolContext): Actor;
 /** Ids of every unit under the namespace that has an events/ directory, sorted. */
@@ -48,7 +56,15 @@ export interface LoadOptions {
  * data (worktree), and (unless `materialize: false`) materialize shared docs
  * into the working directory. Null when the unit has no events or no unit.created.
  */
-export declare function loadUnit(ctx: Pick<ToolContext, 'vault' | 'cwd' | 'env'>, id: string, opts?: LoadOptions): LoadedUnit | null;
+export declare function loadUnit(ctx: NamespaceContext & Pick<ToolContext, 'vault'>, id: string, opts?: LoadOptions): LoadedUnit | null;
+/**
+ * Record events for one ledger entry (`<ns>/ledger/<id>/events`) in one
+ * commit, through the same redaction and screen as unit writes. Throws
+ * ScreenError (nothing written) on a screen hit.
+ */
+export declare function recordLedger(ctx: ToolContext, ns: string, ledgerId: string, drafts: EventDraft[], opts?: {
+    message?: string;
+}): void;
 /**
  * Record events for a unit: capture changed shared docs from its working
  * directory, screen everything, append one commit, and return the reloaded

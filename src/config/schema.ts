@@ -15,9 +15,12 @@ const strList = z.array(z.string());
 
 export const SeverityValue = z.enum(['block', 'warn', 'off']);
 
-export const StoreSchema = z.object({
-  path: str.optional(),
+/** Team store: the shared git remote, where its clone lives, and the board's timing. */
+export const TeamSchema = z.object({
   remote: str.nullable().optional(),
+  path: str.optional(),
+  poll_seconds: z.number().int().positive().optional(),
+  stale_after_minutes: z.number().int().positive().optional(),
 }).strict();
 
 export const RolesSchema = z.object({
@@ -104,7 +107,7 @@ export const DiffauditRuleSchema = z.object({
 
 export const HarnessConfigSchema = z.object({
   schema: z.literal(1).optional(),
-  store: StoreSchema.optional(),
+  team: TeamSchema.optional(),
   roles: RolesSchema.optional(),
   repos: z.record(str, RepoSchema).optional(),
   environments: z.array(EnvironmentSchema).optional(),
@@ -118,6 +121,7 @@ export const HarnessConfigSchema = z.object({
 }).strict();
 
 export type HarnessConfig = z.infer<typeof HarnessConfigSchema>;
+export type TeamConfig = z.infer<typeof TeamSchema>;
 export type RepoConfig = z.infer<typeof RepoSchema>;
 export type CommandsConfig = z.infer<typeof CommandsSchema>;
 export type CapabilitiesConfig = z.infer<typeof CapabilitiesSchema>;

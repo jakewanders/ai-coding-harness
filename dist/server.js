@@ -19,7 +19,7 @@ export function makeContext(cwd = process.cwd(), env = process.env) {
         cwd,
         env,
         config,
-        vault: vaultRoot(env, config.config.store?.path),
+        vault: vaultRoot(env, config.config.team?.path),
         root: pluginRoot(),
         now: () => new Date(),
     };

@@ -4,26 +4,36 @@ import path from 'node:path';
 import { gitRoot, remoteUrl } from '../git/exec.js';
 import { resolveActor } from '../team/identity.js';
 import { EventSchema, newEventId } from './events.js';
-import { isSafeId, readLocal, workdirFor, workdirPath } from './local.js';
-import { appendEvents, ensureStore, eventsDir, readEvents } from './log.js';
-import { repoNamespace } from './paths.js';
+import { isSafeId, isSafeNamespace, readLocal, workdirFor, workdirPath } from './local.js';
+import { appendEvents, ensureStore, eventsDir, ledgerEventsDir, readEvents } from './log.js';
+import { localDirSegment, repoNamespace } from './paths.js';
 import { replayUnit } from './replay.js';
 import { ScreenError, dataItems, redactOutgoing, screenOutgoing } from './screen.js';
 import { captureDocs, markCaptured, materialize } from './workdir.js';
 export { ScreenError, screenOutgoing };
 /**
  * Repo namespace for the checkout containing `cwd` (or `local/<dir>` outside
- * git). With `personalEmail` (team mode), a repo without a usable remote gets
+ * git; `<dir>` is the folder name slugged, see localDirSegment). With
+ * `personalEmail` (team mode), a repo without a usable remote gets
  * `local/<sha256(email)[0..8]>/<dir>` so teammates' unrelated checkouts don't merge (§7.2).
  */
 export function namespaceFor(cwd, opts = {}) {
     const root = gitRoot(cwd);
-    const dir = path.basename(root ?? path.resolve(cwd));
+    const dir = localDirSegment(path.basename(root ?? path.resolve(cwd)));
     const ns = repoNamespace(root ? remoteUrl(root) : null, dir);
     if (!opts.personalEmail || ns !== `local/${dir}`)
         return ns;
     const hash = createHash('sha256').update(opts.personalEmail).digest('hex').slice(0, 8);
     return `local/${hash}/${dir}`;
+}
+/**
+ * The namespace tools use for `ctx.cwd`: namespaceFor, made per-person
+ * (R15) when `team.remote` is configured.
+ */
+export function toolNamespace(ctx) {
+    if (!ctx.config?.config.team?.remote)
+        return namespaceFor(ctx.cwd);
+    return namespaceFor(ctx.cwd, { personalEmail: (ctx.actor ?? resolveActor(ctx.cwd, ctx.env)).email });
 }
 /** The acting person: ctx.actor when set, else resolved from git config / HARNESS_IDENTITY. */
 export function actorOf(ctx) {
@@ -60,7 +70,7 @@ function replayed(root, ns, id) {
 export function loadUnit(ctx, id, opts = {}) {
     if (!isSafeId(id) || !hasStore(ctx.vault))
         return null;
-    const ns = opts.ns ?? namespaceFor(ctx.cwd);
+    const ns = opts.ns ?? toolNamespace(ctx);
     const { events, state, skipped } = replayed(ctx.vault, ns, id);
     if (events.length === 0 || state === null)
         return null;
@@ -84,17 +94,26 @@ function orderedIds(at, actor, count, taken) {
     throw new Error('could not allocate unique event ids');
 }
 /**
- * Build, validate, screen and commit events for one unit in a single commit.
- * Docs become doc.written events stored at `<ns>/units/<id>/docs/<name>/<event-id><ext>`.
+ * Build, validate, screen and commit events for one stream (a unit, or a
+ * ledger entry) in a single commit. Event data has emails redacted (R18) and
+ * everything passes the credential screen first. Docs (units only) become
+ * doc.written events stored at `<ns>/units/<id>/docs/<name>/<event-id><ext>`.
  */
-function commitUnit(ctx, ns, id, drafts, docs, message) {
+function commitStream(ctx, ns, stream, drafts, docs, message) {
     if (drafts.length === 0 && docs.length === 0)
         return false;
+    const target = 'unit' in stream ? stream.unit : stream.ledger;
+    if (!isSafeId(target))
+        throw new Error(`invalid ${'unit' in stream ? 'unit' : 'ledger'} id ${JSON.stringify(target)}`);
+    if (!isSafeNamespace(ns))
+        throw new Error(`invalid namespace ${JSON.stringify(ns)}`);
+    if ('ledger' in stream && docs.length)
+        throw new Error('ledger entries carry no docs');
     const actor = actorOf(ctx);
     const at = ctx.now();
-    const dir = eventsDir(ctx.vault, ns, id);
+    const dir = 'unit' in stream ? eventsDir(ctx.vault, ns, stream.unit) : ledgerEventsDir(ctx.vault, ns, stream.ledger);
     const ids = orderedIds(at, actor, drafts.length + docs.length, (eid) => fs.existsSync(path.join(dir, `${eid}.json`)));
-    const unitRel = path.posix.join(ns, 'units', id);
+    const unitRel = path.posix.join(ns, 'units', target);
     const docFiles = docs.map((d, i) => {
         const eid = ids[drafts.length + i];
         return { ...d, eid, rel: path.posix.join(unitRel, 'docs', d.name, `${eid}${path.posix.extname(d.name)}`) };
@@ -107,8 +126,7 @@ function commitUnit(ctx, ns, id, drafts, docs, message) {
         schema: 1,
         id: ids[i],
         repo: ns,
-        unit: d.ledger ? null : id,
-        ...(d.ledger ? { ledger: d.ledger } : {}),
+        ...('unit' in stream ? { unit: stream.unit } : { unit: null, ledger: stream.ledger }),
         type: d.type,
         at: at.toISOString(),
         actor,
@@ -130,6 +148,15 @@ function commitUnit(ctx, ns, id, drafts, docs, message) {
     return true;
 }
 /**
+ * Record events for one ledger entry (`<ns>/ledger/<id>/events`) in one
+ * commit, through the same redaction and screen as unit writes. Throws
+ * ScreenError (nothing written) on a screen hit.
+ */
+export function recordLedger(ctx, ns, ledgerId, drafts, opts = {}) {
+    ensureStore(ctx.vault);
+    commitStream(ctx, ns, { ledger: ledgerId }, drafts, [], opts.message);
+}
+/**
  * Record events for a unit: capture changed shared docs from its working
  * directory, screen everything, append one commit, and return the reloaded
  * unit. Throws ScreenError (nothing written) on a screen hit; a commit failure
@@ -140,7 +167,7 @@ export function record(ctx, unit, drafts, opts = {}) {
     if (!state)
         throw new Error(`unit "${unit.id}" not found in ${unit.ns}`);
     const docs = captureDocs(ctx.vault, unit.dir, state);
-    if (commitUnit(ctx, unit.ns, unit.id, drafts, docs, opts.message))
+    if (commitStream(ctx, unit.ns, { unit: unit.id }, drafts, docs, opts.message))
         markCaptured(unit.dir, docs);
     const loaded = loadUnit(ctx, unit.id, { ns: unit.ns });
     if (!loaded)
@@ -159,7 +186,7 @@ export function createUnit(ctx, ns, id, created, source, more = []) {
         throw new Error(`unit "${id}" already exists in ${ns}`);
     }
     const docs = source === null ? [] : [{ name: 'source.md', content: source }];
-    commitUnit(ctx, ns, id, [{ type: 'unit.created', data: created }, ...more], docs, `unit: create ${id}`);
+    commitStream(ctx, ns, { unit: id }, [{ type: 'unit.created', data: created }, ...more], docs, `unit: create ${id}`);
     const loaded = loadUnit(ctx, id, { ns });
     if (!loaded)
         throw new Error(`unit "${id}" could not be loaded after creation in ${ns}`);

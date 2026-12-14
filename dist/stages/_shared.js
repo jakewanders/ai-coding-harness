@@ -74,7 +74,7 @@ function decisionsSection(ctx) {
     const query = [req?.title ?? '', ...(req?.criteria.map((c) => c.text) ?? [])].join(' ').trim();
     if (!query)
         return [...lines, 'Nothing to search yet (no requirement).'];
-    const hits = searchIndex(readIndex(ctx.vault), query, { repo: ctx.state?.repo ?? ctx.header.repo, limit: 3 }).filter((h) => h.id !== ctx.state?.id);
+    const hits = searchIndex(readIndex(ctx.vault, ctx.env), query, { repo: ctx.state?.repo ?? ctx.header.repo, limit: 3 }).filter((h) => h.id !== ctx.state?.id);
     if (!hits.length)
         return [...lines, 'No related digests found; `recall search` with other terms if you suspect prior work.'];
     for (const h of hits) {

@@ -16,6 +16,7 @@ import {
 } from '../../src/store/unit-store.js';
 import { makeCtx } from '../helpers/ctx.js';
 import { makeRepo, runGit } from '../helpers/git.js';
+import { localDirSegment } from '../../src/store/paths.js';
 
 const created: UnitCreatedData = {
   source: { kind: 'ticket', ref: 'SIT-42', pinned: true },
@@ -154,7 +155,7 @@ describe('unit store', () => {
 
   it('team mode namespaces remoteless repos per person', () => {
     const repo = makeRepo({});
-    const dir = path.basename(repo);
+    const dir = localDirSegment(path.basename(repo));
     const hash = createHash('sha256').update('dev@acme.io').digest('hex').slice(0, 8);
     expect(namespaceFor(repo)).toBe(`local/${dir}`);
     expect(namespaceFor(repo, { personalEmail: 'dev@acme.io' })).toBe(`local/${hash}/${dir}`);

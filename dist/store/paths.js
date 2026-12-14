@@ -1,5 +1,6 @@
 import os from 'node:os';
 import path from 'node:path';
+import { slugify } from './ids.js';
 /** Home directory used for `~` handling: HARNESS_HOME wins, then the OS home. */
 export function defaultHome(env = process.env) {
     return env.HARNESS_HOME || os.homedir();
@@ -22,16 +23,24 @@ export function expandHome(p, home = defaultHome()) {
     return p;
 }
 /**
- * Vault location: env HARNESS_VAULT, then the configured store path, then
- * `~/.harness/vault` under HARNESS_HOME (or the OS home).
+ * Team store location: env HARNESS_VAULT, then the configured `team.path`,
+ * then `~/.harness/team` under HARNESS_HOME (or the OS home).
  */
-export function vaultRoot(env = process.env, storePath) {
+export function vaultRoot(env = process.env, teamPath) {
     if (env.HARNESS_VAULT)
         return env.HARNESS_VAULT;
     const home = defaultHome(env);
-    if (storePath)
-        return expandHome(storePath, home);
-    return path.join(home, '.harness', 'vault');
+    if (teamPath)
+        return expandHome(teamPath, home);
+    return path.join(home, '.harness', 'team');
+}
+/**
+ * The `<dir>` segment of a `local/...` namespace: the folder name slugged so it
+ * fits the store's path rules (`My Repo+2` -> `my-repo-2`), or `repo` when
+ * nothing survives.
+ */
+export function localDirSegment(folder) {
+    return slugify(folder) || 'repo';
 }
 /**
  * `<host>/<owner>/<name>` from an origin remote url (ssh scp-style, ssh://,
@@ -78,4 +87,13 @@ export function localRoot(env = process.env) {
     if (env.HARNESS_LOCAL)
         return env.HARNESS_LOCAL;
     return path.join(defaultHome(env), '.harness', 'local');
+}
+/**
+ * Local cache root (never committed): HARNESS_CACHE, else a sibling of the
+ * local root, which is `<home>/.harness/cache` by default.
+ */
+export function cacheRoot(env = process.env) {
+    if (env.HARNESS_CACHE)
+        return env.HARNESS_CACHE;
+    return path.join(path.dirname(localRoot(env)), 'cache');
 }

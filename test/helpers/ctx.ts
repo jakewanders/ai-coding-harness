@@ -15,7 +15,7 @@ export function makeCtx(overrides: Partial<ToolContext> = {}): ToolContext {
     cwd,
     env,
     config,
-    vault: vaultRoot(env, config.config.store?.path),
+    vault: vaultRoot(env, config.config.team?.path),
     root: repoRoot,
     now: () => new Date('2026-09-04T12:00:00.000Z'),
     actor: { email: 'harness@example.test', name: 'Harness Test', agent: 'test-agent', machine: 'm1' },

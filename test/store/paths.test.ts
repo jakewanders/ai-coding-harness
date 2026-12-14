@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { expandHome, homeRelative, repoNamespace, unitDir, vaultRoot } from '../../src/store/paths.js';
+import { cacheRoot, expandHome, homeRelative, localDirSegment, repoNamespace, unitDir, vaultRoot } from '../../src/store/paths.js';
 
 describe('homeRelative / expandHome', () => {
   it('collapses a path under home to ~/ and expands it back', () => {
@@ -34,14 +34,14 @@ describe('vaultRoot', () => {
     expect(vaultRoot({ HARNESS_VAULT: '/v1', HARNESS_HOME: '/h' }, '/v2')).toBe('/v1');
   });
 
-  it('then the configured store path, expanding ~', () => {
+  it('then the configured team path, expanding ~', () => {
     expect(vaultRoot({ HARNESS_HOME: '/h' }, '/v2')).toBe('/v2');
     expect(vaultRoot({ HARNESS_HOME: '/h' }, '~/store')).toBe('/h/store');
   });
 
-  it('then ~/.harness/vault under HARNESS_HOME', () => {
-    expect(vaultRoot({ HARNESS_HOME: '/h' })).toBe('/h/.harness/vault');
-    expect(vaultRoot({ HARNESS_HOME: '/h' }, null)).toBe('/h/.harness/vault');
+  it('then ~/.harness/team under HARNESS_HOME', () => {
+    expect(vaultRoot({ HARNESS_HOME: '/h' })).toBe('/h/.harness/team');
+    expect(vaultRoot({ HARNESS_HOME: '/h' }, null)).toBe('/h/.harness/team');
   });
 
   it('reads process.env by default', () => {
@@ -68,5 +68,21 @@ describe('repoNamespace', () => {
 describe('unitDir', () => {
   it('joins vault, namespace, units and id', () => {
     expect(unitDir('/v', 'example.test/o/n', 'ABC-1')).toBe('/v/example.test/o/n/units/ABC-1');
+  });
+});
+
+describe('cacheRoot', () => {
+  it('is HARNESS_CACHE, else a sibling of the local root', () => {
+    expect(cacheRoot({ HARNESS_CACHE: '/c', HARNESS_HOME: '/h' })).toBe('/c');
+    expect(cacheRoot({ HARNESS_HOME: '/h' })).toBe('/h/.harness/cache');
+    expect(cacheRoot({ HARNESS_HOME: '/h', HARNESS_LOCAL: '/x/local' })).toBe('/x/cache');
+  });
+});
+
+describe('localDirSegment', () => {
+  it('slugs the folder name and falls back to repo', () => {
+    expect(localDirSegment('My Repo+2')).toBe('my-repo-2');
+    expect(localDirSegment('proj')).toBe('proj');
+    expect(localDirSegment('+++')).toBe('repo');
   });
 });

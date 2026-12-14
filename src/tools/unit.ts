@@ -15,7 +15,7 @@ import { selectDocs } from '../kits/select.js';
 import { syntheticId } from '../store/ids.js';
 import type { Report, SourceKind, StageName, UnitState } from '../store/state.js';
 import { applyTransition } from '../store/transition.js';
-import { createUnit, listUnitIds, loadUnit, namespaceFor, note, record, resolveUnit, type LoadedUnit } from '../store/units.js';
+import { createUnit, listUnitIds, loadUnit, note, record, resolveUnit, toolNamespace, type LoadedUnit } from '../store/units.js';
 import { readSharedDoc } from '../store/workdir.js';
 
 const SOURCE_KINDS = ['ticket', 'pr', 'url', 'file', 'conversation', 'text'] as const;
@@ -57,8 +57,8 @@ function routing(state: UnitState, ctx: ToolContext, mode: ModeDef) {
 }
 
 function notFound(id: string, ctx: ToolContext): ToolResult {
-  const known = listUnitIds(ctx.vault, namespaceFor(ctx.cwd));
-  return fail(`unit "${id}" not found in ${namespaceFor(ctx.cwd)}${known.length ? `; known: ${known.join(', ')}` : ''}`);
+  const known = listUnitIds(ctx.vault, toolNamespace(ctx));
+  return fail(`unit "${id}" not found in ${toolNamespace(ctx)}${known.length ? `; known: ${known.join(', ')}` : ''}`);
 }
 
 function pinnedText(source: SourceKind, text: string | undefined, ref: string | undefined): string | null {
@@ -81,7 +81,7 @@ export const unitTool = defineTool({
         text: z.string().optional().describe('Verbatim source text to pin.'),
       }),
       handler: async (input, ctx) => {
-        const ns = namespaceFor(ctx.cwd);
+        const ns = toolNamespace(ctx);
         if (input.source === 'ticket' && !input.ref && !input.id) return fail('unit start: ticket sources need a ref (the ticket key)');
         if (input.source === 'file' && !input.ref && input.text === undefined) return fail('unit start: file sources need a ref (the path) or text');
         const prNumber = input.source === 'pr' && input.ref ? /(\d+)\s*$/.exec(input.ref.trim())?.[1] : undefined;
@@ -134,7 +134,7 @@ export const unitTool = defineTool({
       describe: 'List every unit in the current repo namespace.',
       schema: z.object({}),
       handler: async (_input, ctx) => {
-        const ns = namespaceFor(ctx.cwd);
+        const ns = toolNamespace(ctx);
         const units = listUnitIds(ctx.vault, ns)
           .map((id) => loadUnit(ctx, id, { materialize: false, ns }))
           .filter((u): u is LoadedUnit => u !== null)
@@ -160,13 +160,13 @@ export const unitTool = defineTool({
         if (!entry) return fail(`unit brief: unknown stage "${stageName}"; stages: ${CORE_ORDER.join(', ')} and the standalone flows`);
         if (!entry.standalone && !unit) return fail(`unit brief: stage ${stageName} needs a unit; pass id or check out its branch`);
 
-        const ns = namespaceFor(ctx.cwd);
+        const ns = toolNamespace(ctx);
         let gates: ResolvedGate[] = [];
         if (unit && isCoreStage(stageName)) gates = await gatesFor(stageName, unit, ctx, modeOf(unit.state, ctx));
         const repoProfile = ctx.config.config.repos?.[unit?.state.repo ?? ns];
         const docs = selectDocs(ctx.config.kits ?? [], { tags: repoProfile?.tags ?? [], capabilities: (repoProfile?.capabilities ?? {}) as Record<string, unknown> });
         const header = buildHeader({ state: unit?.state ?? null, stage: stageName, config: ctx.config, namespace: ns, root: ctx.root, gates, docs, baseBranch: defaultBranch(ctx.cwd) });
-        const briefCtx: BriefContext = { state: unit?.state ?? null, config: ctx.config, header, vault: ctx.vault, root: ctx.root, quiet: input.quiet ?? false, unitDir: unit?.dir ?? null, cwd: ctx.cwd };
+        const briefCtx: BriefContext = { state: unit?.state ?? null, config: ctx.config, header, vault: ctx.vault, root: ctx.root, quiet: input.quiet ?? false, unitDir: unit?.dir ?? null, cwd: ctx.cwd, env: ctx.env };
         const text = renderBrief(briefCtx);
         return result(text, envelope(true, `brief for ${stageName}${unit ? ` (${unit.id})` : ''}`, { unit: unit?.id ?? null, stage: stageName, gates: header.gates, config_errors: header.config_errors.length }));
       },

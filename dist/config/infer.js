@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { defaultBranch, gitRoot, remoteUrl } from '../git/exec.js';
-import { repoNamespace } from '../store/paths.js';
+import { localDirSegment, repoNamespace } from '../store/paths.js';
 export const COMMAND_FIELDS = ['install', 'check', 'test', 'lint', 'typecheck', 'e2e'];
 /** Collects guesses; the first guess for a field wins, so readers run most-specific first. */
 class Guesses {
@@ -169,7 +169,7 @@ function readMakefile(root, g) {
  */
 export function inferProfile(cwd) {
     const root = gitRoot(cwd) ?? path.resolve(cwd);
-    const namespace = repoNamespace(gitRoot(cwd) ? remoteUrl(root) : null, path.basename(root));
+    const namespace = repoNamespace(gitRoot(cwd) ? remoteUrl(root) : null, localDirSegment(path.basename(root)));
     const g = new Guesses();
     if (gitRoot(cwd)) {
         const branch = defaultBranch(root);

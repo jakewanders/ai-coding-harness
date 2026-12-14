@@ -1,6 +1,6 @@
 import type { z } from 'zod';
 import type { ConfigError } from '../contracts/header.js';
-import { upgradeLegacyConfig } from './legacy.js';
+import { REMOVED_KEYS, upgradeLegacyConfig } from './legacy.js';
 import { HarnessConfigSchema, type HarnessConfig } from './schema.js';
 import { lineOfPath, type LocatedDocument } from './yaml.js';
 
@@ -85,6 +85,18 @@ export function validateLayer(raw: unknown, file: string, located: LocatedDocume
         path: 'schema',
         line: located ? lineOfPath(located, ['schema']) : null,
         message: `unsupported config schema ${JSON.stringify(raw.schema)}; expected 1 (${MIGRATION_NOTE})`,
+      },
+    };
+  }
+  const removed = Object.keys(REMOVED_KEYS).find((key) => key in raw);
+  if (removed) {
+    return {
+      error: {
+        file,
+        path: removed,
+        line: located ? lineOfPath(located, [removed]) : null,
+        message: REMOVED_KEYS[removed]!,
+        valid_keys: validKeysAt(HarnessConfigSchema, []),
       },
     };
   }

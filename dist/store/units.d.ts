@@ -1,11 +1,12 @@
 import type { ToolContext } from '../registry/tools.js';
 import type { EventDraft } from './events.js';
+import type { NamespaceContext } from './unit-store.js';
 import { type LoadOptions, type LoadedUnit } from './unit-store.js';
-export { actorOf, createUnit, listUnitIds, loadUnit, namespaceFor, record, ScreenError, screenOutgoing, type LoadedUnit, type LoadNotes, type LoadOptions, type UnitCreatedData, } from './unit-store.js';
+export { actorOf, createUnit, listUnitIds, loadUnit, namespaceFor, record, recordLedger, toolNamespace, ScreenError, screenOutgoing, type LoadedUnit, type LoadNotes, type LoadOptions, type NamespaceContext, type UnitCreatedData, } from './unit-store.js';
 /** The unit's local working directory (where its shared docs are materialized). Not created. */
-export declare function unitDirFor(ctx: Pick<ToolContext, 'cwd' | 'env'>, id: string): string;
+export declare function unitDirFor(ctx: NamespaceContext, id: string): string;
 /** Unit id implied by the checked-out branch, or null. */
-export declare function unitFromCwd(ctx: Pick<ToolContext, 'cwd' | 'vault'>): string | null;
+export declare function unitFromCwd(ctx: NamespaceContext & Pick<ToolContext, 'vault'>): string | null;
 /** Resolve `id` when given, else the branch-implied unit. */
 export declare function resolveUnit(ctx: ToolContext, id?: string | null, opts?: LoadOptions): LoadedUnit | null;
 /** A history.note draft: one line of the unit's running history. */

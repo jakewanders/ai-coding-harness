@@ -169,8 +169,8 @@ const GUARDS: Guard[] = [noBypassFlags, protectedBranch, credentialScan, oversiz
 function buildCtx(payload: HookPayload, deps: GuardDeps): Ctx {
   const root = gitRoot(payload.cwd);
   const config = deps.config ?? loadConfig({ cwd: payload.cwd, env: deps.env });
-  const vault = deps.vault ?? vaultRoot(deps.env, config.config.store?.path);
-  const unit = root ? resolveUnitRecord(payload.cwd, vault, deps.env) : null;
+  const vault = deps.vault ?? vaultRoot(deps.env, config.config.team?.path);
+  const unit = root ? resolveUnitRecord(payload.cwd, vault, deps.env, config) : null;
   return { payload, deps, command: payload.command ?? '', root, config, vault, unit, staged: null };
 }
 

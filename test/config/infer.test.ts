@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { inferProfile, type Guess } from '../../src/config/infer.js';
 import { makeRepo } from '../helpers/git.js';
 import { makeTmpDir } from '../helpers/tmp.js';
+import { localDirSegment } from '../../src/store/paths.js';
 
 function find(guesses: Guess[], field: string): Guess | undefined {
   return guesses.find((g) => g.field === field);
@@ -85,7 +86,7 @@ describe('inferProfile', () => {
     const repo = makeRepo({ 'a': '1' });
     const { namespace } = inferProfile(repo);
     expect(namespace.startsWith('local/')).toBe(true);
-    expect(namespace).toBe(`local/${path.basename(repo)}`);
+    expect(namespace).toBe(`local/${localDirSegment(path.basename(repo))}`);
   });
 
   it('derives the namespace from the remote when present', () => {
@@ -97,7 +98,7 @@ describe('inferProfile', () => {
     const dir = makeTmpDir('harness-empty');
     const result = inferProfile(dir);
     expect(result.guesses).toEqual([]);
-    expect(result.namespace).toBe(`local/${path.basename(dir)}`);
+    expect(result.namespace).toBe(`local/${localDirSegment(path.basename(dir))}`);
   });
 
   it('never guesses a field twice', () => {

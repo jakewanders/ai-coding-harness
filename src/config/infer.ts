@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { defaultBranch, gitRoot, remoteUrl } from '../git/exec.js';
-import { repoNamespace } from '../store/paths.js';
+import { localDirSegment, repoNamespace } from '../store/paths.js';
 
 export interface Guess {
   field: string;
@@ -176,7 +176,7 @@ function readMakefile(root: string, g: Guesses): void {
  */
 export function inferProfile(cwd: string): InferredProfile {
   const root = gitRoot(cwd) ?? path.resolve(cwd);
-  const namespace = repoNamespace(gitRoot(cwd) ? remoteUrl(root) : null, path.basename(root));
+  const namespace = repoNamespace(gitRoot(cwd) ? remoteUrl(root) : null, localDirSegment(path.basename(root)));
   const g = new Guesses();
 
   if (gitRoot(cwd)) {

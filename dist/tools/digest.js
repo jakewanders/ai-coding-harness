@@ -6,7 +6,7 @@ import '../gates/index.js';
 import { resolveMode, UnknownModeError } from '../modes.js';
 import { action, defineTool, fail, result } from '../registry/tools.js';
 import { parseRequirement } from '../spec/requirement.js';
-import { entryFor, parseDigest, renderDigest, upsertEntry } from '../store/index.js';
+import { entryFor, parseDigest, renderDigest } from '../store/index.js';
 import { loadUnit, note, record, withDocs } from '../store/units.js';
 import { renderWrapup, stageTable } from '../text/wrapup.js';
 function withUnit(ctx, id, fn) {
@@ -41,7 +41,7 @@ export const digestTool = defineTool({
     description: 'Story summaries for a unit: the digest and its keyword index, the running history, and the wrap-up.',
     actions: {
         write: action({
-            describe: 'Write digest.md (summary, decisions, tags) and update the cross-unit keyword index.',
+            describe: 'Write digest.md (summary, decisions, tags); the cross-unit keyword index picks it up on the next search.',
             schema: z.object({
                 id: z.string().describe('Unit id.'),
                 summary: z.string().min(1).describe('One-paragraph story summary.'),
@@ -52,8 +52,7 @@ export const digestTool = defineTool({
                 const digest = { summary: input.summary, decisions: input.decisions, tags: input.tags ?? [] };
                 withDocs(unit.dir, { 'digest.md': renderDigest(unit.id, digest) }, () => record(ctx, unit, [note(`digest written (${digest.decisions.length} decision(s))`)]));
                 const entry = entryFor(unit.id, unit.state.repo, digest, ctx.now().toISOString());
-                upsertEntry(ctx.vault, entry);
-                return result(`Digest written for ${unit.id}; index updated (${entry.tokens.length} tokens).`, envelope(true, 'digest written', { id: unit.id, digest, tokens: entry.tokens }));
+                return result(`Digest written for ${unit.id} (${entry.tokens.length} index tokens).`, envelope(true, 'digest written', { id: unit.id, digest, tokens: entry.tokens }));
             }),
         }),
         get: action({
@@ -73,7 +72,7 @@ export const digestTool = defineTool({
                     record(ctx, unit, [note(input.line)]);
                     return result(`Appended to history: ${input.line}`, envelope(true, 'history appended', { id: unit.id, line: input.line }));
                 }
-                const lines = (readIf(path.join(unit.dir, 'history.md')) ?? '').trimEnd().split('\n').filter(Boolean);
+                const lines = unit.state.history ?? [];
                 return result(lines.join('\n') || 'No history yet.', envelope(true, `${lines.length} history line(s)`, { id: unit.id, lines }));
             }),
         }),

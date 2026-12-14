@@ -1,7 +1,6 @@
 import type { EvidenceKind } from '../evidence/kinds.js';
 import { STATE_SCHEMA } from './schema.js';
 export { STATE_SCHEMA };
-export { appendHistory } from './history.js';
 export type StageName = 'define' | 'build' | 'review' | 'walkthrough' | 'pr' | 'wrap_up';
 export type UnitKind = 'feature' | 'bug' | 'chore' | 'unknown';
 export type SourceKind = 'ticket' | 'pr' | 'url' | 'file' | 'conversation' | 'text';
@@ -118,9 +117,4 @@ export interface UnitState {
         name: string;
     };
 }
-export declare const STATE_FILE = "state.json";
 export declare function createState(init: Pick<UnitState, 'id' | 'repo' | 'tracked' | 'source' | 'mode' | 'base_branch'>, now?: () => Date): UnitState;
-/** Read state.json, migrating an old schema in memory and writing it back. */
-export declare function readState(dir: string): UnitState;
-/** Validate and write state.json with home-relative paths and a fresh updated_at. */
-export declare function writeState(dir: string, s: UnitState, now?: () => Date): void;

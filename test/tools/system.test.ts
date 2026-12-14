@@ -30,7 +30,7 @@ describe('system doctor', () => {
       roles: Record<string, unknown>;
       kits: unknown[];
       environments: unknown[];
-      vault: { path: string; exists: boolean; git: boolean; remote: string | null };
+      vault: { path: string; exists: boolean; git: boolean; remote: string | null; configured_remote: string | null };
       build: { dist: boolean; version: string | null; matches: boolean };
       proposed_repo_config: string;
       errors: unknown[];
@@ -40,7 +40,7 @@ describe('system doctor', () => {
     expect(data.layers.map((l) => l.name)).toEqual(['defaults', 'user', 'repo']);
     expect(data.roles.tracker).toBe('unwired');
     expect(data.kits).toEqual([]);
-    expect(data.vault).toMatchObject({ git: false, remote: null });
+    expect(data.vault).toMatchObject({ git: false, remote: null, configured_remote: null });
     expect(data.vault.path.length).toBeGreaterThan(0);
     expect(data.build).toMatchObject({ dist: true, matches: true });
     expect(data.build.version).toBe(VERSION);
@@ -71,16 +71,17 @@ describe('system doctor', () => {
 describe('system config', () => {
   it('merged shows the effective config with a provenance map', async () => {
     const repo = nodeRepo({ '.harness.yaml': 'schema: 1\nprotected_branches: [main, develop]\nrepos:\n  "local/x":\n    base_branch: develop\n' });
-    fs.writeFileSync(process.env.HARNESS_CONFIG!, 'schema: 1\nstore:\n  path: ~/custom-vault\n');
+    fs.writeFileSync(process.env.HARNESS_CONFIG!, 'schema: 1\nteam:\n  path: ~/custom-vault\n');
     const r = await dispatch(systemTool, { action: 'config', mode: 'merged' }, makeCtx({ cwd: repo }));
     expect(r.envelope.ok).toBe(true);
     const data = r.envelope.data as { config: Record<string, unknown>; provenance: Record<string, string> };
-    expect((data.config.store as { path: string }).path).toBe('~/custom-vault');
-    expect(data.provenance['store.path']).toBe('user');
+    expect((data.config.team as { path: string }).path).toBe('~/custom-vault');
+    expect(data.provenance['team.path']).toBe('user');
     expect(data.provenance['protected_branches']).toBe('repo');
     expect(data.provenance['repos.local/x.base_branch']).toBe('repo');
-    expect(data.provenance['store.remote']).toBe('defaults');
-    expect(r.text).toContain('store.path');
+    expect(data.provenance['team.remote']).toBe('defaults');
+    expect(data.provenance['team.poll_seconds']).toBe('defaults');
+    expect(r.text).toContain('team.path');
   });
 
   it('propose returns the doctor proposal; write refuses to overwrite without the flag and writes when allowed', async () => {

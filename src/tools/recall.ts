@@ -15,7 +15,7 @@ export const recallTool = defineTool({
         limit: z.number().int().positive().max(100).optional().describe('Maximum hits (default 10).'),
       }),
       handler: async (input, ctx) => {
-        const hits = searchIndex(readIndex(ctx.vault), input.query, { repo: input.repo, limit: input.limit });
+        const hits = searchIndex(readIndex(ctx.vault, ctx.env), input.query, { repo: input.repo, limit: input.limit });
         const text = hits.length
           ? hits.map((h) => `- ${h.id} (${h.repo}, score ${h.score}, matched ${h.matched.join(' ')}): ${h.summary}`).join('\n')
           : `No matches for "${input.query}".`;
@@ -23,10 +23,10 @@ export const recallTool = defineTool({
       },
     }),
     reindex: action({
-      describe: 'Rebuild index/digests.json from every digest.md in the vault.',
+      describe: 'Rebuild the local digest index cache from every digest.md in the team store.',
       schema: z.object({}),
       handler: async (_input, ctx) => {
-        const index = rebuildIndex(ctx.vault, ctx.now);
+        const index = rebuildIndex(ctx.vault, ctx.env);
         return result(`Indexed ${index.entries.length} digest(s).`, envelope(true, `${index.entries.length} indexed`, { indexed: index.entries.length, ids: index.entries.map((e) => e.id) }));
       },
     }),

@@ -1,5 +1,6 @@
 import os from 'node:os';
 import path from 'node:path';
+import { slugify } from './ids.js';
 
 /** Home directory used for `~` handling: HARNESS_HOME wins, then the OS home. */
 export function defaultHome(env: NodeJS.ProcessEnv = process.env): string {
@@ -22,14 +23,23 @@ export function expandHome(p: string, home: string = defaultHome()): string {
 }
 
 /**
- * Vault location: env HARNESS_VAULT, then the configured store path, then
- * `~/.harness/vault` under HARNESS_HOME (or the OS home).
+ * Team store location: env HARNESS_VAULT, then the configured `team.path`,
+ * then `~/.harness/team` under HARNESS_HOME (or the OS home).
  */
-export function vaultRoot(env: NodeJS.ProcessEnv = process.env, storePath?: string | null): string {
+export function vaultRoot(env: NodeJS.ProcessEnv = process.env, teamPath?: string | null): string {
   if (env.HARNESS_VAULT) return env.HARNESS_VAULT;
   const home = defaultHome(env);
-  if (storePath) return expandHome(storePath, home);
-  return path.join(home, '.harness', 'vault');
+  if (teamPath) return expandHome(teamPath, home);
+  return path.join(home, '.harness', 'team');
+}
+
+/**
+ * The `<dir>` segment of a `local/...` namespace: the folder name slugged so it
+ * fits the store's path rules (`My Repo+2` -> `my-repo-2`), or `repo` when
+ * nothing survives.
+ */
+export function localDirSegment(folder: string): string {
+  return slugify(folder) || 'repo';
 }
 
 /**
@@ -76,4 +86,13 @@ export function unitDir(vault: string, ns: string, id: string): string {
 export function localRoot(env: NodeJS.ProcessEnv = process.env): string {
   if (env.HARNESS_LOCAL) return env.HARNESS_LOCAL;
   return path.join(defaultHome(env), '.harness', 'local');
+}
+
+/**
+ * Local cache root (never committed): HARNESS_CACHE, else a sibling of the
+ * local root, which is `<home>/.harness/cache` by default.
+ */
+export function cacheRoot(env: NodeJS.ProcessEnv = process.env): string {
+  if (env.HARNESS_CACHE) return env.HARNESS_CACHE;
+  return path.join(path.dirname(localRoot(env)), 'cache');
 }

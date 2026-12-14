@@ -47,7 +47,7 @@ export function runDoctor(ctx) {
         roles: roleWiring(ctx.config.config),
         kits: ctx.config.kits.map((k) => ({ name: k.name, dir: k.dir, docs: k.docs.length, rules: k.rules.length })),
         environments: ctx.config.config.environments ?? [],
-        vault: { path: homeRelative(ctx.vault), exists: fs.existsSync(ctx.vault), git: vaultGit, remote: vaultGit ? remoteUrl(ctx.vault) : null },
+        vault: { path: homeRelative(ctx.vault), exists: fs.existsSync(ctx.vault), git: vaultGit, remote: vaultGit ? remoteUrl(ctx.vault) : null, configured_remote: ctx.config.config.team?.remote ?? null },
         build: buildHealth(ctx.root),
         proposed_repo_config: proposeRepoConfig(profile),
     };
@@ -63,7 +63,7 @@ export function renderDoctor(r) {
     lines.push('', '## Roles', '', ...Object.entries(r.roles).map(([role, w]) => `- ${role}: ${w === 'unwired' ? 'unwired' : w.join(', ')}`));
     lines.push('', '## Kits', '', ...(r.kits.length ? r.kits.map((k) => `- ${k.name}: ${k.docs} doc(s), ${k.rules} rule(s)`) : ['- none']));
     lines.push('', '## Environments', '', ...(r.environments.length ? r.environments.map((e) => `- ${e.name} (${e.role ?? 'no role'}): ${e.url ?? 'no url'}`) : ['- none']));
-    lines.push('', '## Vault', '', `- path: ${r.vault.path}`, `- exists: ${r.vault.exists}, git: ${r.vault.git}, remote: ${r.vault.remote ?? 'none'}`);
+    lines.push('', '## Team store', '', `- path: ${r.vault.path}`, `- exists: ${r.vault.exists}, git: ${r.vault.git}, remote: ${r.vault.remote ?? 'none'}`, `- team.remote (config): ${r.vault.configured_remote ?? 'none (solo)'}`);
     lines.push('', '## Build', '', `- dist present: ${r.build.dist}; dist version ${r.build.version ?? 'unknown'} ${r.build.matches ? 'matches' : 'does NOT match'} package ${VERSION}`);
     lines.push('', '## Proposed .harness.yaml', '', '```yaml', r.proposed_repo_config.trimEnd(), '```');
     return lines.join('\n');

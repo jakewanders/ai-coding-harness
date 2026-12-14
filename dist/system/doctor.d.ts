@@ -16,11 +16,13 @@ export interface DoctorReport {
         rules: number;
     }>;
     environments: NonNullable<HarnessConfig['environments']>;
+    /** The team store clone (`team.path`, or HARNESS_VAULT): its git remote, and the `team.remote` the config asks for. */
     vault: {
         path: string;
         exists: boolean;
         git: boolean;
         remote: string | null;
+        configured_remote: string | null;
     };
     build: {
         dist: boolean;

@@ -1,4 +1,4 @@
-import { upgradeLegacyConfig } from './legacy.js';
+import { REMOVED_KEYS, upgradeLegacyConfig } from './legacy.js';
 import { HarnessConfigSchema } from './schema.js';
 import { lineOfPath } from './yaml.js';
 export const MIGRATION_NOTE = 'run `system config` to migrate';
@@ -79,6 +79,18 @@ export function validateLayer(raw, file, located) {
                 path: 'schema',
                 line: located ? lineOfPath(located, ['schema']) : null,
                 message: `unsupported config schema ${JSON.stringify(raw.schema)}; expected 1 (${MIGRATION_NOTE})`,
+            },
+        };
+    }
+    const removed = Object.keys(REMOVED_KEYS).find((key) => key in raw);
+    if (removed) {
+        return {
+            error: {
+                file,
+                path: removed,
+                line: located ? lineOfPath(located, [removed]) : null,
+                message: REMOVED_KEYS[removed],
+                valid_keys: validKeysAt(HarnessConfigSchema, []),
             },
         };
     }

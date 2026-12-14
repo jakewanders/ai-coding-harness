@@ -78,7 +78,7 @@ describe('loadConfig', () => {
     expect(repo.base_branch).toBe('develop');
     expect(repo.commands).toEqual({ test: 'npm run test:ci', lint: 'npm run lint' });
     expect(repo.capabilities).toEqual({ browser_ui: true });
-    expect(loaded.config.store!.path).toBe('~/vault-user');
+    expect(loaded.config.team!.path).toBe('~/vault-user');
     expect(loaded.config.protected_branches).toEqual(['main', 'develop']);
     expect(loaded.layers.find((l) => l.name === 'repo')!.file).toMatch(/\.harness\.yaml$/);
   });
@@ -87,7 +87,7 @@ describe('loadConfig', () => {
     const file = userFile(fixture('schema0.yaml'));
     const cwd = makeTmpDir('harness-nogit');
     const loaded = loadConfig({ cwd, env: process.env });
-    expect(loaded.config.store).toEqual(DEFAULTS.store);
+    expect(loaded.config.team).toEqual(DEFAULTS.team);
     expect(loaded.errors).toHaveLength(1);
     expect(loaded.errors[0]).toMatchObject({ file, path: 'schema' });
     expect(loaded.errors[0]!.message).toMatch(/migrat/i);
@@ -147,5 +147,31 @@ describe('loadConfig', () => {
     const { HARNESS_CONFIG: _drop, ...env } = process.env;
     const loaded = loadConfig({ cwd: makeTmpDir('harness-nogit'), env });
     expect(loaded.config.kits).toEqual(['home-kit']);
+  });
+});
+
+describe('team config', () => {
+  it('team defaults load', () => {
+    const cwd = makeTmpDir('harness-nogit');
+    const loaded = loadConfig({ cwd, env: { HARNESS_HOME: makeTmpDir('harness-home-empty') } });
+    expect(loaded.errors).toEqual([]);
+    expect(loaded.config.team).toEqual({ remote: null, path: '~/.harness/team', poll_seconds: 30, stale_after_minutes: 120 });
+    expect('store' in loaded.config).toBe(false);
+    userFile('schema: 1\nteam:\n  remote: git@example.test:acme/harness-team.git\n  poll_seconds: 60\n');
+    const merged = loadConfig({ cwd, env: process.env });
+    expect(merged.errors).toEqual([]);
+    expect(merged.config.team).toEqual({ remote: 'git@example.test:acme/harness-team.git', path: '~/.harness/team', poll_seconds: 60, stale_after_minutes: 120 });
+  });
+
+  it('store key reports a pointer error', () => {
+    const file = userFile('schema: 1\nprotected_branches: [trunk]\nstore:\n  path: ~/old-vault\n');
+    const loaded = loadConfig({ cwd: makeTmpDir('harness-nogit'), env: process.env });
+    expect(loaded.errors).toHaveLength(1);
+    expect(loaded.errors[0]).toMatchObject({ file, path: 'store', line: 3, message: '"store" was replaced by "team" (see README "Team setup")' });
+    expect(loaded.layers.find((l) => l.name === 'user')).toMatchObject({ ok: false, file });
+    expect(loaded.config.protected_branches).toEqual(DEFAULTS.protected_branches);
+    const { cwd } = fakeRepo('schema: 1\nstore:\n  remote: null\n');
+    const repo = loadConfig({ cwd, env: process.env });
+    expect(repo.errors.map((e) => [e.path, e.message])).toContainEqual(['store', '"store" was replaced by "team" (see README "Team setup")']);
   });
 });

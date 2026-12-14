@@ -30,15 +30,15 @@ describe('digest write / get', () => {
     const md = fs.readFileSync(path.join(unitDirFor(ctx, 'DG-1'), 'digest.md'), 'utf8');
     expect(md).toContain('Shipped the export button.');
     expect(md).toContain('Used streaming CSV writer');
-    const index = readIndex(ctx.vault);
+    const index = readIndex(ctx.vault, ctx.env);
     expect(index.entries).toHaveLength(1);
     expect(index.entries[0]).toMatchObject({ id: 'DG-1', repo: stateOf(ctx, 'DG-1').repo, tags: ['export', 'csv'] });
     expect(index.entries[0]!.tokens).toEqual(expect.arrayContaining(['streaming', 'csv', 'export', 'excel']));
     const got = await dispatch(digestTool, { action: 'get', id: 'DG-1' }, ctx);
     expect(got.envelope.data).toMatchObject({ digest: { summary: 'Shipped the export button.', decisions: ['Used streaming CSV writer', 'Deferred Excel'], tags: ['export', 'csv'] } });
     await dispatch(digestTool, { action: 'write', id: 'DG-1', summary: 'Updated.', decisions: [] }, ctx);
-    expect(readIndex(ctx.vault).entries).toHaveLength(1);
-    expect(readIndex(ctx.vault).entries[0]!.summary).toBe('Updated.');
+    expect(readIndex(ctx.vault, ctx.env).entries).toHaveLength(1);
+    expect(readIndex(ctx.vault, ctx.env).entries[0]!.summary).toBe('Updated.');
   });
 
   it('get reports no digest for a bare unit', async () => {

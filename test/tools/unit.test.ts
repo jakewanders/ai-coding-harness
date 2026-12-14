@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { parse as parseYaml } from 'yaml';
@@ -11,7 +12,8 @@ import { readEvents, eventsDir } from '../../src/store/log.js';
 import { specTool } from '../../src/tools/spec.js';
 import { unitTool } from '../../src/tools/unit.js';
 import { makeCtx } from '../helpers/ctx.js';
-import { makeRepo } from '../helpers/git.js';
+import { makeRepo, runGit } from '../helpers/git.js';
+import { makeTmpDir } from '../helpers/tmp.js';
 import { evidence, moveTo, pr, run, seed, stateOf } from '../helpers/units.js';
 
 function ctxInRepo() {
@@ -288,5 +290,58 @@ describe('STAGES coverage', () => {
       expect(r.envelope.ok, s.name).toBe(true);
       expect(r.text, s.name).toContain(`# ${s.name}`);
     }
+  });
+});
+
+/** A one-commit repo whose root folder has exactly `name`. */
+function repoNamed(name: string): string {
+  const dir = path.join(makeTmpDir('harness-named'), name);
+  fs.mkdirSync(dir);
+  runGit(['init', '-q', '-b', 'main'], dir);
+  runGit(['commit', '-q', '--allow-empty', '-m', 'initial'], dir);
+  return dir;
+}
+
+describe('local namespaces', () => {
+  it('a folder named My Repo+2 stores docs fine', async () => {
+    const ctx = makeCtx({ cwd: repoNamed('My Repo+2') });
+    expect(namespaceFor(ctx.cwd)).toBe('local/my-repo-2');
+    expect(namespaceFor(repoNamed('+++'))).toBe('local/repo');
+    const r = await dispatch(unitTool, { action: 'start', source: 'text', text: 'Fix the export.' }, ctx);
+    expect(r.envelope.ok, r.text).toBe(true);
+    const id = (r.envelope.data as { id: string; repo: string }).id;
+    expect((r.envelope.data as { repo: string }).repo).toBe('local/my-repo-2');
+    const spec = await dispatch(specTool, { action: 'record', id, title: 'Export', body: 'Make it work.' }, ctx);
+    expect(spec.envelope.ok, spec.text).toBe(true);
+    const docs = stateOf(ctx, id).docs!;
+    expect(docs['source.md']).toMatch(new RegExp(`^local/my-repo-2/units/${id}/docs/source\\.md/`));
+    expect(docs['requirement.md']).toMatch(/^local\/my-repo-2\//);
+  });
+
+  it('team mode namespaces a remoteless repo per person through the tools', async () => {
+    fs.writeFileSync(process.env.HARNESS_CONFIG!, 'schema: 1\nteam:\n  remote: git@example.test:acme/harness-team.git\n');
+    const cwd = repoNamed('Shared App');
+    const alice = makeCtx({ cwd });
+    const bob = makeCtx({ cwd, actor: { email: 'bob@example.test', name: 'Bob', agent: 'agent-b', machine: 'm2' } });
+    expect(alice.config.config.team?.remote).toBe('git@example.test:acme/harness-team.git');
+    const nsOf = (email: string) => `local/${createHash('sha256').update(email).digest('hex').slice(0, 8)}/shared-app`;
+
+    const a = await dispatch(unitTool, { action: 'start', source: 'ticket', ref: 'TM-1' }, alice);
+    expect(a.envelope.ok, a.text).toBe(true);
+    expect((a.envelope.data as { repo: string }).repo).toBe(nsOf('harness@example.test'));
+    expect(fs.existsSync(eventsDir(alice.vault, nsOf('harness@example.test'), 'TM-1'))).toBe(true);
+    // Bob's unrelated checkout with the same folder name does not collide with Alice's unit.
+    const b = await dispatch(unitTool, { action: 'start', source: 'ticket', ref: 'TM-1' }, bob);
+    expect(b.envelope.ok, b.text).toBe(true);
+    expect((b.envelope.data as { repo: string }).repo).toBe(nsOf('bob@example.test'));
+    const list = await dispatch(unitTool, { action: 'list' }, alice);
+    expect(list.envelope.data).toMatchObject({ namespace: nsOf('harness@example.test') });
+    expect(stateOf(alice, 'TM-1').created_by?.email).toBe('harness@example.test');
+    expect(stateOf(bob, 'TM-1').created_by?.email).toBe('bob@example.test');
+
+    // A repo with a usable remote shares one namespace across people.
+    const remoteCwd = makeRepo({ 'README.md': 'x' }, { remote: 'git@example.test:acme/app.git' });
+    const r = await dispatch(unitTool, { action: 'start', source: 'ticket', ref: 'TM-2' }, makeCtx({ cwd: remoteCwd }));
+    expect((r.envelope.data as { repo: string }).repo).toBe('example.test/acme/app');
   });
 });

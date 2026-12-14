@@ -5,7 +5,8 @@ import type { ToolContext } from '../registry/tools.js';
 import type { EventDraft } from './events.js';
 import { unitFromBranch } from './ids.js';
 import { workdirPath } from './local.js';
-import { listUnitIds, loadUnit, namespaceFor, type LoadOptions, type LoadedUnit } from './unit-store.js';
+import type { NamespaceContext } from './unit-store.js';
+import { listUnitIds, loadUnit, toolNamespace, type LoadOptions, type LoadedUnit } from './unit-store.js';
 
 // Unit lookups for tools. Everything reads and writes through the event-backed
 // facade in unit-store.ts; this module only adds branch-based resolution.
@@ -16,24 +17,27 @@ export {
   loadUnit,
   namespaceFor,
   record,
+  recordLedger,
+  toolNamespace,
   ScreenError,
   screenOutgoing,
   type LoadedUnit,
   type LoadNotes,
   type LoadOptions,
+  type NamespaceContext,
   type UnitCreatedData,
 } from './unit-store.js';
 
 /** The unit's local working directory (where its shared docs are materialized). Not created. */
-export function unitDirFor(ctx: Pick<ToolContext, 'cwd' | 'env'>, id: string): string {
-  return workdirPath(ctx.env, namespaceFor(ctx.cwd), id);
+export function unitDirFor(ctx: NamespaceContext, id: string): string {
+  return workdirPath(ctx.env, toolNamespace(ctx), id);
 }
 
 /** Unit id implied by the checked-out branch, or null. */
-export function unitFromCwd(ctx: Pick<ToolContext, 'cwd' | 'vault'>): string | null {
+export function unitFromCwd(ctx: NamespaceContext & Pick<ToolContext, 'vault'>): string | null {
   const branch = currentBranch(ctx.cwd);
   if (!branch) return null;
-  return unitFromBranch(branch, listUnitIds(ctx.vault, namespaceFor(ctx.cwd)));
+  return unitFromBranch(branch, listUnitIds(ctx.vault, toolNamespace(ctx)));
 }
 
 /** Resolve `id` when given, else the branch-implied unit. */

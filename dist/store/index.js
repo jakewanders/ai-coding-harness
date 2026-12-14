@@ -1,7 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { readEvents } from './log.js';
+import { readEvents, storeHead } from './log.js';
+import { cacheRoot } from './paths.js';
 import { replayUnit } from './replay.js';
+import { readSharedDoc } from './workdir.js';
 export const INDEX_SCHEMA = 1;
 const STOPWORDS = new Set([
     'a', 'an', 'and', 'are', 'as', 'at', 'be', 'by', 'for', 'from', 'has', 'he', 'in', 'is', 'it', 'its', 'of', 'on',
@@ -17,25 +19,31 @@ export function tokenize(text) {
     }
     return out;
 }
-export function indexPath(vault) {
-    return path.join(vault, 'index', 'digests.json');
+/** The digest index cache: `<cacheRoot>/digests.json`. Local only, never committed. */
+export function indexPath(env = process.env) {
+    return path.join(cacheRoot(env), 'digests.json');
 }
-export function readIndex(vault) {
-    const file = indexPath(vault);
-    if (!fs.existsSync(file))
-        return { schema: INDEX_SCHEMA, entries: [] };
+function readCache(file) {
     try {
         const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
-        return { schema: INDEX_SCHEMA, entries: Array.isArray(raw.entries) ? raw.entries : [] };
+        if (!Array.isArray(raw.entries) || typeof raw.store !== 'string')
+            return null;
+        return { schema: INDEX_SCHEMA, store: raw.store, head: typeof raw.head === 'string' ? raw.head : null, entries: raw.entries };
     }
     catch {
-        return { schema: INDEX_SCHEMA, entries: [] };
+        return null;
     }
 }
-export function writeIndex(vault, index) {
-    const file = indexPath(vault);
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, JSON.stringify(index, null, 2) + '\n');
+/**
+ * The digest index for the store at `vault`, from the local cache when its
+ * stamp matches the store's current head, else rebuilt from the store.
+ */
+export function readIndex(vault, env = process.env) {
+    const cache = readCache(indexPath(env));
+    const head = fs.existsSync(path.join(vault, '.git')) ? storeHead(vault) : null;
+    if (cache && cache.store === path.resolve(vault) && cache.head === head)
+        return { schema: INDEX_SCHEMA, entries: cache.entries };
+    return rebuildIndex(vault, env);
 }
 export function entryFor(id, repo, digest, updatedAt) {
     return {
@@ -43,16 +51,6 @@ export function entryFor(id, repo, digest, updatedAt) {
         tokens: tokenize([digest.summary, ...digest.decisions, ...digest.tags, id].join(' ')),
         updated_at: updatedAt,
     };
-}
-/** Insert or replace the entry for (repo, id). */
-export function upsertEntry(vault, entry) {
-    const index = readIndex(vault);
-    const entries = index.entries.filter((e) => !(e.id === entry.id && e.repo === entry.repo));
-    entries.push(entry);
-    entries.sort((a, b) => a.repo.localeCompare(b.repo) || a.id.localeCompare(b.id));
-    const next = { schema: INDEX_SCHEMA, entries };
-    writeIndex(vault, next);
-    return next;
 }
 /** Term-overlap score: one point per query token found, two when it is a tag. */
 export function searchIndex(index, query, opts = {}) {
@@ -93,26 +91,32 @@ export function parseDigest(md) {
     const tags = tagLine && tagLine !== 'none' ? tagLine.split(',').map((t) => t.trim()).filter(Boolean) : [];
     return { summary, decisions, tags };
 }
-/** Every `<repo>/units/<id>/digest.md` under the vault, with repo and id. */
-export function findDigestFiles(vault) {
+/**
+ * Every unit in the store with a current `digest.md` doc: its namespace, id,
+ * the doc's content and when it was written. Only units with a
+ * `docs/digest.md` directory are replayed.
+ */
+export function findDigests(vault) {
     const out = [];
     const walk = (dir, segments) => {
         if (!fs.existsSync(dir))
             return;
         for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-            if (!entry.isDirectory() || entry.name === '.git' || entry.name === 'index')
+            if (!entry.isDirectory() || entry.name === '.git')
                 continue;
             const abs = path.join(dir, entry.name);
             if (entry.name === 'units') {
                 for (const unit of fs.readdirSync(abs, { withFileTypes: true })) {
-                    if (!unit.isDirectory())
+                    if (!unit.isDirectory() || !fs.existsSync(path.join(abs, unit.name, 'docs', 'digest.md')))
                         continue;
                     // The unit's current digest.md is the doc its events last pinned.
-                    const { state } = replayUnit(readEvents(vault, path.join(abs, unit.name, 'events')).events);
+                    const { events } = readEvents(vault, path.join(abs, unit.name, 'events'));
+                    const { state } = replayUnit(events);
                     const rel = state?.docs?.['digest.md'];
-                    const file = rel ? path.join(vault, rel) : null;
-                    if (file && fs.existsSync(file))
-                        out.push({ repo: segments.join('/'), id: unit.name, file });
+                    const content = state ? readSharedDoc(vault, state, 'digest.md') : null;
+                    const written = events.filter((e) => e.type === 'doc.written' && e.data.file === rel).at(-1);
+                    if (content !== null && written)
+                        out.push({ repo: segments.join('/'), id: unit.name, content, at: written.at });
                 }
             }
             else {
@@ -123,11 +127,19 @@ export function findDigestFiles(vault) {
     walk(vault, []);
     return out;
 }
-/** Rebuild the index from every unit's current digest.md doc in the store. */
-export function rebuildIndex(vault, now = () => new Date()) {
-    const entries = findDigestFiles(vault).map(({ repo, id, file }) => entryFor(id, repo, parseDigest(fs.readFileSync(file, 'utf8')), fs.statSync(file).mtime.toISOString() || now().toISOString()));
+/** Rebuild the index from every unit's current digest.md doc and write the cache, stamped with the store head. */
+export function rebuildIndex(vault, env = process.env) {
+    const hasStore = fs.existsSync(path.join(vault, '.git'));
+    const head = hasStore ? storeHead(vault) : null;
+    const entries = hasStore
+        ? findDigests(vault).map(({ repo, id, content, at }) => entryFor(id, repo, parseDigest(content), at))
+        : [];
     entries.sort((a, b) => a.repo.localeCompare(b.repo) || a.id.localeCompare(b.id));
-    const index = { schema: INDEX_SCHEMA, entries };
-    writeIndex(vault, index);
-    return index;
+    const cache = { schema: INDEX_SCHEMA, store: path.resolve(vault), head, entries };
+    const file = indexPath(env);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const tmp = `${file}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(cache, null, 2) + '\n');
+    fs.renameSync(tmp, file);
+    return { schema: INDEX_SCHEMA, entries };
 }

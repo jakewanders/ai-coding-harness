@@ -6,14 +6,18 @@ export { localRoot };
 export function isSafeId(id) {
     return Boolean(id) && id !== '.' && id !== '..' && !/[/\\\0]/.test(id);
 }
+/** A repo namespace usable as a relative path: non-empty `/`-separated segments, none `.`/`..`, no backslash or NUL. */
+export function isSafeNamespace(ns) {
+    if (!ns || ns.includes('\0') || ns.includes('\\'))
+        return false;
+    return !ns.split('/').some((seg) => seg === '' || seg === '.' || seg === '..');
+}
 /** Path of a unit's local working directory, validated but not created. */
 export function workdirPath(env, ns, id) {
     const bad = (v) => new Error(`invalid workdir segment: ${JSON.stringify(v)}`);
     if (!isSafeId(id))
         throw bad(id);
-    if (!ns || ns.includes('\0') || ns.includes('\\'))
-        throw bad(ns);
-    if (ns.split('/').some((seg) => seg === '' || seg === '.' || seg === '..'))
+    if (!isSafeNamespace(ns))
         throw bad(ns);
     return path.join(localRoot(env), ns, id);
 }

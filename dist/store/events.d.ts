@@ -18,9 +18,7 @@ export interface HarnessEvent {
     data: unknown;
 }
 /** What a caller supplies; the log fills in id, repo, unit, at and actor. */
-export type EventDraft = Pick<HarnessEvent, 'type' | 'data'> & {
-    ledger?: string;
-};
+export type EventDraft = Pick<HarnessEvent, 'type' | 'data'>;
 /** Zod mirror of the Actor interface. */
 export declare const ActorSchema: z.ZodObject<{
     email: z.ZodString;
