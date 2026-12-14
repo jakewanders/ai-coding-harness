@@ -1,22 +1,21 @@
 import type { ToolContext } from '../registry/tools.js';
-import { type UnitState } from './state.js';
-import { namespaceFor } from './unit-store.js';
-export { namespaceFor };
-export { actorOf, createUnit, record, ScreenError, screenOutgoing, type LoadNotes, type LoadOptions, type UnitCreatedData, } from './unit-store.js';
-export declare function unitDirFor(ctx: ToolContext, id: string): string;
-/** @deprecated Task 8-10: use listUnitIds from unit-store.ts. Ids of every unit with a state.json, sorted. */
-export declare function listUnitIds(vault: string, ns: string): string[];
-/** @deprecated Task 8-10: use LoadedUnit from unit-store.ts. */
-export interface LoadedUnit {
-    id: string;
-    dir: string;
-    state: UnitState;
-}
-/** @deprecated Task 8-10: use loadUnit from unit-store.ts. Load a unit's state.json, or null when absent. */
-export declare function loadUnit(ctx: ToolContext, id: string): LoadedUnit | null;
+import type { EventDraft } from './events.js';
+import { type LoadOptions, type LoadedUnit } from './unit-store.js';
+export { actorOf, createUnit, listUnitIds, loadUnit, namespaceFor, record, ScreenError, screenOutgoing, type LoadedUnit, type LoadNotes, type LoadOptions, type UnitCreatedData, } from './unit-store.js';
+/** The unit's local working directory (where its shared docs are materialized). Not created. */
+export declare function unitDirFor(ctx: Pick<ToolContext, 'cwd' | 'env'>, id: string): string;
 /** Unit id implied by the checked-out branch, or null. */
-export declare function unitFromCwd(ctx: ToolContext): string | null;
+export declare function unitFromCwd(ctx: Pick<ToolContext, 'cwd' | 'vault'>): string | null;
 /** Resolve `id` when given, else the branch-implied unit. */
-export declare function resolveUnit(ctx: ToolContext, id?: string | null): LoadedUnit | null;
+export declare function resolveUnit(ctx: ToolContext, id?: string | null, opts?: LoadOptions): LoadedUnit | null;
+/** A history.note draft: one line of the unit's running history. */
+export declare function note(text: string): EventDraft;
 /** Pinned source text for a unit, or null when nothing was pinned. */
 export declare function readSource(dir: string): string | null;
+/**
+ * Write shared docs (name -> content) into a unit's working directory, then run
+ * `fn` (which records events, capturing them). If `fn` throws, for example on a
+ * screen refusal, the previous contents are put back so the refused text is not
+ * captured by a later write.
+ */
+export declare function withDocs<T>(dir: string, docs: Record<string, string>, fn: () => T): T;

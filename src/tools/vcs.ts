@@ -11,10 +11,15 @@ import { resolveGates, transitionAllowed } from '../registry/gates.js';
 import { action, defineTool, fail, result, type ToolContext, type ToolResult } from '../registry/tools.js';
 import { parseRequirement } from '../spec/requirement.js';
 import { branchNameFor } from '../store/ids.js';
+import type { EventDraft } from '../store/events.js';
+import { writeLocal } from '../store/local.js';
 import { homeRelative } from '../store/paths.js';
-import { appendHistory, writeState, type CommitRecord } from '../store/state.js';
-import { applyTransition } from '../store/transition.js';
-import { loadUnit, type LoadedUnit } from '../store/units.js';
+import type { CommitRecord } from '../store/state.js';
+import { loadUnit, note, record, type LoadedUnit } from '../store/units.js';
+
+function setBranch(value: string | null): EventDraft {
+  return { type: 'field.set', data: { field: 'branch', value } };
+}
 
 function withUnit(ctx: ToolContext, id: string, fn: (unit: LoadedUnit, root: string) => Promise<ToolResult> | ToolResult): Promise<ToolResult> | ToolResult {
   const unit = loadUnit(ctx, id);
@@ -102,8 +107,7 @@ export const vcsTool = defineTool({
           const r = createOrCheckoutBranch(dir, name, startPoint(dir, unit.state.base_branch));
           if (!r.ok) return fail(`vcs branch: ${r.error}`);
           if (unit.state.branch !== name) {
-            writeState(unit.dir, { ...unit.state, branch: name }, ctx.now);
-            appendHistory(unit.dir, `branch ${r.created ? 'created' : 'checked out'}: ${name}`, ctx.now);
+            record(ctx, unit, [setBranch(name), note(`branch ${r.created ? 'created' : 'checked out'}: ${name}`)]);
           }
           return result(`${r.created ? 'Created' : 'Checked out'} branch ${name}.`, envelope(true, `branch ${name}`, { id: unit.id, branch: name, created: r.created }));
         }),
@@ -120,8 +124,8 @@ export const vcsTool = defineTool({
           if (isolation === 'branch') {
             const r = createOrCheckoutBranch(root, branch, base);
             if (!r.ok) return fail(`vcs worktree: ${r.error}`);
-            writeState(unit.dir, { ...unit.state, branch, worktree: null }, ctx.now);
-            appendHistory(unit.dir, `branch isolation: ${branch} in place`, ctx.now);
+            writeLocal(unit.dir, { worktree: null }, ctx.env);
+            record(ctx, unit, [setBranch(branch), note(`branch isolation: ${branch} in place`)]);
             return result(`Branch ${branch} ${r.created ? 'created' : 'checked out'} in place (isolation: branch).`, envelope(true, `branch ${branch} in place`, { id: unit.id, isolation, worktree: null, branch, created: r.created }));
           }
           const dir = unit.state.worktree ?? worktreePathFor(root, unit.id);
@@ -130,8 +134,9 @@ export const vcsTool = defineTool({
           }
           const r = addWorktree(root, dir, branch, base);
           if (!r.ok) return fail(`vcs worktree: ${r.error}`);
-          writeState(unit.dir, { ...unit.state, worktree: dir, branch }, ctx.now);
-          appendHistory(unit.dir, `worktree created at ${homeRelative(dir)} on ${branch}`, ctx.now);
+          // The worktree path is local to this machine: it goes to local.json, never into the store.
+          writeLocal(unit.dir, { worktree: dir }, ctx.env);
+          record(ctx, unit, [setBranch(branch), note(`worktree created on ${branch}`)]);
           return result(`Worktree created at ${homeRelative(dir)} on branch ${branch}.`, envelope(true, `worktree ${homeRelative(dir)}`, { id: unit.id, isolation, worktree: dir, branch, created: true }));
         }),
     }),
@@ -181,15 +186,13 @@ export const vcsTool = defineTool({
           if (!commit.ok) return fail(`vcs commit: git commit failed: ${commit.stderr || commit.stdout}`);
           const sha = git(['rev-parse', 'HEAD'], dir).stdout;
           const at = ctx.now().toISOString();
-          const record: CommitRecord = { sha, message: input.message, at, cycle: unit.state.cycle };
-          let next = { ...unit.state, commits: [...unit.state.commits, record], branch: branch ?? unit.state.branch };
-          let moved = false;
-          if (next.stage === 'build') {
-            next = applyTransition(next, 'review', at).state;
-            moved = true;
-          }
-          writeState(unit.dir, next, ctx.now);
-          appendHistory(unit.dir, `commit ${sha.slice(0, 7)}: ${input.message}${moved ? ' (-> review)' : ''}`, ctx.now);
+          const commitRec: CommitRecord = { sha, message: input.message, at, cycle: unit.state.cycle };
+          const moved = unit.state.stage === 'build';
+          const drafts: EventDraft[] = [{ type: 'commit.recorded', data: { commit: commitRec } }];
+          if (branch && branch !== unit.state.branch) drafts.push(setBranch(branch));
+          if (moved) drafts.push({ type: 'stage.advanced', data: { to: 'review' } });
+          drafts.push(note(`commit ${sha.slice(0, 7)}: ${input.message}${moved ? ' (-> review)' : ''}`));
+          const next = record(ctx, unit, drafts).state;
           const warn = verdict.warnings.length ? ` Warnings: ${verdict.warnings.map((g) => g.id).join(', ')}.` : '';
           return result(
             `Committed ${sha.slice(0, 7)} on ${branch ?? '(detached)'}: ${input.message}.${moved ? ' Unit moved to review.' : ''}${warn}`,
@@ -204,12 +207,15 @@ export const vcsTool = defineTool({
       handler: async (input, ctx) =>
         withUnit(ctx, input.id, (unit, root) => {
           const notes: string[] = [];
+          // The same notes for the store's history, without the machine-local worktree path.
+          const shared: string[] = [];
           let worktreeRemoved = false;
           if (unit.state.worktree) {
             const r = removeWorktree(root, unit.state.worktree);
             if (!r.ok) return fail(`vcs cleanup: ${r.error}`);
             worktreeRemoved = true;
             notes.push(`removed worktree ${homeRelative(unit.state.worktree)}`);
+            shared.push('removed worktree');
           }
           let branchDeleted = false;
           const branch = unit.state.branch;
@@ -217,16 +223,20 @@ export const vcsTool = defineTool({
             const into = startPoint(root, unit.state.base_branch);
             if (currentBranch(root) === branch) {
               notes.push(`branch ${branch} is checked out here; not deleted`);
+              shared.push(notes.at(-1)!);
             } else if (isMerged(root, branch, into)) {
               const d = deleteBranch(root, branch, true);
               branchDeleted = d.ok;
               notes.push(d.ok ? `deleted merged branch ${branch}` : `could not delete ${branch}: ${d.error}`);
+              // git's error text can name local paths; keep it out of the store.
+              shared.push(d.ok ? notes.at(-1)! : `could not delete ${branch}`);
             } else {
               notes.push(`branch ${branch} is not merged into ${into}; kept`);
+              shared.push(notes.at(-1)!);
             }
           }
-          writeState(unit.dir, { ...unit.state, worktree: null, branch: branchDeleted ? null : unit.state.branch }, ctx.now);
-          appendHistory(unit.dir, `cleanup: ${notes.join('; ') || 'nothing to do'}`, ctx.now);
+          writeLocal(unit.dir, { worktree: null }, ctx.env);
+          record(ctx, unit, [...(branchDeleted ? [setBranch(null)] : []), note(`cleanup: ${shared.join('; ') || 'nothing to do'}`)]);
           return result(notes.join('\n') || 'Nothing to clean up.', envelope(true, 'cleanup done', { id: unit.id, worktree_removed: worktreeRemoved, branch_deleted: branchDeleted, notes }));
         }),
     }),

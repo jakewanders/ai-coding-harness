@@ -92,7 +92,7 @@ export interface LoadOptions {
  * data (worktree), and (unless `materialize: false`) materialize shared docs
  * into the working directory. Null when the unit has no events or no unit.created.
  */
-export function loadUnit(ctx: ToolContext, id: string, opts: LoadOptions = {}): LoadedUnit | null {
+export function loadUnit(ctx: Pick<ToolContext, 'vault' | 'cwd' | 'env'>, id: string, opts: LoadOptions = {}): LoadedUnit | null {
   if (!isSafeId(id) || !hasStore(ctx.vault)) return null;
   const ns = opts.ns ?? namespaceFor(ctx.cwd);
   const { events, state, skipped } = replayed(ctx.vault, ns, id);
@@ -192,13 +192,17 @@ export function record(
   return loaded;
 }
 
-/** Create a unit: unit.created plus, when given, its pinned source.md, in one commit. Refuses an existing unit. */
+/**
+ * Create a unit: unit.created, then any `more` drafts (e.g. a history.note),
+ * plus its pinned source.md when given, in one commit. Refuses an existing unit.
+ */
 export function createUnit(
   ctx: ToolContext,
   ns: string,
   id: string,
   created: UnitCreatedData,
   source: string | null,
+  more: EventDraft[] = [],
 ): LoadedUnit {
   if (!isSafeId(id)) throw new Error(`invalid unit id ${JSON.stringify(id)}`);
   ensureStore(ctx.vault);
@@ -206,7 +210,7 @@ export function createUnit(
     throw new Error(`unit "${id}" already exists in ${ns}`);
   }
   const docs = source === null ? [] : [{ name: 'source.md', content: source }];
-  commitUnit(ctx, ns, id, [{ type: 'unit.created', data: created }], docs, `unit: create ${id}`);
+  commitUnit(ctx, ns, id, [{ type: 'unit.created', data: created }, ...more], docs, `unit: create ${id}`);
   const loaded = loadUnit(ctx, id, { ns });
   if (!loaded) throw new Error(`unit "${id}" could not be loaded after creation in ${ns}`);
   return loaded;

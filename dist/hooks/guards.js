@@ -140,7 +140,7 @@ function buildCtx(payload, deps) {
     const root = gitRoot(payload.cwd);
     const config = deps.config ?? loadConfig({ cwd: payload.cwd, env: deps.env });
     const vault = deps.vault ?? vaultRoot(deps.env, config.config.store?.path);
-    const unit = root ? resolveUnitRecord(payload.cwd, vault) : null;
+    const unit = root ? resolveUnitRecord(payload.cwd, vault, deps.env) : null;
     return { payload, deps, command: payload.command ?? '', root, config, vault, unit, staged: null };
 }
 /** Run every pre-bash guard in order; any block wins, warnings are collected. */

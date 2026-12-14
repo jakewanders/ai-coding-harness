@@ -4,12 +4,12 @@ import { describe, expect, it } from 'vitest';
 import { parseDiff } from '../../src/analysis/diff-parse.js';
 import { loadRules, runRules, type Rule } from '../../src/diffaudit/rules.js';
 import { dispatch } from '../../src/registry/tools.js';
-import { readState, writeState } from '../../src/store/state.js';
 import { unitDirFor } from '../../src/store/units.js';
 import { diffauditTool } from '../../src/tools/diffaudit.js';
 import { evidenceTool } from '../../src/tools/evidence.js';
 import { unitTool } from '../../src/tools/unit.js';
 import { makeCtx } from '../helpers/ctx.js';
+import { moveTo, stateOf } from '../helpers/units.js';
 import { makeRepo } from '../helpers/git.js';
 
 const RULES_YAML = `schema: 1
@@ -72,12 +72,12 @@ describe('diffaudit tool', () => {
   it('runs the rules over the given diff and records a diffaudit review column', async () => {
     const ctx = await unitCtx();
     const dir = unitDirFor(ctx, 'DA-1');
-    writeState(dir, { ...readState(dir), stage: 'review' });
+    moveTo(ctx, 'DA-1', 'review');
     const r = await dispatch(diffauditTool, { action: 'run', id: 'DA-1', diff: DIFF }, ctx);
     expect(r.envelope.ok).toBe(false);
     expect((r.envelope.data as { findings: unknown[] }).findings).toHaveLength(2);
     expect(r.text).toContain('no-console');
-    const column = readState(dir).evidence.find((e) => e.kind === 'review_column')!;
+    const column = stateOf(ctx, 'DA-1').evidence.find((e) => e.kind === 'review_column')!;
     expect(column.payload).toMatchObject({ column: 'diffaudit', findings: [{ severity: 'note' }, { severity: 'major', path: 'src/a.ts', line: 2 }] });
     const list = await dispatch(diffauditTool, { action: 'rules', id: 'DA-1' }, ctx);
     expect((list.envelope.data as { rules: Rule[] }).rules.map((x) => x.id)).toEqual(['no-console', 'no-todo']);
@@ -87,7 +87,7 @@ describe('diffaudit tool', () => {
     const ctx = await unitCtx();
     const r = await dispatch(diffauditTool, { action: 'run', id: 'DA-1', diff: 'diff --git a/x.md b/x.md\n--- a/x.md\n+++ b/x.md\n@@ -1,0 +1,1 @@\n+clean\n' }, ctx);
     expect(r.envelope.ok).toBe(true);
-    expect(readState(unitDirFor(ctx, 'DA-1')).evidence.at(-1)!.payload).toEqual({ column: 'diffaudit', findings: [] });
+    expect(stateOf(ctx, 'DA-1').evidence.at(-1)!.payload).toEqual({ column: 'diffaudit', findings: [] });
   });
 });
 
@@ -103,7 +103,7 @@ describe('evidence synthesize and the challenge gates', () => {
   it('writes reviews/cycle-n.json, stores the verdict, and drives review_verdict_ship', async () => {
     const ctx = await unitCtx();
     const dir = unitDirFor(ctx, 'DA-1');
-    writeState(dir, { ...readState(dir), stage: 'review' });
+    moveTo(ctx, 'DA-1', 'review');
     const missing = await dispatch(evidenceTool, { action: 'synthesize', id: 'DA-1' }, ctx);
     expect(missing.envelope.ok).toBe(false);
     expect(missing.envelope.data).toMatchObject({ verdict: 'not_ready' });
@@ -115,7 +115,7 @@ describe('evidence synthesize and the challenge gates', () => {
     const attention = await dispatch(evidenceTool, { action: 'synthesize', id: 'DA-1' }, ctx);
     expect(attention.envelope.data).toMatchObject({ verdict: 'needs_attention', counts: { major: 1 } });
     expect(JSON.parse(fs.readFileSync(path.join(dir, 'reviews', 'cycle-0.json'), 'utf8'))).toMatchObject({ cycle: 0, verdict: 'needs_attention' });
-    expect(readState(dir).reviews).toEqual({ 0: 'needs_attention' });
+    expect(stateOf(ctx, 'DA-1').reviews).toEqual({ 0: 'needs_attention' });
 
     await dispatch(evidenceTool, { action: 'record', id: 'DA-1', kind: 'review_column', payload: { column: 'adversarial', findings: [] } }, ctx);
     const ship = await dispatch(evidenceTool, { action: 'synthesize', id: 'DA-1' }, ctx);

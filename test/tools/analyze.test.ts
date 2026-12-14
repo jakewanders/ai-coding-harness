@@ -2,13 +2,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { dispatch } from '../../src/registry/tools.js';
-import { readState, writeState } from '../../src/store/state.js';
 import { unitDirFor } from '../../src/store/units.js';
 import { analyzeTool } from '../../src/tools/analyze.js';
 import { evidenceTool } from '../../src/tools/evidence.js';
 import { specTool } from '../../src/tools/spec.js';
 import { unitTool } from '../../src/tools/unit.js';
 import { makeCtx } from '../helpers/ctx.js';
+import { moveTo, stateOf } from '../helpers/units.js';
 import { makeRepo } from '../helpers/git.js';
 import { NEW_EXPORT_DIFF, PII_DIFF, ROUTE_DIFF } from '../analysis/fixtures.js';
 
@@ -32,7 +32,7 @@ describe('analyze impact', () => {
     const r = await dispatch(analyzeTool, { action: 'impact', id: 'AN-1', diff: NEW_EXPORT_DIFF }, ctx);
     expect(r.envelope.ok).toBe(true);
     expect(r.envelope.data).toMatchObject({ changed_exports: [{ file: 'src/util/format.ts', name: 'formatMoney' }], consumers: [{ file: 'src/cart.ts', imports: ['formatMoney'] }] });
-    expect(readState(dir).evidence).toEqual([]);
+    expect(stateOf(ctx, 'AN-1').evidence).toEqual([]);
     expect(r.envelope.next).toEqual([]);
     expect(r.text).toContain('src/cart.ts');
   });
@@ -50,7 +50,7 @@ describe('analyze pii', () => {
   it('records findings and the gate stays failing until clean', async () => {
     const ctx = await unitCtx();
     const dir = unitDirFor(ctx, 'AN-1');
-    writeState(dir, { ...readState(dir), stage: 'build' });
+    moveTo(ctx, 'AN-1', 'build');
     const dirty = await dispatch(analyzeTool, { action: 'pii', id: 'AN-1', diff: PII_DIFF }, ctx);
     expect(dirty.envelope.ok).toBe(false);
     expect((dirty.envelope.data as { findings: unknown[] }).findings).toHaveLength(2);
@@ -65,13 +65,13 @@ describe('analyze claims', () => {
   it('extracts claims from the given text, records them, and flips claims_audited', async () => {
     const ctx = await unitCtx();
     const dir = unitDirFor(ctx, 'AN-1');
-    writeState(dir, { ...readState(dir), stage: 'pr' });
+    moveTo(ctx, 'AN-1', 'pr');
     expect(await gate(ctx, 'AN-1', 'claims_audited')).toBe('fail');
     const r = await dispatch(analyzeTool, { action: 'claims', id: 'AN-1', text: 'This always retries. We moved a file.' }, ctx);
     expect(r.envelope.ok).toBe(true);
     expect(r.envelope.data).toMatchObject({ claims: [{ text: 'This always retries.', needs: 'test' }] });
     expect(await gate(ctx, 'AN-1', 'claims_audited')).toBe('pass');
-    const state = readState(dir);
+    const state = stateOf(ctx, 'AN-1');
     expect(state.evidence.find((e) => e.kind === 'claims')!.payload).toMatchObject({ claims: [{ text: 'This always retries.', status: 'unverified' }] });
   });
 
@@ -95,7 +95,7 @@ describe('analyze reach', () => {
     expect(surfaces.find((s) => s.surface === '/api/export')!.covered_by).toEqual(['e2e/export.spec.ts']);
     expect(surfaces.find((s) => s.surface === '/api/export/csv')!.covered_by).toEqual([]);
     expect((r.envelope.data as { uncovered: string[] }).uncovered).toContain('/api/export/csv');
-    expect(readState(dir).evidence).toEqual([]);
+    expect(stateOf(ctx, 'AN-1').evidence).toEqual([]);
     expect(r.envelope.next).toEqual([]);
   });
 });
@@ -104,7 +104,7 @@ describe('analyze criteria_map and criteria_validated', () => {
   it('maps criteria to hunks, records validation, and the gate requires every criterion proven', async () => {
     const ctx = await unitCtx();
     const dir = unitDirFor(ctx, 'AN-1');
-    writeState(dir, { ...readState(dir), stage: 'pr' });
+    moveTo(ctx, 'AN-1', 'pr');
     expect(await gate(ctx, 'AN-1', 'criteria_validated')).toBe('fail');
     const r = await dispatch(analyzeTool, { action: 'criteria_map', id: 'AN-1', diff: NEW_EXPORT_DIFF + PII_DIFF }, ctx);
     expect(r.envelope.ok).toBe(false);

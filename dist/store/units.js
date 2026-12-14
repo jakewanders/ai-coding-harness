@@ -2,33 +2,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { currentBranch } from '../git/exec.js';
 import { unitFromBranch } from './ids.js';
-import { unitDir } from './paths.js';
-import { readState } from './state.js';
-import { namespaceFor } from './unit-store.js';
-// The event-backed facade. loadUnit, listUnitIds and LoadedUnit below are the
-// old state.json versions still used by tools; the facade's live in unit-store.ts.
-export { namespaceFor };
-export { actorOf, createUnit, record, ScreenError, screenOutgoing, } from './unit-store.js';
+import { workdirPath } from './local.js';
+import { listUnitIds, loadUnit, namespaceFor } from './unit-store.js';
+// Unit lookups for tools. Everything reads and writes through the event-backed
+// facade in unit-store.ts; this module only adds branch-based resolution.
+export { actorOf, createUnit, listUnitIds, loadUnit, namespaceFor, record, ScreenError, screenOutgoing, } from './unit-store.js';
+/** The unit's local working directory (where its shared docs are materialized). Not created. */
 export function unitDirFor(ctx, id) {
-    return unitDir(ctx.vault, namespaceFor(ctx.cwd), id);
-}
-/** @deprecated Task 8-10: use listUnitIds from unit-store.ts. Ids of every unit with a state.json, sorted. */
-export function listUnitIds(vault, ns) {
-    const dir = path.join(vault, ns, 'units');
-    if (!fs.existsSync(dir))
-        return [];
-    return fs
-        .readdirSync(dir, { withFileTypes: true })
-        .filter((e) => e.isDirectory() && fs.existsSync(path.join(dir, e.name, 'state.json')))
-        .map((e) => e.name)
-        .sort();
-}
-/** @deprecated Task 8-10: use loadUnit from unit-store.ts. Load a unit's state.json, or null when absent. */
-export function loadUnit(ctx, id) {
-    const dir = unitDirFor(ctx, id);
-    if (!fs.existsSync(path.join(dir, 'state.json')))
-        return null;
-    return { id, dir, state: readState(dir) };
+    return workdirPath(ctx.env, namespaceFor(ctx.cwd), id);
 }
 /** Unit id implied by the checked-out branch, or null. */
 export function unitFromCwd(ctx) {
@@ -38,12 +19,45 @@ export function unitFromCwd(ctx) {
     return unitFromBranch(branch, listUnitIds(ctx.vault, namespaceFor(ctx.cwd)));
 }
 /** Resolve `id` when given, else the branch-implied unit. */
-export function resolveUnit(ctx, id) {
+export function resolveUnit(ctx, id, opts = {}) {
     const resolved = id ?? unitFromCwd(ctx);
-    return resolved ? loadUnit(ctx, resolved) : null;
+    return resolved ? loadUnit(ctx, resolved, opts) : null;
+}
+/** A history.note draft: one line of the unit's running history. */
+export function note(text) {
+    return { type: 'history.note', data: { text } };
 }
 /** Pinned source text for a unit, or null when nothing was pinned. */
 export function readSource(dir) {
     const file = path.join(dir, 'source.md');
     return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null;
+}
+/**
+ * Write shared docs (name -> content) into a unit's working directory, then run
+ * `fn` (which records events, capturing them). If `fn` throws, for example on a
+ * screen refusal, the previous contents are put back so the refused text is not
+ * captured by a later write.
+ */
+export function withDocs(dir, docs, fn) {
+    const prev = Object.keys(docs).map((name) => {
+        const file = path.join(dir, name);
+        return { file, content: fs.existsSync(file) ? fs.readFileSync(file) : null };
+    });
+    for (const [name, content] of Object.entries(docs)) {
+        const file = path.join(dir, name);
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, content);
+    }
+    try {
+        return fn();
+    }
+    catch (e) {
+        for (const p of prev) {
+            if (p.content === null)
+                fs.rmSync(p.file, { force: true });
+            else
+                fs.writeFileSync(p.file, p.content);
+        }
+        throw e;
+    }
 }

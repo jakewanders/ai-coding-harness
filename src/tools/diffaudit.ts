@@ -7,8 +7,8 @@ import '../gates/index.js';
 import { baseRefFor, diffAgainst, fetchOrigin } from '../git/diff.js';
 import { gitRoot } from '../git/exec.js';
 import { action, defineTool, fail, result, type ToolContext, type ToolResult } from '../registry/tools.js';
-import { appendHistory, writeState, type EvidenceRecord } from '../store/state.js';
-import { loadUnit, type LoadedUnit } from '../store/units.js';
+import type { EvidenceRecord } from '../store/state.js';
+import { loadUnit, note, record as recordEvents, type LoadedUnit } from '../store/units.js';
 
 function withUnit(ctx: ToolContext, id: string, fn: (unit: LoadedUnit, worktree: string) => ToolResult): ToolResult {
   const unit = loadUnit(ctx, id);
@@ -43,8 +43,7 @@ export const diffauditTool = defineTool({
           const findings = runRules(rules, diff);
           const column = { column: 'diffaudit', findings: findings.map((f) => ({ severity: f.severity, text: f.text, path: f.path, line: f.line })) };
           const record: EvidenceRecord = { kind: 'review_column', cycle: unit.state.cycle, recorded_at: ctx.now().toISOString(), payload: column };
-          writeState(unit.dir, { ...unit.state, evidence: [...unit.state.evidence, record] }, ctx.now);
-          appendHistory(unit.dir, `diffaudit: ${findings.length} finding(s) from ${rules.length} rule(s)`, ctx.now);
+          recordEvents(ctx, unit, [{ type: 'evidence.recorded', data: { record } }, note(`diffaudit: ${findings.length} finding(s) from ${rules.length} rule(s)`)]);
           const serious = findings.filter((f) => f.severity === 'blocker' || f.severity === 'major').length;
           const text = findings.length ? findings.map((f) => `- [${f.severity}] ${f.path}:${f.line} ${f.text}`).join('\n') : `No findings from ${rules.length} rule(s).`;
           return result(text, envelope(serious === 0, `${findings.length} finding(s), ${serious} serious`, { id: unit.id, rules: rules.length, findings }));

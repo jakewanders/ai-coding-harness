@@ -11,6 +11,7 @@ import { STAGES } from '../../src/registry/stages.js';
 import { systemTool } from '../../src/tools/system.js';
 import { unitTool } from '../../src/tools/unit.js';
 import { makeCtx, repoRoot } from '../helpers/ctx.js';
+import { stateOf } from '../helpers/units.js';
 import { makeRepo } from '../helpers/git.js';
 import { makeTmpDir } from '../helpers/tmp.js';
 
@@ -110,9 +111,7 @@ describe('config integration', () => {
     const repo = makeRepo({ 'README.md': 'x' });
     const probe = makeCtx({ cwd: repo, env: { ...process.env, HARNESS_KIT_PATHS: exampleKits } });
     await dispatch(unitTool, { action: 'start', source: 'ticket', ref: 'KT-1' }, probe);
-    const { readState } = await import('../../src/store/state.js');
-    const { unitDirFor } = await import('../../src/store/units.js');
-    const ns = readState(unitDirFor(probe, 'KT-1')).repo;
+    const ns = stateOf(probe, 'KT-1').repo;
     fs.writeFileSync(path.join(repo, '.harness.yaml'), `schema: 1\nkits: [web-ui]\nrepos:\n  "${ns}":\n    capabilities:\n      browser_ui: true\n`);
     const ctx = makeCtx({ cwd: repo, env: { ...process.env, HARNESS_KIT_PATHS: exampleKits } });
     const brief = await dispatch(unitTool, { action: 'brief', id: 'KT-1', stage: 'build', quiet: true }, ctx);

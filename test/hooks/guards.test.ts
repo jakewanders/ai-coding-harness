@@ -5,10 +5,10 @@ import { parseHostPayload, renderDecision } from '../../src/hooks/adapter.js';
 import { runPreBash, runStop, type GuardDeps } from '../../src/hooks/guards.js';
 import { resolveUnit } from '../../src/hooks/resolve-unit.js';
 import { dispatch } from '../../src/registry/tools.js';
-import { readState, writeState } from '../../src/store/state.js';
 import { unitDirFor } from '../../src/store/units.js';
 import { unitTool } from '../../src/tools/unit.js';
 import { makeCtx } from '../helpers/ctx.js';
+import { evidence, moveTo, run, seed } from '../helpers/units.js';
 import { makeRepo, runGit } from '../helpers/git.js';
 
 function deps(over: Partial<GuardDeps> = {}): GuardDeps {
@@ -20,7 +20,7 @@ async function repoWithUnit(branch = 'ABC-1-x') {
   const ctx = makeCtx({ cwd: repo });
   await dispatch(unitTool, { action: 'start', source: 'ticket', ref: 'ABC-1' }, ctx);
   const dir = unitDirFor(ctx, 'ABC-1');
-  writeState(dir, { ...readState(dir), stage: 'build', branch });
+  seed(ctx, 'ABC-1', [{ type: 'stage.advanced', data: { to: 'build' } }, { type: 'field.set', data: { field: 'branch', value: branch } }]);
   runGit(['checkout', '-q', '-b', branch], repo);
   return { repo, ctx, dir };
 }
@@ -134,9 +134,12 @@ describe('commit_gate and pr_gate', () => {
     expect(blocked.block).toBe(true);
     expect(blocked.guards.find((g) => g.id === 'commit_gate')?.outcome).toBe('block');
     expect(blocked.messages.join('\n')).toContain('self_critique');
-    const s = readState(dir);
     const at = '2026-09-04T00:00:00.000Z';
-    writeState(dir, { ...s, evidence: [{ kind: 'self_critique', cycle: 0, recorded_at: at, payload: { findings: [] } }, { kind: 'pii', cycle: 0, recorded_at: at, payload: { findings: [] } }], runs: [{ id: 'r', command: 'true', exit: 0, summary: '', log: '~/l', started_at: at, ended_at: at, cycle: 0 }] });
+    seed(ctx, 'ABC-1', [
+      evidence({ kind: 'self_critique', cycle: 0, recorded_at: at, payload: { findings: [] } }),
+      evidence({ kind: 'pii', cycle: 0, recorded_at: at, payload: { findings: [] } }),
+      run({ id: 'r', command: 'true', exit: 0, summary: '', log: 'runs/l', started_at: at, ended_at: at, cycle: 0 }),
+    ]);
     const ok = await runPreBash({ event: 'pre-bash', command: 'git commit -m "ABC-1: x"', cwd: repo }, deps({ vault: ctx.vault }));
     expect(ok.guards.find((g) => g.id === 'commit_gate')?.outcome).toBe('pass');
     runGit(['checkout', '-q', 'main'], repo);
@@ -146,7 +149,7 @@ describe('commit_gate and pr_gate', () => {
 
   it('blocks a push or PR creation while pr gates fail', async () => {
     const { repo, ctx, dir } = await repoWithUnit();
-    writeState(dir, { ...readState(dir), stage: 'pr' });
+    moveTo(ctx, 'ABC-1', 'pr');
     for (const cmd of ['git push origin ABC-1-x', 'gh pr create --fill', 'glab merge-request create']) {
       const r = await runPreBash({ event: 'pre-bash', command: cmd, cwd: repo }, deps({ vault: ctx.vault }));
       expect(r.guards.find((g) => g.id === 'pr_gate')?.outcome, cmd).toBe('block');

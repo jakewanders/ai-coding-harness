@@ -8,8 +8,7 @@ import { action, defineTool, fail, result, type ToolContext, type ToolResult } f
 import { parseRequirement } from '../spec/requirement.js';
 import { entryFor, parseDigest, renderDigest, upsertEntry, type Digest } from '../store/index.js';
 import { homeRelative } from '../store/paths.js';
-import { appendHistory } from '../store/state.js';
-import { loadUnit, type LoadedUnit } from '../store/units.js';
+import { loadUnit, note, record, withDocs, type LoadedUnit } from '../store/units.js';
 import { renderWrapup, stageTable } from '../text/wrapup.js';
 
 function withUnit(ctx: ToolContext, id: string, fn: (unit: LoadedUnit) => Promise<ToolResult> | ToolResult): Promise<ToolResult> | ToolResult {
@@ -56,10 +55,11 @@ export const digestTool = defineTool({
       handler: async (input, ctx) =>
         withUnit(ctx, input.id, (unit) => {
           const digest: Digest = { summary: input.summary, decisions: input.decisions, tags: input.tags ?? [] };
-          fs.writeFileSync(path.join(unit.dir, 'digest.md'), renderDigest(unit.id, digest));
+          withDocs(unit.dir, { 'digest.md': renderDigest(unit.id, digest) }, () =>
+            record(ctx, unit, [note(`digest written (${digest.decisions.length} decision(s))`)]),
+          );
           const entry = entryFor(unit.id, unit.state.repo, digest, ctx.now().toISOString());
           upsertEntry(ctx.vault, entry);
-          appendHistory(unit.dir, `digest written (${digest.decisions.length} decision(s))`, ctx.now);
           return result(`Digest written for ${unit.id}; index updated (${entry.tokens.length} tokens).`, envelope(true, 'digest written', { id: unit.id, digest, tokens: entry.tokens }));
         }),
     }),
@@ -81,7 +81,7 @@ export const digestTool = defineTool({
       handler: async (input, ctx) =>
         withUnit(ctx, input.id, (unit) => {
           if (input.line !== undefined) {
-            appendHistory(unit.dir, input.line, ctx.now);
+            record(ctx, unit, [note(input.line)]);
             return result(`Appended to history: ${input.line}`, envelope(true, 'history appended', { id: unit.id, line: input.line }));
           }
           const lines = (readIf(path.join(unit.dir, 'history.md')) ?? '').trimEnd().split('\n').filter(Boolean);

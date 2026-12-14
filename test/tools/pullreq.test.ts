@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { dispatch } from '../../src/registry/tools.js';
-import { readState, writeState, type TimerRecord } from '../../src/store/state.js';
+import type { TimerRecord } from '../../src/store/state.js';
 import { unitDirFor } from '../../src/store/units.js';
 import { suggestWorklog } from '../../src/time/worklog.js';
 import { evidenceTool } from '../../src/tools/evidence.js';
@@ -10,6 +10,7 @@ import { pullreqTool } from '../../src/tools/pullreq.js';
 import { specTool } from '../../src/tools/spec.js';
 import { unitTool } from '../../src/tools/unit.js';
 import { makeCtx } from '../helpers/ctx.js';
+import { stateOf } from '../helpers/units.js';
 import { makeRepo } from '../helpers/git.js';
 
 async function unitCtx(mode = 'thorough', id = 'PR-1') {
@@ -51,7 +52,7 @@ describe('pullreq record, threads, get', () => {
     expect(before.envelope.data).toMatchObject({ status: 'fail' });
     const r = await dispatch(pullreqTool, { action: 'record', id: 'PR-1', url: 'https://example.test/o/n/pull/7', number: 7, base: 'main', head: 'PR-1-export-button' }, ctx);
     expect(r.envelope.ok).toBe(true);
-    const state = readState(unitDirFor(ctx, 'PR-1'));
+    const state = stateOf(ctx, 'PR-1');
     expect(state.pr).toMatchObject({ url: 'https://example.test/o/n/pull/7', number: 7, base: 'main', head: 'PR-1-export-button', threads: [] });
     expect(state.pr!.opened_at).toBe('2026-09-04T12:00:00.000Z');
     expect(state.timers.every((t) => t.ended_at !== null)).toBe(true);

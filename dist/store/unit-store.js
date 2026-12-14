@@ -147,8 +147,11 @@ export function record(ctx, unit, drafts, opts = {}) {
         throw new Error(`unit "${unit.id}" could not be reloaded from ${unit.ns}`);
     return loaded;
 }
-/** Create a unit: unit.created plus, when given, its pinned source.md, in one commit. Refuses an existing unit. */
-export function createUnit(ctx, ns, id, created, source) {
+/**
+ * Create a unit: unit.created, then any `more` drafts (e.g. a history.note),
+ * plus its pinned source.md when given, in one commit. Refuses an existing unit.
+ */
+export function createUnit(ctx, ns, id, created, source, more = []) {
     if (!isSafeId(id))
         throw new Error(`invalid unit id ${JSON.stringify(id)}`);
     ensureStore(ctx.vault);
@@ -156,7 +159,7 @@ export function createUnit(ctx, ns, id, created, source) {
         throw new Error(`unit "${id}" already exists in ${ns}`);
     }
     const docs = source === null ? [] : [{ name: 'source.md', content: source }];
-    commitUnit(ctx, ns, id, [{ type: 'unit.created', data: created }], docs, `unit: create ${id}`);
+    commitUnit(ctx, ns, id, [{ type: 'unit.created', data: created }, ...more], docs, `unit: create ${id}`);
     const loaded = loadUnit(ctx, id, { ns });
     if (!loaded)
         throw new Error(`unit "${id}" could not be loaded after creation in ${ns}`);

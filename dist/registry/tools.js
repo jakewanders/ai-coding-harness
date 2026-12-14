@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { envelope, renderResponse } from '../contracts/envelope.js';
+import { ScreenError } from '../store/screen.js';
 /** Identity with a type check; keeps tool files declarative. */
 export function defineTool(def) {
     return def;
@@ -63,6 +64,8 @@ export async function dispatch(t, input, ctx) {
         return await def.handler(parsed.data, ctx);
     }
     catch (e) {
+        if (e instanceof ScreenError)
+            return fail(`${t.name} ${name}: ${e.message}`, { screen: e.findings });
         const message = e instanceof Error ? e.message : String(e);
         return fail(`${t.name} ${name} failed: ${message}`);
     }

@@ -6,11 +6,17 @@ import { inferProfile } from '../config/infer.js';
 import { envelope } from '../contracts/envelope.js';
 import { runCommand, tailLines } from '../exec/run.js';
 import { action, defineTool, fail, result } from '../registry/tools.js';
-import { expandHome, homeRelative } from '../store/paths.js';
-import { appendHistory, writeState } from '../store/state.js';
-import { loadUnit } from '../store/units.js';
+import { homeRelative } from '../store/paths.js';
+import { loadUnit, note, record } from '../store/units.js';
 export const DEFAULT_TIMEOUT_MS = 10 * 60 * 1000;
 export const SUMMARY_LINES = 20;
+/** Longest run summary stored in the team store; the full log stays local. */
+export const STORED_SUMMARY_CHARS = 300;
+/** A recorded run's log file, resolved inside the unit's working directory; null if it points outside. */
+function localLog(unit, log) {
+    const file = path.resolve(unit.dir, log);
+    return file.startsWith(path.resolve(unit.dir) + path.sep) ? file : null;
+}
 /** Configured commands for the unit's repo, else inferred ones flagged as such. */
 export function profileCommands(ctx, unit) {
     const configured = (ctx.config.config.repos?.[unit.state.repo]?.commands ?? {});
@@ -95,9 +101,11 @@ export const execTool = defineTool({
                     logLines.push('--- stderr ---', out.stderr.trimEnd());
                 fs.writeFileSync(logAbs, logLines.join('\n') + '\n');
                 const log = homeRelative(logAbs);
-                const record = { id, command: command, exit: out.exit, summary, log, started_at: started.toISOString(), ended_at: ended.toISOString(), cycle: unit.state.cycle };
-                writeState(unit.dir, { ...unit.state, runs: [...unit.state.runs, record] }, ctx.now);
-                appendHistory(unit.dir, `run ${id}: ${command} -> exit ${out.exit}${out.timedOut ? ' (timed out)' : ''}`, ctx.now);
+                const run = {
+                    id, command: command, exit: out.exit, summary: summary.slice(0, STORED_SUMMARY_CHARS),
+                    log: path.posix.join('runs', `${id}.log`), started_at: started.toISOString(), ended_at: ended.toISOString(), cycle: unit.state.cycle,
+                };
+                record(ctx, unit, [{ type: 'run.recorded', data: { run } }, note(`run ${id}: ${command} -> exit ${out.exit}${out.timedOut ? ' (timed out)' : ''}`)]);
                 const ok = out.exit === 0 && !out.timedOut;
                 const head = ok ? `Run ${id} passed (exit 0).` : out.timedOut ? `Run ${id} timed out after ${timeoutMs}ms.` : `Run ${id} failed (exit ${out.exit}).`;
                 const text = `${head}\nlog: ${log}\n\n${summaryTail || '(no output)'}`;
@@ -118,8 +126,8 @@ export const execTool = defineTool({
                 const record = unit.state.runs.find((r) => r.id === input.run);
                 if (!record)
                     return fail(`exec logs: no run "${input.run}" for ${unit.id}; known: ${unit.state.runs.map((r) => r.id).join(', ') || 'none'}`);
-                const file = expandHome(record.log);
-                if (!fs.existsSync(file))
+                const file = localLog(unit, record.log);
+                if (!file || !fs.existsSync(file))
                     return fail(`exec logs: log file missing at ${record.log}`);
                 const full = fs.readFileSync(file, 'utf8');
                 const text = input.tail ? tailLines(full, input.tail) : full;

@@ -48,7 +48,7 @@ export interface LoadOptions {
  * data (worktree), and (unless `materialize: false`) materialize shared docs
  * into the working directory. Null when the unit has no events or no unit.created.
  */
-export declare function loadUnit(ctx: ToolContext, id: string, opts?: LoadOptions): LoadedUnit | null;
+export declare function loadUnit(ctx: Pick<ToolContext, 'vault' | 'cwd' | 'env'>, id: string, opts?: LoadOptions): LoadedUnit | null;
 /**
  * Record events for a unit: capture changed shared docs from its working
  * directory, screen everything, append one commit, and return the reloaded
@@ -62,5 +62,8 @@ export declare function record(ctx: ToolContext, unit: {
 }, drafts: EventDraft[], opts?: {
     message?: string;
 }): LoadedUnit;
-/** Create a unit: unit.created plus, when given, its pinned source.md, in one commit. Refuses an existing unit. */
-export declare function createUnit(ctx: ToolContext, ns: string, id: string, created: UnitCreatedData, source: string | null): LoadedUnit;
+/**
+ * Create a unit: unit.created, then any `more` drafts (e.g. a history.note),
+ * plus its pinned source.md when given, in one commit. Refuses an existing unit.
+ */
+export declare function createUnit(ctx: ToolContext, ns: string, id: string, created: UnitCreatedData, source: string | null, more?: EventDraft[]): LoadedUnit;

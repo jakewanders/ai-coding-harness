@@ -13,8 +13,7 @@ import { baseRefFor, diffAgainst, fetchOrigin } from '../git/diff.js';
 import { gitRoot } from '../git/exec.js';
 import { action, defineTool, fail, result } from '../registry/tools.js';
 import { parseRequirement } from '../spec/requirement.js';
-import { appendHistory, writeState } from '../store/state.js';
-import { loadUnit } from '../store/units.js';
+import { loadUnit, note, record } from '../store/units.js';
 function withUnit(ctx, id, fn) {
     const unit = loadUnit(ctx, id);
     if (!unit)
@@ -37,10 +36,9 @@ function diffFor(given, unit, worktree) {
         return { error: d.error };
     return parseDiff(d.text);
 }
-function record(unit, ctx, kind, payload) {
+function recordEvidence(unit, ctx, kind, payload) {
     const rec = { kind, cycle: unit.state.cycle, recorded_at: ctx.now().toISOString(), payload };
-    writeState(unit.dir, { ...unit.state, evidence: [...unit.state.evidence, rec] }, ctx.now);
-    appendHistory(unit.dir, `analysis recorded: ${kind} (cycle ${unit.state.cycle})`, ctx.now);
+    record(ctx, unit, [{ type: 'evidence.recorded', data: { record: rec } }, note(`analysis recorded: ${kind} (cycle ${unit.state.cycle})`)]);
 }
 function gateNext(id, gate) {
     return [{ tool: 'evidence', action: 'check', why: `confirm gate ${gate} for ${id}` }];
@@ -79,7 +77,7 @@ export const analyzeTool = defineTool({
                 if ('error' in diff)
                     return fail(`analyze pii: ${diff.error}`);
                 const findings = piiAudit(diff);
-                record(unit, ctx, 'pii', { findings });
+                recordEvidence(unit, ctx, 'pii', { findings });
                 const text = findings.length ? findings.map((f) => `- ${f.file}:${f.line} [${f.sink}] ${f.text}`).join('\n') : 'No personal-data flows found in added lines.';
                 return result(text, envelope(findings.length === 0, findings.length ? `${findings.length} pii finding(s)` : 'pii clean', { id: unit.id, findings }, gateNext(unit.id, 'pii_audit_clean')));
             }),
@@ -96,7 +94,7 @@ export const analyzeTool = defineTool({
                     text = fs.readFileSync(draft, 'utf8');
                 }
                 const claims = claimsAudit(text);
-                record(unit, ctx, 'claims', { claims: claims.map((c) => ({ text: c.text, status: 'unverified', evidence: `needs ${c.needs}` })) });
+                recordEvidence(unit, ctx, 'claims', { claims: claims.map((c) => ({ text: c.text, status: 'unverified', evidence: `needs ${c.needs}` })) });
                 const lines = claims.length ? claims.map((c) => `- [${c.needs}] ${c.text}`) : ['No assertive claims found.'];
                 return result(lines.join('\n'), envelope(true, `${claims.length} claim(s) to verify`, { id: unit.id, claims }, gateNext(unit.id, 'claims_audited')));
             }),
@@ -135,7 +133,7 @@ export const analyzeTool = defineTool({
                     ...map.matched.map((m) => ({ criterion: m.criterion.id, status: 'unproven', proof: `diff touches ${m.files.join(', ')} (keyword map only; add a test or run as proof)` })),
                     ...map.unproven.map((c) => ({ criterion: c.id, status: 'unproven', proof: '' })),
                 ];
-                record(unit, ctx, 'criteria_validation', { results });
+                recordEvidence(unit, ctx, 'criteria_validation', { results });
                 const lines = [
                     ...map.matched.map((m) => `- ${m.criterion.id} ↔ ${m.files.join(', ')} (${m.terms.join(', ')})`),
                     ...map.unproven.map((c) => `- ${c.id}: no matching hunk`),

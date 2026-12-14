@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { LoadedConfig } from '../config/load.js';
 import { envelope, renderResponse, type Envelope } from '../contracts/envelope.js';
+import { ScreenError } from '../store/screen.js';
 import type { Actor } from '../team/identity.js';
 
 export interface ToolContext {
@@ -101,6 +102,7 @@ export async function dispatch(t: ToolDef, input: Record<string, unknown>, ctx: 
   try {
     return await def.handler(parsed.data, ctx);
   } catch (e) {
+    if (e instanceof ScreenError) return fail(`${t.name} ${name}: ${e.message}`, { screen: e.findings });
     const message = e instanceof Error ? e.message : String(e);
     return fail(`${t.name} ${name} failed: ${message}`);
   }

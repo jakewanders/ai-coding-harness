@@ -1,14 +1,13 @@
 import fs from 'node:fs';
-import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { dispatch } from '../../src/registry/tools.js';
 import { ledgerPath, readLedger } from '../../src/store/ledger.js';
-import { readState, writeState } from '../../src/store/state.js';
-import { namespaceFor, unitDirFor } from '../../src/store/units.js';
+import { namespaceFor } from '../../src/store/units.js';
 import { evidenceTool } from '../../src/tools/evidence.js';
 import { ledgerTool } from '../../src/tools/ledger.js';
 import { unitTool } from '../../src/tools/unit.js';
 import { makeCtx } from '../helpers/ctx.js';
+import { moveTo, stateOf } from '../helpers/units.js';
 import { makeRepo } from '../helpers/git.js';
 
 async function ctxWithUnits(ids = ['LG-1', 'LG-2']) {
@@ -18,8 +17,7 @@ async function ctxWithUnits(ids = ['LG-1', 'LG-2']) {
 }
 
 async function gate(ctx: ReturnType<typeof makeCtx>, id: string) {
-  const dir = unitDirFor(ctx, id);
-  writeState(dir, { ...readState(dir), stage: 'review' });
+  moveTo(ctx, id, 'review');
   const r = await dispatch(evidenceTool, { action: 'check', id, gate: 'ledger_reverified' }, ctx);
   return r.envelope.data as { status: string; severity: string; remedy?: string };
 }
@@ -92,6 +90,6 @@ describe('briefs', () => {
     }
     const prBrief = await dispatch(unitTool, { action: 'brief', id: 'LG-2', stage: 'pr', quiet: true }, ctx);
     expect(prBrief.text).not.toContain('## Ledger');
-    expect(fs.existsSync(path.join(unitDirFor(ctx, 'LG-2'), 'state.json'))).toBe(true);
+    expect(stateOf(ctx, 'LG-2').stage).toBe('define');
   });
 });

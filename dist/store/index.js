@@ -1,5 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { readEvents } from './log.js';
+import { replayUnit } from './replay.js';
 export const INDEX_SCHEMA = 1;
 const STOPWORDS = new Set([
     'a', 'an', 'and', 'are', 'as', 'at', 'be', 'by', 'for', 'from', 'has', 'he', 'in', 'is', 'it', 'its', 'of', 'on',
@@ -103,8 +105,13 @@ export function findDigestFiles(vault) {
             const abs = path.join(dir, entry.name);
             if (entry.name === 'units') {
                 for (const unit of fs.readdirSync(abs, { withFileTypes: true })) {
-                    const file = path.join(abs, unit.name, 'digest.md');
-                    if (unit.isDirectory() && fs.existsSync(file))
+                    if (!unit.isDirectory())
+                        continue;
+                    // The unit's current digest.md is the doc its events last pinned.
+                    const { state } = replayUnit(readEvents(vault, path.join(abs, unit.name, 'events')).events);
+                    const rel = state?.docs?.['digest.md'];
+                    const file = rel ? path.join(vault, rel) : null;
+                    if (file && fs.existsSync(file))
                         out.push({ repo: segments.join('/'), id: unit.name, file });
                 }
             }
@@ -116,7 +123,7 @@ export function findDigestFiles(vault) {
     walk(vault, []);
     return out;
 }
-/** Rebuild the index from every digest.md in the vault. */
+/** Rebuild the index from every unit's current digest.md doc in the store. */
 export function rebuildIndex(vault, now = () => new Date()) {
     const entries = findDigestFiles(vault).map(({ repo, id, file }) => entryFor(id, repo, parseDigest(fs.readFileSync(file, 'utf8')), fs.statSync(file).mtime.toISOString() || now().toISOString()));
     entries.sort((a, b) => a.repo.localeCompare(b.repo) || a.id.localeCompare(b.id));

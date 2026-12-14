@@ -42,5 +42,5 @@ export declare function findDigestFiles(vault: string): Array<{
     id: string;
     file: string;
 }>;
-/** Rebuild the index from every digest.md in the vault. */
+/** Rebuild the index from every unit's current digest.md doc in the store. */
 export declare function rebuildIndex(vault: string, now?: () => Date): DigestIndex;

@@ -1,5 +1,4 @@
 import fs from 'node:fs';
-import path from 'node:path';
 import { z } from 'zod';
 import { buildHeader, renderBrief } from '../brief/render.js';
 import '../flows/index.js';
@@ -13,10 +12,8 @@ import { CORE_ORDER, isCoreStage, nextStageFor, stageEntry } from '../registry/s
 import { action, defineTool, fail, result } from '../registry/tools.js';
 import { selectDocs } from '../kits/select.js';
 import { syntheticId } from '../store/ids.js';
-import { appendHistory, createState, writeState } from '../store/state.js';
 import { applyTransition } from '../store/transition.js';
-import { listUnitIds, loadUnit, namespaceFor, resolveUnit } from '../store/units.js';
-import { ensureUnitDir, ensureVault } from '../store/vault.js';
+import { createUnit, listUnitIds, loadUnit, namespaceFor, note, record, resolveUnit } from '../store/units.js';
 const SOURCE_KINDS = ['ticket', 'pr', 'url', 'file', 'conversation', 'text'];
 function statusLine(s) {
     return `${s.id} · ${s.stage} · cycle ${s.cycle} · ${s.mode} · ${s.branch ?? 'no branch'}`;
@@ -90,7 +87,7 @@ export const unitTool = defineTool({
                     const known = [...Object.keys(BUILT_IN_MODES), ...Object.keys(ctx.config.config.modes ?? {}).filter((m) => !(m in BUILT_IN_MODES))];
                     return fail(`unit start: ${e instanceof Error ? e.message : String(e)}; known modes: ${known.join(', ')}`);
                 }
-                if (loadUnit(ctx, id))
+                if (loadUnit(ctx, id, { materialize: false, ns }))
                     return fail(`unit "${id}" already exists; use unit status or unit brief`);
                 let pinned;
                 try {
@@ -99,16 +96,18 @@ export const unitTool = defineTool({
                 catch (e) {
                     return fail(`unit start: cannot read source file: ${e instanceof Error ? e.message : String(e)}`);
                 }
-                ensureVault(ctx.vault);
-                const dir = ensureUnitDir(ctx.vault, ns, id);
                 const base = ctx.config.config.repos?.[ns]?.base_branch ?? defaultBranch(ctx.cwd);
-                const state = createState({ id, repo: ns, tracked: Boolean(input.id) || input.source === 'ticket', source: { kind: input.source, ref: input.ref ?? null, pinned: pinned !== null }, mode: modeName, base_branch: base }, ctx.now);
-                state.timers.push({ stage: 'define', started_at: ctx.now().toISOString(), ended_at: null, idle_gaps_ms: 0 });
-                if (pinned !== null)
-                    fs.writeFileSync(path.join(dir, 'source.md'), pinned);
-                writeState(dir, state, ctx.now);
-                appendHistory(dir, `unit started from ${input.source}${input.ref ? ` ${input.ref}` : ''} in mode ${modeName}`, ctx.now);
-                const data = { id, repo: ns, tracked: state.tracked, stage: state.stage, mode: modeName, pinned: pinned !== null, dir };
+                const created = {
+                    source: { kind: input.source, ref: input.ref ?? null, pinned: pinned !== null },
+                    mode: modeName,
+                    base_branch: base,
+                    tracked: Boolean(input.id) || input.source === 'ticket',
+                    kind: 'unknown',
+                };
+                const started = note(`unit started from ${input.source}${input.ref ? ` ${input.ref}` : ''} in mode ${modeName}`);
+                const unit = createUnit(ctx, ns, id, created, pinned, [started]);
+                const state = unit.state;
+                const data = { id, repo: ns, tracked: state.tracked, stage: state.stage, mode: modeName, pinned: pinned !== null, dir: unit.dir };
                 return result(`Started ${statusLine(state)}.`, envelope(true, `unit ${id} started`, data, briefNext(id, 'unit created at define')));
             },
         }),
@@ -116,7 +115,7 @@ export const unitTool = defineTool({
             describe: 'One-line status of a unit.',
             schema: z.object({ id: z.string().optional().describe('Unit id; defaults to the unit implied by the current branch.') }),
             handler: async (input, ctx) => {
-                const unit = resolveUnit(ctx, input.id);
+                const unit = resolveUnit(ctx, input.id, { materialize: false });
                 if (!unit)
                     return input.id ? notFound(input.id, ctx) : fail('unit status: no id given and none implied by the current branch');
                 const s = unit.state;
@@ -129,7 +128,7 @@ export const unitTool = defineTool({
             handler: async (_input, ctx) => {
                 const ns = namespaceFor(ctx.cwd);
                 const units = listUnitIds(ctx.vault, ns)
-                    .map((id) => loadUnit(ctx, id))
+                    .map((id) => loadUnit(ctx, id, { materialize: false, ns }))
                     .filter((u) => u !== null)
                     .map((u) => ({ id: u.id, stage: u.state.stage, cycle: u.state.cycle, mode: u.state.mode, branch: u.state.branch }));
                 const text = units.length ? units.map((u) => `${u.id} · ${u.stage} · cycle ${u.cycle} · ${u.mode} · ${u.branch ?? 'no branch'}`).join('\n') : `No units in ${ns}.`;
@@ -195,9 +194,11 @@ export const unitTool = defineTool({
                     return result(lines.join('\n'), envelope(false, `advance blocked at ${state.stage}`, { id: state.id, stage: state.stage, blocking: verdict.blocking, warnings: verdict.warnings }));
                 }
                 const at = ctx.now().toISOString();
-                const { state: next, from, cycleIncremented: afterRevise } = applyTransition(state, to, at);
-                writeState(unit.dir, next, ctx.now);
-                appendHistory(unit.dir, `advance: ${from} -> ${to}${afterRevise ? ` (cycle ${next.cycle})` : ''}`, ctx.now);
+                const { state: planned, from, cycleIncremented: afterRevise } = applyTransition(state, to, at);
+                const next = record(ctx, unit, [
+                    { type: 'stage.advanced', data: { to } },
+                    note(`advance: ${from} -> ${to}${afterRevise ? ` (cycle ${planned.cycle})` : ''}`),
+                ]).state;
                 const warn = verdict.warnings.length ? ` Warnings: ${verdict.warnings.map((g) => g.id).join(', ')}.` : '';
                 return result(`${state.id}: ${from} -> ${to}.${warn}`, envelope(true, `advanced ${from} -> ${to}`, { id: state.id, from, to, cycle: next.cycle, warnings: verdict.warnings }, briefNext(state.id, `now at ${to}`)));
             },
@@ -220,11 +221,10 @@ export const unitTool = defineTool({
                 if (input.stage !== unit.state.stage)
                     return fail(`unit report: ${unit.id} is at ${unit.state.stage}, not ${input.stage}`);
                 const report = { stage: input.stage, cycle: unit.state.cycle, outcome: input.outcome, summary: input.summary, questions: input.questions ?? [], artifacts: input.artifacts ?? {}, at: ctx.now().toISOString(), ...(input.verdict ? { verdict: input.verdict } : {}) };
-                const reports = { ...(unit.state.reports ?? {}) };
-                reports[input.stage] = [...(reports[input.stage] ?? []), report];
-                const reviews = input.verdict && input.stage === 'review' ? { ...(unit.state.reviews ?? {}), [unit.state.cycle]: input.verdict } : unit.state.reviews;
-                writeState(unit.dir, { ...unit.state, reports, ...(reviews ? { reviews } : {}) }, ctx.now);
-                appendHistory(unit.dir, `report ${input.stage}: ${input.outcome}${input.verdict ? ` (${input.verdict})` : ''} — ${input.summary}`, ctx.now);
+                record(ctx, unit, [
+                    { type: 'report.recorded', data: { report } },
+                    note(`report ${input.stage}: ${input.outcome}${input.verdict ? ` (${input.verdict})` : ''} — ${input.summary}`),
+                ]);
                 return result(`Report stored for ${input.stage} (${input.outcome}${input.verdict ? `, ${input.verdict}` : ''}).`, envelope(true, `report ${input.outcome}`, { id: unit.id, report }, [{ tool: 'unit', action: 'route', why: 'ask the engine what to do next' }]));
             },
         }),
@@ -257,8 +257,10 @@ export const unitTool = defineTool({
                     }
                     const at = ctx.now().toISOString();
                     const { state: moved, cycleIncremented } = applyTransition(unit.state, next, at);
-                    writeState(unit.dir, moved, ctx.now);
-                    appendHistory(unit.dir, `route: ${from} -> ${next} (${route.decision})${cycleIncremented ? ` cycle ${moved.cycle}` : ''}`, ctx.now);
+                    record(ctx, unit, [
+                        { type: 'stage.advanced', data: { to: next } },
+                        note(`route: ${from} -> ${next} (${route.decision})${cycleIncremented ? ` cycle ${moved.cycle}` : ''}`),
+                    ]);
                 }
                 const why = route.decision === 'retry' ? `retry at ${next}; request its brief with quiet: true and dispatch` : `dispatch ${next}; request its brief with quiet: true`;
                 return result(`${route.decision}: ${next}${route.verdict ? ` (verdict ${route.verdict})` : ''}.`, envelope(true, `${route.decision} -> ${next}`, base, briefNext(unit.id, why)));
@@ -271,10 +273,10 @@ export const unitTool = defineTool({
                 const unit = loadUnit(ctx, input.id);
                 if (!unit)
                     return notFound(input.id, ctx);
-                const answers = { ...unit.state.answers, ...input.answers };
-                writeState(unit.dir, { ...unit.state, answers }, ctx.now);
-                for (const [q, a] of Object.entries(input.answers))
-                    appendHistory(unit.dir, `answer: ${q} -> ${a}`, ctx.now);
+                const { answers } = record(ctx, unit, [
+                    { type: 'answers.recorded', data: { answers: input.answers } },
+                    ...Object.entries(input.answers).map(([q, a]) => note(`answer: ${q} -> ${a}`)),
+                ]).state;
                 return result(`Stored ${Object.keys(input.answers).length} answer(s).`, envelope(true, 'answers stored', { id: unit.id, answers }, [{ tool: 'unit', action: 'route', why: 'route again with the answers in state' }]));
             },
         }),
@@ -283,14 +285,13 @@ export const unitTool = defineTool({
             schema: z.object({ id: z.string().describe('Unit id.'), related: z.array(z.string().min(1)).min(1).describe('Sibling unit ids in the same batch group.') }),
             handler: async (input, ctx) => {
                 const ids = [...new Set([input.id, ...input.related])];
-                const units = ids.map((id) => ({ id, unit: loadUnit(ctx, id) }));
+                const units = ids.map((id) => ({ id, unit: loadUnit(ctx, id, { materialize: false }) }));
                 const missing = units.filter((u) => !u.unit).map((u) => u.id);
                 if (missing.length)
                     return fail(`unit link: unknown unit(s): ${missing.join(', ')}`);
                 for (const { id, unit } of units) {
                     const siblings = [...new Set([...(unit.state.siblings ?? []), ...ids.filter((x) => x !== id)])].sort();
-                    writeState(unit.dir, { ...unit.state, siblings }, ctx.now);
-                    appendHistory(unit.dir, `batch siblings: ${siblings.join(', ')}`, ctx.now);
+                    record(ctx, unit, [{ type: 'field.set', data: { field: 'siblings', value: siblings } }, note(`batch siblings: ${siblings.join(', ')}`)]);
                 }
                 return result(`Linked ${ids.join(', ')} as batch siblings.`, envelope(true, `${ids.length} units linked`, { ids }));
             },

@@ -7,10 +7,11 @@ import { defineGate, registerGate, allGates } from '../../src/registry/gates.js'
 import { dispatch } from '../../src/registry/tools.js';
 import { STAGES } from '../../src/registry/stages.js';
 import { namespaceFor, unitDirFor } from '../../src/store/units.js';
-import { readState, writeState, type UnitState } from '../../src/store/state.js';
+import { readEvents, eventsDir } from '../../src/store/log.js';
 import { unitTool } from '../../src/tools/unit.js';
 import { makeCtx } from '../helpers/ctx.js';
 import { makeRepo } from '../helpers/git.js';
+import { evidence, moveTo, pr, run, seed, stateOf } from '../helpers/units.js';
 
 function ctxInRepo() {
   const cwd = makeRepo({ 'README.md': 'x' });
@@ -34,7 +35,7 @@ describe('unit start', () => {
     expect(data.stage).toBe('define');
     const dir = unitDirFor(ctx, data.id);
     expect(fs.readFileSync(path.join(dir, 'source.md'), 'utf8')).toBe('Fix the login redirect loop.');
-    const state = readState(dir);
+    const state = stateOf(ctx, data.id);
     expect(state.source).toEqual({ kind: 'text', ref: null, pinned: true });
     expect(state.timers).toHaveLength(1);
     expect(state.timers[0]).toMatchObject({ stage: 'define', ended_at: null });
@@ -48,7 +49,7 @@ describe('unit start', () => {
     expect(a.envelope.data).toMatchObject({ id: 'ABC-1', tracked: true });
     const b = await dispatch(unitTool, { action: 'start', source: 'ticket', ref: 'ABC-2' }, ctx);
     expect(b.envelope.data).toMatchObject({ id: 'ABC-2', tracked: true });
-    expect(readState(unitDirFor(ctx, 'ABC-2')).source).toEqual({ kind: 'ticket', ref: 'ABC-2', pinned: false });
+    expect(stateOf(ctx, 'ABC-2').source).toEqual({ kind: 'ticket', ref: 'ABC-2', pinned: false });
   });
 
   it('refuses a duplicate id, an unknown mode, and a ticket without a ref', async () => {
@@ -62,6 +63,19 @@ describe('unit start', () => {
     expect(mode.envelope.summary).toContain('nope');
     const noref = await dispatch(unitTool, { action: 'start', source: 'ticket' }, ctx);
     expect(noref.envelope.ok).toBe(false);
+  });
+
+  it('unit start leaves exactly one unit.created event', async () => {
+    const ctx = ctxInRepo();
+    const r = await dispatch(unitTool, { action: 'start', source: 'text', id: 'ONE-1', text: 'Pinned.' }, ctx);
+    expect(r.envelope.ok).toBe(true);
+    const { events } = readEvents(ctx.vault, eventsDir(ctx.vault, namespaceFor(ctx.cwd), 'ONE-1'));
+    expect(events.filter((e) => e.type === 'unit.created')).toHaveLength(1);
+    expect(events.map((e) => e.type).sort()).toEqual(['doc.written', 'history.note', 'unit.created']);
+    expect(fs.existsSync(path.join(ctx.vault, namespaceFor(ctx.cwd), 'units', 'ONE-1', 'state.json'))).toBe(false);
+    const dup = await dispatch(unitTool, { action: 'start', source: 'text', id: 'ONE-1', text: 'Pinned.' }, ctx);
+    expect(dup.envelope.ok).toBe(false);
+    expect(readEvents(ctx.vault, eventsDir(ctx.vault, namespaceFor(ctx.cwd), 'ONE-1')).events.filter((e) => e.type === 'unit.created')).toHaveLength(1);
   });
 
   it('pins a file source from disk', async () => {
@@ -151,7 +165,7 @@ describe('unit advance', () => {
     const r = await dispatch(unitTool, { action: 'advance', id: 'ABC-1' }, ctx);
     expect(r.envelope.ok).toBe(true);
     expect(r.envelope.data).toMatchObject({ from: 'define', to: 'build', cycle: 0 });
-    const state = readState(unitDirFor(ctx, 'ABC-1'));
+    const state = stateOf(ctx, 'ABC-1');
     expect(state.stage).toBe('build');
     expect(state.timers.map((t) => t.stage)).toEqual(['define', 'build']);
     expect(state.timers[0]!.ended_at).not.toBeNull();
@@ -174,23 +188,23 @@ describe('unit advance', () => {
     expect(blocked.envelope.ok).toBe(false);
     expect(blocked.text).toContain('answer unblock=yes');
     expect((blocked.envelope.data as { blocking: Array<{ id: string }> }).blocking.map((g) => g.id)).toContain('test_block_plan');
-    expect(readState(unitDirFor(ctx, 'GATED-1')).stage).toBe('build');
+    expect(stateOf(ctx, 'GATED-1').stage).toBe('build');
   });
 
   it('honours an explicit target, skips stages per mode, and increments the cycle when review starts again', async () => {
     const ctx = ctxInRepo();
     await dispatch(unitTool, { action: 'start', source: 'text', id: 'ABC-1', text: 'a', mode: 'sketch' }, ctx);
     expect((await dispatch(unitTool, { action: 'advance', id: 'ABC-1', to: 'build' }, ctx)).envelope.ok).toBe(true);
-    satisfyBuildGates(unitDirFor(ctx, 'ABC-1'));
+    satisfyBuildGates(ctx, 'ABC-1');
     const r = await dispatch(unitTool, { action: 'advance', id: 'ABC-1' }, ctx);
     expect(r.envelope.data).toMatchObject({ from: 'build', to: 'pr' });
     await dispatch(unitTool, { action: 'start', source: 'text', id: 'ABC-2', text: 'b' }, ctx);
     expect((await dispatch(unitTool, { action: 'advance', id: 'ABC-2', to: 'build' }, ctx)).envelope.ok).toBe(true);
-    satisfyBuildGates(unitDirFor(ctx, 'ABC-2'));
+    satisfyBuildGates(ctx, 'ABC-2');
     expect((await dispatch(unitTool, { action: 'advance', id: 'ABC-2', to: 'review' }, ctx)).envelope.ok).toBe(true);
-    expect(readState(unitDirFor(ctx, 'ABC-2')).cycle).toBe(0);
+    expect(stateOf(ctx, 'ABC-2').cycle).toBe(0);
     expect((await dispatch(unitTool, { action: 'advance', id: 'ABC-2', to: 'build' }, ctx)).envelope.ok).toBe(true);
-    satisfyBuildGates(unitDirFor(ctx, 'ABC-2'));
+    satisfyBuildGates(ctx, 'ABC-2');
     const again = await dispatch(unitTool, { action: 'advance', id: 'ABC-2', to: 'review' }, ctx);
     expect(again.envelope.data).toMatchObject({ from: 'build', to: 'review', cycle: 1 });
     const bad = await dispatch(unitTool, { action: 'advance', id: 'ABC-2', to: 'nowhere' }, ctx);
@@ -210,56 +224,55 @@ describe('unit advance into wrap_up', () => {
   async function unitAtPr(id: string) {
     const ctx = ctxInRepo();
     await dispatch(unitTool, { action: 'start', source: 'text', id, text: 'a' }, ctx);
-    const dir = unitDirFor(ctx, id);
-    writeState(dir, { ...readState(dir), stage: 'pr', evidence: prGatesGreen });
-    return { ctx, dir };
+    moveTo(ctx, id, 'pr');
+    seed(ctx, id, prGatesGreen.map(evidence));
+    return { ctx };
   }
 
   it('refuses while no pull request is recorded, and names the remedy', async () => {
-    const { ctx, dir } = await unitAtPr('CL-1');
+    const { ctx } = await unitAtPr('CL-1');
     const r = await dispatch(unitTool, { action: 'advance', id: 'CL-1' }, ctx);
     expect(r.envelope.ok).toBe(false);
     expect((r.envelope.data as { blocking: Array<{ id: string }> }).blocking.map((g) => g.id)).toEqual(['pr_recorded']);
     expect(r.text).toContain('pullreq record');
-    expect(readState(dir).stage).toBe('pr');
+    expect(stateOf(ctx, 'CL-1').stage).toBe('pr');
   });
 
   it('advances once the pull request is recorded', async () => {
-    const { ctx, dir } = await unitAtPr('CL-2');
-    writeState(dir, { ...readState(dir), pr: { url: 'https://example.test/pr/1', number: 1, base: 'main', head: 'CL-2', opened_at: at, threads: [] } });
+    const { ctx } = await unitAtPr('CL-2');
+    seed(ctx, 'CL-2', [pr({ url: 'https://example.test/pr/1', number: 1, base: 'main', head: 'CL-2', opened_at: at, threads: [] })]);
     const r = await dispatch(unitTool, { action: 'advance', id: 'CL-2' }, ctx);
     expect(r.envelope.ok).toBe(true);
-    expect(readState(dir).stage).toBe('wrap_up');
+    expect(stateOf(ctx, 'CL-2').stage).toBe('wrap_up');
   });
 
   it('advances with a waiver for pr_recorded (the user declined to open the PR)', async () => {
-    const { ctx, dir } = await unitAtPr('CL-3');
-    const s = readState(dir);
-    writeState(dir, { ...s, evidence: [...s.evidence, { kind: 'waiver', cycle: 0, recorded_at: at, payload: { gate: 'pr_recorded', rationale: 'PR left as drafts/pr-body.md for the user' } }] });
+    const { ctx } = await unitAtPr('CL-3');
+    seed(ctx, 'CL-3', [evidence({ kind: 'waiver', cycle: 0, recorded_at: at, payload: { gate: 'pr_recorded', rationale: 'PR left as drafts/pr-body.md for the user' } })]);
     const r = await dispatch(unitTool, { action: 'advance', id: 'CL-3' }, ctx);
     expect(r.envelope.ok).toBe(true);
-    expect(readState(dir).stage).toBe('wrap_up');
+    expect(stateOf(ctx, 'CL-3').stage).toBe('wrap_up');
   });
 
   it('the conductor route also stops at the missing pull request', async () => {
-    const { ctx, dir } = await unitAtPr('CL-4');
-    const s = readState(dir);
+    const { ctx } = await unitAtPr('CL-4');
+    const s = stateOf(ctx, 'CL-4');
     await dispatch(unitTool, { action: 'report', id: 'CL-4', stage: 'pr', outcome: 'done', summary: 'x' }, ctx);
     const r = await dispatch(unitTool, { action: 'route', id: 'CL-4' }, ctx);
     expect(r.envelope.ok).toBe(false);
-    expect(readState(dir).stage).toBe('pr');
+    expect(stateOf(ctx, 'CL-4').stage).toBe('pr');
     expect(s.pr).toBeNull();
   });
 });
 
-function satisfyBuildGates(dir: string) {
-  const s: UnitState = readState(dir);
+function satisfyBuildGates(ctx: ReturnType<typeof makeCtx>, id: string) {
+  const { cycle } = stateOf(ctx, id);
   const at = '2026-09-04T00:00:00.000Z';
-  writeState(dir, {
-    ...s,
-    evidence: [...s.evidence, { kind: 'self_critique', cycle: s.cycle, recorded_at: at, payload: { findings: [] } }, { kind: 'pii', cycle: s.cycle, recorded_at: at, payload: { findings: [] } }],
-    runs: [...s.runs, { id: `r-${s.cycle}`, command: 'true', exit: 0, summary: '', log: '~/l.log', started_at: at, ended_at: at, cycle: s.cycle }],
-  });
+  seed(ctx, id, [
+    evidence({ kind: 'self_critique', cycle, recorded_at: at, payload: { findings: [] } }),
+    evidence({ kind: 'pii', cycle, recorded_at: at, payload: { findings: [] } }),
+    run({ id: `r-${cycle}`, command: 'true', exit: 0, summary: '', log: 'runs/l.log', started_at: at, ended_at: at, cycle }),
+  ]);
 }
 
 describe('STAGES coverage', () => {
