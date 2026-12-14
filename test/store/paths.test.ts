@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { cacheRoot, expandHome, homeRelative, localDirSegment, repoNamespace, unitDir, vaultRoot } from '../../src/store/paths.js';
@@ -80,9 +81,25 @@ describe('cacheRoot', () => {
 });
 
 describe('localDirSegment', () => {
-  it('slugs the folder name and falls back to repo', () => {
-    expect(localDirSegment('My Repo+2')).toBe('my-repo-2');
+  const DOC_SEGMENT = /^[A-Za-z0-9._-]+$/;
+  const h6 = (raw: string) => createHash('sha256').update(raw, 'utf8').digest('hex').slice(0, 6);
+
+  it('keeps a name that is already a slug and hashes a lossy one', () => {
     expect(localDirSegment('proj')).toBe('proj');
-    expect(localDirSegment('+++')).toBe('repo');
+    expect(localDirSegment('My Repo+2')).toBe(`my-repo-2-${h6('My Repo+2')}`);
+    expect(localDirSegment('+++')).toBe(`repo-${h6('+++')}`);
+  });
+
+  it('non-Latin folder names get distinct namespaces', () => {
+    const segs = ['日本', 'Проект', '+++'].map(localDirSegment);
+    expect(new Set(segs).size).toBe(3);
+    for (const seg of segs) expect(seg).toMatch(DOC_SEGMENT);
+  });
+
+  it('case and punctuation variants do not collide', () => {
+    const segs = ['My Repo', 'my-repo', 'my_repo'].map(localDirSegment);
+    expect(new Set(segs).size).toBe(3);
+    expect(localDirSegment('my-repo')).toBe('my-repo');
+    for (const seg of segs) expect(seg).toMatch(DOC_SEGMENT);
   });
 });

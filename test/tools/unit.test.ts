@@ -14,6 +14,7 @@ import { unitTool } from '../../src/tools/unit.js';
 import { makeCtx } from '../helpers/ctx.js';
 import { makeRepo, runGit } from '../helpers/git.js';
 import { makeTmpDir } from '../helpers/tmp.js';
+import { localDirSegment } from '../../src/store/paths.js';
 import { evidence, moveTo, pr, run, seed, stateOf } from '../helpers/units.js';
 
 function ctxInRepo() {
@@ -305,17 +306,19 @@ function repoNamed(name: string): string {
 describe('local namespaces', () => {
   it('a folder named My Repo+2 stores docs fine', async () => {
     const ctx = makeCtx({ cwd: repoNamed('My Repo+2') });
-    expect(namespaceFor(ctx.cwd)).toBe('local/my-repo-2');
-    expect(namespaceFor(repoNamed('+++'))).toBe('local/repo');
+    const ns = `local/${localDirSegment('My Repo+2')}`;
+    expect(ns).toMatch(/^local\/my-repo-2-[0-9a-f]{6}$/);
+    expect(namespaceFor(ctx.cwd)).toBe(ns);
+    expect(namespaceFor(repoNamed('+++'))).toMatch(/^local\/repo-[0-9a-f]{6}$/);
     const r = await dispatch(unitTool, { action: 'start', source: 'text', text: 'Fix the export.' }, ctx);
     expect(r.envelope.ok, r.text).toBe(true);
     const id = (r.envelope.data as { id: string; repo: string }).id;
-    expect((r.envelope.data as { repo: string }).repo).toBe('local/my-repo-2');
+    expect((r.envelope.data as { repo: string }).repo).toBe(ns);
     const spec = await dispatch(specTool, { action: 'record', id, title: 'Export', body: 'Make it work.' }, ctx);
     expect(spec.envelope.ok, spec.text).toBe(true);
     const docs = stateOf(ctx, id).docs!;
-    expect(docs['source.md']).toMatch(new RegExp(`^local/my-repo-2/units/${id}/docs/source\\.md/`));
-    expect(docs['requirement.md']).toMatch(/^local\/my-repo-2\//);
+    expect(docs['source.md']!.startsWith(`${ns}/units/${id}/docs/source.md/`)).toBe(true);
+    expect(docs['requirement.md']!.startsWith(`${ns}/`)).toBe(true);
   });
 
   it('team mode namespaces a remoteless repo per person through the tools', async () => {
@@ -324,7 +327,7 @@ describe('local namespaces', () => {
     const alice = makeCtx({ cwd });
     const bob = makeCtx({ cwd, actor: { email: 'bob@example.test', name: 'Bob', agent: 'agent-b', machine: 'm2' } });
     expect(alice.config.config.team?.remote).toBe('git@example.test:acme/harness-team.git');
-    const nsOf = (email: string) => `local/${createHash('sha256').update(email).digest('hex').slice(0, 8)}/shared-app`;
+    const nsOf = (email: string) => `local/${createHash('sha256').update(email).digest('hex').slice(0, 8)}/${localDirSegment('Shared App')}`;
 
     const a = await dispatch(unitTool, { action: 'start', source: 'ticket', ref: 'TM-1' }, alice);
     expect(a.envelope.ok, a.text).toBe(true);

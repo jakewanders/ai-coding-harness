@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import { slugify } from './ids.js';
@@ -35,12 +36,16 @@ export function vaultRoot(env = process.env, teamPath) {
     return path.join(home, '.harness', 'team');
 }
 /**
- * The `<dir>` segment of a `local/...` namespace: the folder name slugged so it
- * fits the store's path rules (`My Repo+2` -> `my-repo-2`), or `repo` when
- * nothing survives.
+ * The `<dir>` segment of a `local/...` namespace (R21): the folder name when it
+ * is already a slug, else its slug (or `repo` when nothing survives) plus the
+ * first 6 hex of sha256 over the raw name, so lossy slugs never collide
+ * (`My Repo` -> `my-repo-<hash>`, `日本` -> `repo-<hash>`).
  */
 export function localDirSegment(folder) {
-    return slugify(folder) || 'repo';
+    const slug = slugify(folder);
+    if (slug === folder)
+        return slug;
+    return `${slug || 'repo'}-${createHash('sha256').update(folder, 'utf8').digest('hex').slice(0, 6)}`;
 }
 /**
  * `<host>/<owner>/<name>` from an origin remote url (ssh scp-style, ssh://,

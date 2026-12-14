@@ -10,9 +10,10 @@ export declare function expandHome(p: string, home?: string): string;
  */
 export declare function vaultRoot(env?: NodeJS.ProcessEnv, teamPath?: string | null): string;
 /**
- * The `<dir>` segment of a `local/...` namespace: the folder name slugged so it
- * fits the store's path rules (`My Repo+2` -> `my-repo-2`), or `repo` when
- * nothing survives.
+ * The `<dir>` segment of a `local/...` namespace (R21): the folder name when it
+ * is already a slug, else its slug (or `repo` when nothing survives) plus the
+ * first 6 hex of sha256 over the raw name, so lossy slugs never collide
+ * (`My Repo` -> `my-repo-<hash>`, `日本` -> `repo-<hash>`).
  */
 export declare function localDirSegment(folder: string): string;
 /**
