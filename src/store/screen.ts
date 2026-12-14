@@ -5,6 +5,8 @@ export interface ScreenItem {
   where: string;
   text: string;
   kind: 'data' | 'doc';
+  /** A structural finding made while flattening event data (rules A-D); reported as-is. */
+  finding?: string;
 }
 
 export type ScreenResult = { ok: true } | { ok: false; findings: string[] };
@@ -38,6 +40,7 @@ export function screenOutgoing(items: ScreenItem[]): ScreenResult {
   const findings: string[] = [];
   for (const item of items) {
     const rules = new Set<string>();
+    if (item.finding) rules.add(item.finding);
     item.text.split('\n').forEach((line) => {
       const cred = credentialRule(line);
       if (cred) rules.add(cred);
@@ -48,38 +51,76 @@ export function screenOutgoing(items: ScreenItem[]): ScreenResult {
   return findings.length ? { ok: false, findings } : { ok: true };
 }
 
-/** A short identifier-like string (a key name or a `field`/`name` value), never prose. */
-const IDENT = /^[A-Za-z0-9_.-]{1,40}$/;
-/** An identifier that names a credential (`api_key`, `db.password`, `token`). */
-const KEY_NAME = /(api[_-]?key|secret|token|password|passwd|pwd|credential|(?:^|[_.-])key(?:$|[_.-]))/i;
+/** Lowercased name segments: split on `_ - .`, whitespace and camelCase; leading dashes dropped. */
+export function segments(name: string): string[] {
+  return name
+    .replace(/^-+/, '')
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
+    .split(/[_\-.\s]+/)
+    .filter(Boolean)
+    .map((s) => s.toLowerCase());
+}
+
+const CRED_WORDS = new Set(['token', 'secret', 'password', 'passwd', 'pwd', 'credential', 'credentials', 'apikey', 'bearer']);
+const CRED_PAIRS = [['api', 'key'], ['private', 'key'], ['access', 'key'], ['secret', 'key'], ['client', 'secret']];
+
+/** True for names like `access_token`, `apiKey`, `GITHUB_TOKEN`, `--token`. A bare `key` is not one. */
+export function isCredentialName(name: string): boolean {
+  const seg = segments(name);
+  if (seg.some((s) => CRED_WORDS.has(s))) return true;
+  return seg.some((s, i) => CRED_PAIRS.some(([a, b]) => s === a && seg[i + 1] === b));
+}
+
+/** At least 16 characters, no whitespace, not all lowercase letters (after an optional `Bearer `/`token ` prefix). */
+export function isTokenShaped(value: string): boolean {
+  const v = value.replace(/^(?:bearer|token)\s+/i, '');
+  return v.length >= 16 && !/\s/.test(v) && !/^[a-z]+$/.test(v);
+}
+
+const PAIR_NAMES = new Set(['name', 'field', 'key', 'header', 'param', 'variable', 'env']);
+const PAIR_VALUES = new Set(['value', 'val', 'secret', 'data', 'content']);
+const HEADER = /^(Bearer|token)\s+\S{16,}$/i;
 
 /**
- * Screen items for an event's data: every string leaf (and object key) on its
- * own, so key words and tokens in unrelated fields don't pair up; plus each
- * value joined to its parent key (`token: <value>`) and to any credential-named
- * sibling value (the `{field: 'api_key', value: ...}` pattern), so a secret
- * stored under a key-word name is still caught.
+ * Screen items for an event's data: every string leaf and object key on its
+ * own (so key words and tokens in unrelated fields never pair), plus a
+ * structural finding for each R16 rule hit:
+ * A. a token-shaped value under a credential-named key;
+ * B. `{name|field|key|header|param|variable|env: <credential name>, value|val|secret|data|content: <token>}`;
+ * C. a token-shaped array element right after a credential-name element (`['--token', tok]`);
+ * D. a `Bearer <tok>` / `token <tok>` value under any key.
  */
 export function dataItems(where: string, data: unknown): ScreenItem[] {
   const out: ScreenItem[] = [];
-  const add = (at: string, text: string): void => { out.push({ where: at, text, kind: 'data' }); };
-  const walk = (v: unknown, at: string, key: string | null): void => {
+  const flag = (at: string, finding: string): void => { out.push({ where: at, text: '', kind: 'data', finding }); };
+  const walk = (v: unknown, at: string): void => {
     if (typeof v === 'string') {
-      add(at, v);
-      if (key !== null && IDENT.test(key)) add(at, `${key}: ${v}`);
+      out.push({ where: at, text: v, kind: 'data' });
+      if (HEADER.test(v)) flag(at, 'authorization header value');
     } else if (Array.isArray(v)) {
-      v.forEach((x, i) => walk(x, `${at}[${i}]`, key));
+      v.forEach((x, i) => {
+        walk(x, `${at}[${i}]`);
+        const next = v[i + 1];
+        if (typeof x === 'string' && typeof next === 'string' && isCredentialName(x.replace(/[=:]+$/, '')) && isTokenShaped(next)) {
+          flag(`${at}[${i + 1}]`, 'credential after a credential-name argument');
+        }
+      });
     } else if (v && typeof v === 'object') {
-      const entries = Object.entries(v);
-      const names = entries.filter(([, x]) => typeof x === 'string' && IDENT.test(x) && KEY_NAME.test(x));
-      for (const [k, x] of entries) {
-        add(`${at}.${k} (key)`, k);
-        walk(x, `${at}.${k}`, k);
-        if (typeof x !== 'string') continue;
-        for (const [nk, name] of names) if (nk !== k) add(`${at}.${k}`, `${name as string}: ${x}`);
+      const obj = v as Record<string, unknown>;
+      for (const [k, x] of Object.entries(obj)) {
+        out.push({ where: `${at}.${k} (key)`, text: k, kind: 'data' });
+        walk(x, `${at}.${k}`);
+        if (typeof x === 'string' && isCredentialName(k) && isTokenShaped(x)) flag(`${at}.${k}`, `credential under key ${k}`);
+      }
+      const named = Object.entries(obj).some(([k, x]) => PAIR_NAMES.has(k) && typeof x === 'string' && isCredentialName(x));
+      if (named) {
+        for (const [k, x] of Object.entries(obj)) {
+          if (PAIR_VALUES.has(k) && typeof x === 'string' && isTokenShaped(x)) flag(`${at}.${k}`, 'credential in a name/value pair');
+        }
       }
     }
   };
-  walk(data, `${where} data`, null);
+  walk(data, `${where} data`);
   return out;
 }

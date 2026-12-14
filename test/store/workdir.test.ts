@@ -227,3 +227,13 @@ describe('workdir writes', () => {
     expect(Object.keys(JSON.parse(fs.readFileSync(file, 'utf8'))).sort()).toEqual(['plan.md', 'requirement.md']);
   });
 });
+
+describe('materialize bytes', () => {
+  it('copies doc bytes exactly, even when they are not valid utf8', () => {
+    const { store, state, workdir } = setup({ 'plan.md': 'x' });
+    const raw = Buffer.from([0x23, 0x20, 0xff, 0xfe, 0x0a]);
+    fs.writeFileSync(path.join(store, state.docs!['plan.md']!), raw);
+    materialize(store, workdir, state);
+    expect(fs.readFileSync(path.join(workdir, 'plan.md')).equals(raw)).toBe(true);
+  });
+});

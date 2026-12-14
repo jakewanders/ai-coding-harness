@@ -44,14 +44,15 @@ function readManifest(workdir: string): Record<string, string> {
 }
 
 /** Write `file` only when its content differs, via a temp file and rename so readers never see a partial file. */
-function writeIfChanged(file: string, content: string): void {
+function writeIfChanged(file: string, content: string | Buffer): void {
+  const bytes = typeof content === 'string' ? Buffer.from(content, 'utf8') : content;
   try {
-    if (fs.readFileSync(file, 'utf8') === content) return;
+    if (fs.readFileSync(file).equals(bytes)) return;
   } catch {
     // missing: write it
   }
   const tmp = `${file}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
-  fs.writeFileSync(tmp, content);
+  fs.writeFileSync(tmp, bytes);
   try {
     fs.renameSync(tmp, file);
   } catch (e) {
@@ -117,7 +118,7 @@ export function materialize(
     const hash = sha(content);
     if (manifest[name] === hash && fs.existsSync(dest)) continue; // already current
     fs.mkdirSync(path.dirname(dest), { recursive: true });
-    writeIfChanged(dest, content.toString('utf8'));
+    writeIfChanged(dest, content);
     patch[name] = hash;
     written.push(name);
   }

@@ -70,3 +70,39 @@ describe('screen keyed secrets', () => {
     expect(screenOutgoing(dataItems('x', { answers: { 'which key to use?': 'the staging one' } })).ok).toBe(true);
   });
 });
+
+describe('keyed-secret rules (R16)', () => {
+  const mixed = (n: number) => 'aB3xY9'.repeat(Math.ceil(n / 6)).slice(0, n);
+  const sha = '0123456789abcdef'.repeat(3).slice(0, 40);
+  const screen = (data: unknown) => screenOutgoing(dataItems('ev', data));
+
+  const BLOCK: Array<[string, unknown]> = [
+    ['A access_token', { access_token: mixed(45) }],
+    ['A client_secret', { client_secret: mixed(30) }],
+    ['B name GITHUB_TOKEN', { name: 'GITHUB_TOKEN', value: mixed(40) }],
+    ['A apiKey camelCase', { apiKey: `sk_live_${mixed(24)}` }],
+    ['C array api_key', ['api_key', mixed(40)]],
+    ['C args --token', { args: ['--token', mixed(40)] }],
+    ['D Bearer header', { headers: { Authorization: `Bearer ${mixed(40)}` } }],
+    ['A secret ghp_', { secret: `ghp_${mixed(36)}` }],
+    ['A token', { token: mixed(45) }],
+    ['B field api_key', { field: 'api_key', value: `sk_live_${mixed(24)}` }],
+  ];
+  const ALLOW: Array<[string, unknown]> = [
+    ['E branch next to sha', { branch: 'fix-token-refresh', commit: sha }],
+    ['E file next to sha', { file: 'secret.ts', sha }],
+    ['B name is not paired with run_id', { name: 'api-key-rotation', run_id: 'run_2026_12_14_abcdefgh' }],
+    ['A bare key is not a credential name', { cache: { key: sha } }],
+    ['prose summary', { summary: 'rotated the token for staging' }],
+    ['A value is not token-shaped', { password_policy: 'min length 12' }],
+  ];
+
+  it.each(BLOCK)('blocks %s', (_rule, data) => {
+    const r = screen(data);
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.findings.join(' ')).not.toContain(mixed(16));
+  });
+  it.each(ALLOW)('allows %s', (_rule, data) => {
+    expect(screen(data)).toEqual({ ok: true });
+  });
+});

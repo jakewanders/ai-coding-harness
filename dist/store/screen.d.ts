@@ -3,6 +3,8 @@ export interface ScreenItem {
     where: string;
     text: string;
     kind: 'data' | 'doc';
+    /** A structural finding made while flattening event data (rules A-D); reported as-is. */
+    finding?: string;
 }
 export type ScreenResult = {
     ok: true;
@@ -21,11 +23,19 @@ export declare class ScreenError extends Error {
  * rule, never the matched text. The event actor is not screened.
  */
 export declare function screenOutgoing(items: ScreenItem[]): ScreenResult;
+/** Lowercased name segments: split on `_ - .`, whitespace and camelCase; leading dashes dropped. */
+export declare function segments(name: string): string[];
+/** True for names like `access_token`, `apiKey`, `GITHUB_TOKEN`, `--token`. A bare `key` is not one. */
+export declare function isCredentialName(name: string): boolean;
+/** At least 16 characters, no whitespace, not all lowercase letters (after an optional `Bearer `/`token ` prefix). */
+export declare function isTokenShaped(value: string): boolean;
 /**
- * Screen items for an event's data: every string leaf (and object key) on its
- * own, so key words and tokens in unrelated fields don't pair up; plus each
- * value joined to its parent key (`token: <value>`) and to any credential-named
- * sibling value (the `{field: 'api_key', value: ...}` pattern), so a secret
- * stored under a key-word name is still caught.
+ * Screen items for an event's data: every string leaf and object key on its
+ * own (so key words and tokens in unrelated fields never pair), plus a
+ * structural finding for each R16 rule hit:
+ * A. a token-shaped value under a credential-named key;
+ * B. `{name|field|key|header|param|variable|env: <credential name>, value|val|secret|data|content: <token>}`;
+ * C. a token-shaped array element right after a credential-name element (`['--token', tok]`);
+ * D. a `Bearer <tok>` / `token <tok>` value under any key.
  */
 export declare function dataItems(where: string, data: unknown): ScreenItem[];
