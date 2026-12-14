@@ -118,11 +118,8 @@ function commitStream(ctx, ns, stream, drafts, docs, message) {
         const eid = ids[drafts.length + i];
         return { ...d, eid, rel: path.posix.join(unitRel, 'docs', d.name, `${eid}${path.posix.extname(d.name)}`) };
     });
-    const allDrafts = [
-        ...redactOutgoing(drafts),
-        ...docFiles.map((d) => ({ type: 'doc.written', data: { name: d.name, file: d.rel } })),
-    ];
-    const events = allDrafts.map((d, i) => ({
+    const docDrafts = docFiles.map((d) => ({ type: 'doc.written', data: { name: d.name, file: d.rel } }));
+    const build = (list) => list.map((d, i) => ({
         schema: 1,
         id: ids[i],
         repo: ns,
@@ -132,16 +129,29 @@ function commitStream(ctx, ns, stream, drafts, docs, message) {
         actor,
         data: d.data,
     }));
+    const raw = build([...drafts, ...docDrafts]);
+    for (const ev of raw) {
+        const p = EventSchema.safeParse(ev);
+        if (!p.success)
+            throw new Error(`invalid ${ev.type} event: ${p.error.issues.map((i) => i.message).join('; ')}`);
+    }
+    const docItems = docFiles.map((d) => ({ where: `doc ${d.name}`, text: d.content, kind: 'doc' }));
+    // Credentials first, on the UNREDACTED data: redaction can rewrite part of a
+    // credential that sits right before an `@host` and hide it from the screen.
+    // Data items are screened as 'doc' here so emails (redacted next) don't trip it.
+    const credScreen = screenOutgoing([
+        ...raw.flatMap((ev) => dataItems(ev.type, ev.data).map((it) => ({ ...it, kind: 'doc' }))),
+        ...docItems,
+    ]);
+    if (!credScreen.ok)
+        throw new ScreenError(credScreen.findings);
+    const events = build([...redactOutgoing(drafts), ...docDrafts]);
     for (const ev of events) {
         const p = EventSchema.safeParse(ev);
         if (!p.success)
             throw new Error(`invalid ${ev.type} event: ${p.error.issues.map((i) => i.message).join('; ')}`);
     }
-    const items = [
-        ...events.flatMap((ev) => dataItems(ev.type, ev.data)),
-        ...docFiles.map((d) => ({ where: `doc ${d.name}`, text: d.content, kind: 'doc' })),
-    ];
-    const screen = screenOutgoing(items);
+    const screen = screenOutgoing(events.flatMap((ev) => dataItems(ev.type, ev.data)));
     if (!screen.ok)
         throw new ScreenError(screen.findings);
     appendEvents(ctx.vault, events, docFiles.map((d) => ({ rel: d.rel, content: d.content })), message);

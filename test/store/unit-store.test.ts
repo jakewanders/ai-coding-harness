@@ -12,6 +12,7 @@ import {
   loadUnit,
   namespaceFor,
   record,
+  recordLedger,
   type UnitCreatedData,
 } from '../../src/store/unit-store.js';
 import { makeCtx } from '../helpers/ctx.js';
@@ -111,6 +112,36 @@ describe('unit store', () => {
     const after = record(ctx, u, [{ type: 'answers.recorded', data: { answers: { 'Ask bob@acme.io?': 'mail jane.doe@acme.io' } } }, { type: 'history.note', data: { text: 'asked bob@acme.io' } }]);
     expect(after.state.history!.at(-1)).toMatch(/asked <email>$/);
     expect(after.state.answers).toEqual({ 'Ask <email>?': 'mail <email>' });
+  });
+
+  it('a credential embedded in a URL before an @host is refused, not redacted', () => {
+    const { ctx, u } = setup();
+    const before = commits(ctx.vault);
+    const url = `https://x-access-token:ghp_${'a1B2c3D4e5'.repeat(3)}abcdef@github.com/acme/repo.git`;
+    expect(() => record(ctx, u, [{ type: 'history.note', data: { text: `cloned ${url}` } }])).toThrow(ScreenError);
+    expect(commits(ctx.vault)).toBe(before);
+  });
+
+  it('a token immediately followed by @domain is refused', () => {
+    const { ctx, u } = setup();
+    const before = commits(ctx.vault);
+    expect(() => record(ctx, u, [{ type: 'history.note', data: { text: `token=${'AbC123xYz9'.repeat(2)}abcd@example.com` } }])).toThrow(ScreenError);
+    expect(commits(ctx.vault)).toBe(before);
+  });
+
+  it('a plain email in run output is still redacted to <email>', () => {
+    const { ctx, u } = setup();
+    const after = record(ctx, u, [{ type: 'history.note', data: { text: 'ran as jane.doe@acme.io ok' } }]);
+    expect(after.state.history!.at(-1)).toMatch(/ran as <email> ok$/);
+  });
+
+  it('a ledger write with an embedded URL credential is refused', () => {
+    const { ctx, ns } = setup();
+    const before = commits(ctx.vault);
+    const url = `https://x-access-token:ghp_${'a1B2c3D4e5'.repeat(3)}abcdef@github.com/acme/repo.git`;
+    const entry = { id: 'L-1', repo: ns, kind: 'ask' as const, text: `see ${url}`, origin_unit: null, created_at: '2026-12-14T00:00:00.000Z', status: 'open' as const };
+    expect(() => recordLedger(ctx, ns, 'L-1', [{ type: 'ledger.added', data: { entry } }])).toThrow(ScreenError);
+    expect(commits(ctx.vault)).toBe(before);
   });
 
   it('record still refuses a credential in event data', () => {
