@@ -22,12 +22,20 @@ export function lastActivity(state: UnitState, email: string, agent?: string): s
   return latest;
 }
 
+/** Idle milliseconds since the holder was last active, or Infinity when no timestamp can be trusted. */
+function idleMs(at: string | null, claimAt: string, now: Date): number {
+  const act = at === null ? NaN : Date.parse(at);
+  // A future activity time is a skewed clock, not proof of life: ignore it and fall back to claim.at.
+  const t = Number.isNaN(act) || act > now.getTime() ? Date.parse(claimAt) : act;
+  if (Number.isNaN(t)) return Infinity;
+  return now.getTime() - Math.min(t, now.getTime());
+}
+
 /** True when the unit has a claim whose holder has had no event for more than `staleMinutes`. */
 export function isStale(state: UnitState, now: Date, staleMinutes: number): boolean {
   const claim = state.claim;
   if (!claim) return false;
-  const at = lastActivity(state, claim.email) ?? claim.at;
-  return now.getTime() - Date.parse(at) > staleMinutes * MS_PER_MIN;
+  return idleMs(lastActivity(state, claim.email), claim.at, now) > staleMinutes * MS_PER_MIN;
 }
 
 export type ClaimRelation = 'none' | 'mine' | 'mine_resume' | 'mine_parallel' | 'other_active' | 'other_stale';
@@ -38,8 +46,7 @@ export function claimRelation(state: UnitState, actor: Actor, now: Date, staleMi
   if (!claim) return 'none';
   if (claim.email === actor.email) {
     if (claim.agent === actor.agent) return 'mine';
-    const at = lastActivity(state, claim.email, claim.agent) ?? claim.at;
-    const idleMin = (now.getTime() - Date.parse(at)) / MS_PER_MIN;
+    const idleMin = idleMs(lastActivity(state, claim.email, claim.agent), claim.at, now) / MS_PER_MIN;
     return idleMin > SAME_PERSON_ACTIVE_MINUTES ? 'mine_resume' : 'mine_parallel';
   }
   return isStale(state, now, staleMinutes) ? 'other_stale' : 'other_active';
@@ -49,16 +56,19 @@ function isDone(state: UnitState): boolean {
   return state.stage === 'wrap_up' && state.reports?.wrap_up?.at(-1)?.outcome === 'done';
 }
 
-/** Mirrors routeNext's blocked decisions for failure and review caps, without needing a run mode (R7). */
-function stuckByCaps(state: UnitState): boolean {
+/** Mirrors every blocked branch of routeNext, without needing a run mode (R7, R22). */
+function stuck(state: UnitState): boolean {
   const current = (state.reports?.[state.stage] ?? []).filter((r) => r.cycle === state.cycle);
   const latest = current.at(-1);
+  if (latest?.outcome === 'blocked' && latest.questions.length === 0) return true;
   if (latest?.outcome === 'failed') {
     const failures = current.filter((r) => r.outcome === 'failed').length;
     const cap = state.stage === 'build' ? MAX_BUILD_FAILURES : MAX_OTHER_FAILURES;
     if (failures > cap) return true;
   }
-  const verdict = state.reviews?.[state.cycle];
+  const isReview = state.stage === 'review';
+  const verdict = (isReview ? latest?.verdict : undefined) ?? state.reviews?.[state.cycle];
+  if (isReview && latest?.outcome === 'done' && !verdict) return true;
   return verdict !== undefined && verdict !== 'ship' && state.cycle >= MAX_REVIEW_CYCLES;
 }
 
@@ -77,7 +87,7 @@ function dependsOnUnfinished(state: UnitState, others: Map<string, UnitState>): 
 export function deriveStatus(state: UnitState, others: Map<string, UnitState>, now: Date, staleMinutes: number): UnitStatus {
   if (isDone(state)) return 'done';
   if (state.awaiting_answer) return 'waiting_on_human';
-  if (dependsOnUnfinished(state, others) || stuckByCaps(state)) return 'blocked';
+  if (dependsOnUnfinished(state, others) || stuck(state)) return 'blocked';
   if (state.claim) return isStale(state, now, staleMinutes) ? 'stale' : 'in_progress';
   return 'ready';
 }

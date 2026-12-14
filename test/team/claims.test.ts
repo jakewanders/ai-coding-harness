@@ -153,6 +153,36 @@ describe('deriveStatus', () => {
   });
 });
 
+describe('clock safety and boundaries (R23)', () => {
+  it('a future last_activity does not keep a claim active past the stale window', () => {
+    const s = claimed(bob, 121, { last_activity: [{ email: 'bob@example.com', agent: 's2', at: new Date(NOW.getTime() + 86_400_000).toISOString() }] });
+    expect(claimRelation(s, ada, NOW, STALE)).toBe('other_stale');
+  });
+  it('a future claim.at is clamped to now', () => {
+    const s = claimed(bob, -500, { last_activity: [] });
+    expect(isStale(s, NOW, STALE)).toBe(false);
+  });
+  it('an unparseable activity falls back to claim.at; both unparseable is stale', () => {
+    const bad = claimed(bob, 121, { last_activity: [{ email: 'bob@example.com', agent: 's2', at: 'garbage' }] });
+    expect(isStale(bad, NOW, STALE)).toBe(true);
+    const fresh = claimed(bob, 5, { last_activity: [{ email: 'bob@example.com', agent: 's2', at: 'garbage' }] });
+    expect(isStale(fresh, NOW, STALE)).toBe(false);
+    const both = claimed(bob, 5, { last_activity: [{ email: 'bob@example.com', agent: 's2', at: 'garbage' }] });
+    both.claim!.at = 'garbage';
+    expect(isStale(both, NOW, STALE)).toBe(true);
+  });
+  it('exactly 15 minutes is still parallel', () => {
+    expect(claimRelation(claimed(ada, 15), adaNew, NOW, STALE)).toBe('mine_parallel');
+  });
+  it('exactly 120 minutes is still active', () => {
+    expect(claimRelation(claimed(bob, 120), ada, NOW, STALE)).toBe('other_active');
+  });
+  it('self-dependency is blocked', () => {
+    const a = unit('A', { depends: ['A'] });
+    expect(status(a, new Map([['A', a]]))).toBe('blocked');
+  });
+});
+
 describe('blocked pinned against routeNext (R7)', () => {
   const verdicts: ReviewVerdict[] = ['ship', 'needs_attention', 'not_ready'];
   const stages: StageName[] = ['define', 'build', 'review', 'pr'];
@@ -174,5 +204,28 @@ describe('blocked pinned against routeNext (R7)', () => {
         expect(status(s) === 'blocked', `${verdict}@${cycle}`).toBe(routeBlocked);
       }
     }
+  });
+});
+
+describe('every routeNext blocked branch (R22)', () => {
+  const blockedCases: [string, UnitState, boolean][] = [
+    ['blocked report with questions', withReports('build', [rep('build', 'blocked', { questions: ['Which?'] })], { awaiting_answer: true }), true],
+    ['blocked report without questions', withReports('build', [rep('build', 'blocked')]), false],
+    ['build failed past cap', withReports('build', Array.from({ length: MAX_BUILD_FAILURES + 1 }, () => rep('build', 'failed'))), false],
+    ['other stage failed past cap', withReports('define', Array.from({ length: MAX_OTHER_FAILURES + 1 }, () => rep('define', 'failed'))), false],
+    ['review without a verdict', withReports('review', [rep('review', 'done')]), false],
+    ['review not ship at cycle cap', withReports('review', [rep('review', 'done', { verdict: 'needs_attention' }, MAX_REVIEW_CYCLES)], { cycle: MAX_REVIEW_CYCLES }), false],
+    ['review verdict only in reviews map at cap', withReports('review', [rep('review', 'done', {}, MAX_REVIEW_CYCLES)], { cycle: MAX_REVIEW_CYCLES, reviews: { [MAX_REVIEW_CYCLES]: 'not_ready' } }), false],
+  ];
+  for (const [name, s, questions] of blockedCases) {
+    it(name, () => {
+      expect(routeNext(s, mode, false).decision).toBe('blocked');
+      expect(status(s)).toBe(questions ? 'waiting_on_human' : 'blocked');
+    });
+  }
+  it('review verdict in the report is read like routeNext (ship, no reviews map)', () => {
+    const s = withReports('review', [rep('review', 'done', { verdict: 'ship' })]);
+    expect(routeNext(s, mode, false).decision).not.toBe('blocked');
+    expect(status(s)).toBe('ready');
   });
 });
