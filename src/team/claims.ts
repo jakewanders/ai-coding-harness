@@ -1,0 +1,83 @@
+import { MAX_BUILD_FAILURES, MAX_OTHER_FAILURES, MAX_REVIEW_CYCLES } from '../conductor/route.js';
+import type { UnitState } from '../store/state.js';
+import type { Actor } from './identity.js';
+
+export type UnitStatus = 'ready' | 'in_progress' | 'waiting_on_human' | 'blocked' | 'stale' | 'done';
+
+/** Board column order (§7.4). */
+export const STATUS_ORDER: readonly UnitStatus[] = ['ready', 'in_progress', 'waiting_on_human', 'blocked', 'stale', 'done'];
+
+/** The same person's other session counts as a parallel agent while the holder was active within this many minutes. */
+const SAME_PERSON_ACTIVE_MINUTES = 15;
+
+const MS_PER_MIN = 60_000;
+
+/** Latest activity ISO string for a person (optionally one agent), or null. */
+export function lastActivity(state: UnitState, email: string, agent?: string): string | null {
+  let latest: string | null = null;
+  for (const a of state.last_activity ?? []) {
+    if (a.email !== email || (agent !== undefined && a.agent !== agent)) continue;
+    if (latest === null || Date.parse(a.at) > Date.parse(latest)) latest = a.at;
+  }
+  return latest;
+}
+
+/** True when the unit has a claim whose holder has had no event for more than `staleMinutes`. */
+export function isStale(state: UnitState, now: Date, staleMinutes: number): boolean {
+  const claim = state.claim;
+  if (!claim) return false;
+  const at = lastActivity(state, claim.email) ?? claim.at;
+  return now.getTime() - Date.parse(at) > staleMinutes * MS_PER_MIN;
+}
+
+export type ClaimRelation = 'none' | 'mine' | 'mine_resume' | 'mine_parallel' | 'other_active' | 'other_stale';
+
+/** How the actor relates to the unit's claim (§7.4a). */
+export function claimRelation(state: UnitState, actor: Actor, now: Date, staleMinutes: number): ClaimRelation {
+  const claim = state.claim;
+  if (!claim) return 'none';
+  if (claim.email === actor.email) {
+    if (claim.agent === actor.agent) return 'mine';
+    const at = lastActivity(state, claim.email, claim.agent) ?? claim.at;
+    const idleMin = (now.getTime() - Date.parse(at)) / MS_PER_MIN;
+    return idleMin > SAME_PERSON_ACTIVE_MINUTES ? 'mine_resume' : 'mine_parallel';
+  }
+  return isStale(state, now, staleMinutes) ? 'other_stale' : 'other_active';
+}
+
+function isDone(state: UnitState): boolean {
+  return state.stage === 'wrap_up' && state.reports?.wrap_up?.at(-1)?.outcome === 'done';
+}
+
+/** Mirrors routeNext's blocked decisions for failure and review caps, without needing a run mode (R7). */
+function stuckByCaps(state: UnitState): boolean {
+  const current = (state.reports?.[state.stage] ?? []).filter((r) => r.cycle === state.cycle);
+  const latest = current.at(-1);
+  if (latest?.outcome === 'failed') {
+    const failures = current.filter((r) => r.outcome === 'failed').length;
+    const cap = state.stage === 'build' ? MAX_BUILD_FAILURES : MAX_OTHER_FAILURES;
+    if (failures > cap) return true;
+  }
+  const verdict = state.reviews?.[state.cycle];
+  return verdict !== undefined && verdict !== 'ship' && state.cycle >= MAX_REVIEW_CYCLES;
+}
+
+/**
+ * A dependency counts as done only when its own derived status is done. That is rule 1 alone (stage and report),
+ * which reads no other unit, so resolution never recurses and dependency cycles cannot loop: both units stay blocked.
+ */
+function dependsOnUnfinished(state: UnitState, others: Map<string, UnitState>): boolean {
+  return (state.depends ?? []).some((id) => {
+    const dep = others.get(id);
+    return !dep || id === state.id || !isDone(dep);
+  });
+}
+
+/** The derived board status, first match wins (§7.4). */
+export function deriveStatus(state: UnitState, others: Map<string, UnitState>, now: Date, staleMinutes: number): UnitStatus {
+  if (isDone(state)) return 'done';
+  if (state.awaiting_answer) return 'waiting_on_human';
+  if (dependsOnUnfinished(state, others) || stuckByCaps(state)) return 'blocked';
+  if (state.claim) return isStale(state, now, staleMinutes) ? 'stale' : 'in_progress';
+  return 'ready';
+}

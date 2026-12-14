@@ -41,11 +41,11 @@ function step(state, ev) {
         case 'activity':
             return state;
         case 'stage.advanced':
-            return applyTransition(state, data(ev).to, ev.at).state;
+            return { ...applyTransition(state, data(ev).to, ev.at).state, awaiting_answer: false };
         case 'report.recorded': {
             const { report } = data(ev);
             const reports = { ...(state.reports ?? {}), [report.stage]: [...(state.reports?.[report.stage] ?? []), report] };
-            const next = { ...state, reports };
+            const next = { ...state, reports, awaiting_answer: report.outcome === 'blocked' && report.questions.length > 0 };
             if (report.verdict && report.stage === 'review')
                 next.reviews = { ...(state.reviews ?? {}), [report.cycle]: report.verdict };
             return next;
@@ -67,7 +67,7 @@ function step(state, ev) {
                 return 'no pr recorded';
             return { ...state, pr: { ...state.pr, threads: data(ev).threads } };
         case 'answers.recorded':
-            return { ...state, answers: { ...state.answers, ...data(ev).answers } };
+            return { ...state, answers: { ...state.answers, ...data(ev).answers }, awaiting_answer: false };
         case 'depends.set':
             return { ...state, depends: [...data(ev).on] };
         case 'doc.written': {
@@ -111,6 +111,7 @@ export function replayUnit(events) {
                 kind: d.kind,
                 claim: claimFrom(ev, [], null),
                 depends: [],
+                awaiting_answer: false,
                 last_activity: [],
                 history: [],
                 docs: {},

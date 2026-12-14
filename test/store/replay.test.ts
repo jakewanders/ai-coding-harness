@@ -215,3 +215,28 @@ describe('replayLedger', () => {
     expect(replayLedger([])).toBeNull();
   });
 });
+
+describe('replayUnit awaiting_answer', () => {
+  const blockedRep = (stage: string, questions: string[]): HarnessEvent =>
+    ev('report.recorded', { report: { stage, cycle: 0, outcome: 'blocked', summary: 's', questions, artifacts: {}, at: '2026-12-14T10:00:00.000Z' } });
+
+  it('is true after a blocked report with questions', () => {
+    expect(replayUnit([created(), blockedRep('define', ['Which API?'])]).state?.awaiting_answer).toBe(true);
+  });
+  it('stays false for a blocked report without questions, and on a fresh unit', () => {
+    expect(replayUnit([created()]).state?.awaiting_answer).toBe(false);
+    expect(replayUnit([created(), blockedRep('define', [])]).state?.awaiting_answer).toBe(false);
+  });
+  it('goes false on a later answers.recorded', () => {
+    expect(replayUnit([created(), blockedRep('define', ['q']), ev('answers.recorded', { answers: { q: 'a' } })]).state?.awaiting_answer).toBe(false);
+  });
+  it('goes false on a later stage.advanced', () => {
+    expect(replayUnit([created(), blockedRep('define', ['q']), adv('build')]).state?.awaiting_answer).toBe(false);
+  });
+  it('goes false on a later report for another stage', () => {
+    expect(replayUnit([created(), blockedRep('define', ['q']), report('build', 0)]).state?.awaiting_answer).toBe(false);
+  });
+  it('validates against UnitStateSchema', () => {
+    expect(UnitStateSchema.safeParse(replayUnit([created(), blockedRep('define', ['q'])]).state).success).toBe(true);
+  });
+});

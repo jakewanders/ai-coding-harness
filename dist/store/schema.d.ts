@@ -236,6 +236,7 @@ export declare const UnitStateSchema: z.ZodObject<{
         takeover_of: z.ZodNullable<z.ZodString>;
     }, z.core.$strip>>>;
     depends: z.ZodOptional<z.ZodArray<z.ZodString>>;
+    awaiting_answer: z.ZodOptional<z.ZodBoolean>;
     last_activity: z.ZodOptional<z.ZodArray<z.ZodObject<{
         email: z.ZodString;
         agent: z.ZodString;

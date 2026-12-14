@@ -49,11 +49,11 @@ function step(state: UnitState, ev: HarnessEvent): UnitState | string {
     case 'activity':
       return state;
     case 'stage.advanced':
-      return applyTransition(state, data<'stage.advanced'>(ev).to, ev.at).state;
+      return { ...applyTransition(state, data<'stage.advanced'>(ev).to, ev.at).state, awaiting_answer: false };
     case 'report.recorded': {
       const { report } = data<'report.recorded'>(ev);
       const reports = { ...(state.reports ?? {}), [report.stage]: [...(state.reports?.[report.stage] ?? []), report] };
-      const next = { ...state, reports };
+      const next = { ...state, reports, awaiting_answer: report.outcome === 'blocked' && report.questions.length > 0 };
       if (report.verdict && report.stage === 'review') next.reviews = { ...(state.reviews ?? {}), [report.cycle]: report.verdict };
       return next;
     }
@@ -73,7 +73,7 @@ function step(state: UnitState, ev: HarnessEvent): UnitState | string {
       if (!state.pr) return 'no pr recorded';
       return { ...state, pr: { ...state.pr, threads: data<'pr.threads'>(ev).threads } };
     case 'answers.recorded':
-      return { ...state, answers: { ...state.answers, ...data<'answers.recorded'>(ev).answers } };
+      return { ...state, answers: { ...state.answers, ...data<'answers.recorded'>(ev).answers }, awaiting_answer: false };
     case 'depends.set':
       return { ...state, depends: [...data<'depends.set'>(ev).on] };
     case 'doc.written': {
@@ -112,6 +112,7 @@ export function replayUnit(events: HarnessEvent[]): ReplayResult {
         kind: d.kind,
         claim: claimFrom(ev, [], null),
         depends: [],
+        awaiting_answer: false,
         last_activity: [],
         history: [],
         docs: {},

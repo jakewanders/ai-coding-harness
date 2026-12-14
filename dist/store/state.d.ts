@@ -103,6 +103,8 @@ export interface UnitState {
         takeover_of: string | null;
     } | null;
     depends?: string[];
+    /** True while the latest report is blocked with questions and nothing has answered or moved past it. */
+    awaiting_answer?: boolean;
     /** Latest event per (email, agent). */
     last_activity?: {
         email: string;

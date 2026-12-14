@@ -1,0 +1,14 @@
+import type { UnitState } from '../store/state.js';
+import type { Actor } from './identity.js';
+export type UnitStatus = 'ready' | 'in_progress' | 'waiting_on_human' | 'blocked' | 'stale' | 'done';
+/** Board column order (§7.4). */
+export declare const STATUS_ORDER: readonly UnitStatus[];
+/** Latest activity ISO string for a person (optionally one agent), or null. */
+export declare function lastActivity(state: UnitState, email: string, agent?: string): string | null;
+/** True when the unit has a claim whose holder has had no event for more than `staleMinutes`. */
+export declare function isStale(state: UnitState, now: Date, staleMinutes: number): boolean;
+export type ClaimRelation = 'none' | 'mine' | 'mine_resume' | 'mine_parallel' | 'other_active' | 'other_stale';
+/** How the actor relates to the unit's claim (§7.4a). */
+export declare function claimRelation(state: UnitState, actor: Actor, now: Date, staleMinutes: number): ClaimRelation;
+/** The derived board status, first match wins (§7.4). */
+export declare function deriveStatus(state: UnitState, others: Map<string, UnitState>, now: Date, staleMinutes: number): UnitStatus;

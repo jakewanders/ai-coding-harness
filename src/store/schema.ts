@@ -116,6 +116,7 @@ export const UnitStateSchema = z.object({
     .nullable()
     .optional(),
   depends: z.array(z.string()).optional(),
+  awaiting_answer: z.boolean().optional(),
   last_activity: z.array(z.object({ email: z.string(), agent: z.string(), at: iso })).optional(),
   history: z.array(z.string()).optional(),
   docs: z.record(z.string(), z.string()).optional(),
