@@ -227,22 +227,45 @@ describe('readEvents', () => {
     const root = makeTmpDir('log-t');
     ensureStore(root);
     const a = actor('a@x.io');
-    const g = (...args: string[]) => {
-      const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@x.io', ...args], { cwd: root, encoding: 'utf8' });
+    const dated = (iso: string, extra: Record<string, string> = {}): Record<string, string> => ({
+      GIT_COMMITTER_DATE: iso,
+      GIT_AUTHOR_DATE: iso,
+      ...extra,
+    });
+    const g = (iso: string, ...args: string[]): void => {
+      const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@x.io', ...args], {
+        cwd: root,
+        encoding: 'utf8',
+        env: { ...process.env, ...dated(iso) },
+      });
       expect(r.status, r.stderr).toBe(0);
+    };
+    const withDate = (iso: string, fn: () => void): void => {
+      const prev = { c: process.env.GIT_COMMITTER_DATE, a: process.env.GIT_AUTHOR_DATE };
+      process.env.GIT_COMMITTER_DATE = iso;
+      process.env.GIT_AUTHOR_DATE = iso;
+      try {
+        fn();
+      } finally {
+        for (const [k, v] of [['GIT_COMMITTER_DATE', prev.c], ['GIT_AUTHOR_DATE', prev.a]] as const) {
+          if (v === undefined) delete process.env[k];
+          else process.env[k] = v;
+        }
+      }
     };
     const e1 = ev(a, new Date('2026-12-14T09:00:00.000Z'));
     const e2 = ev(a, new Date('2026-12-14T09:00:01.000Z'));
     const e3 = ev(a, new Date('2026-12-14T09:00:02.000Z'));
-    appendEvents(root, [e1]);
-    g('checkout', '-q', '-b', 'side');
-    appendEvents(root, [e2]);
-    g('checkout', '-q', 'main');
-    appendEvents(root, [e3]);
-    g('merge', '-q', '--no-ff', '-m', 'merge', 'side');
+    // Parent e1 is clocked at 10:00; its child e2 on the side branch at 09:00 (skewed earlier).
+    withDate('2026-12-14T10:00:00Z', () => appendEvents(root, [e1]));
+    g('2026-12-14T10:00:00Z', 'checkout', '-q', '-b', 'side');
+    withDate('2026-12-14T09:00:00Z', () => appendEvents(root, [e2]));
+    g('2026-12-14T10:00:00Z', 'checkout', '-q', 'main');
+    withDate('2026-12-14T10:30:00Z', () => appendEvents(root, [e3]));
+    g('2026-12-14T11:00:00Z', 'merge', '-q', '--no-ff', '-m', 'merge', 'side');
     const ids = readEvents(root, eventsDir(root, NS, 'U-1')).events.map((x) => x.id);
+    // e1 is the parent of both branches, so it must come first; e2/e3 are siblings in either order.
     expect(ids[0]).toBe(e1.id);
-    expect(new Set(ids)).toEqual(new Set([e1.id, e2.id, e3.id]));
-    expect(ids).toHaveLength(3);
+    expect([...ids].sort()).toEqual([e1.id, e2.id, e3.id].sort());
   });
 });
