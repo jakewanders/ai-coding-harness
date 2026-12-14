@@ -162,4 +162,87 @@ describe('readEvents', () => {
     fs.writeFileSync(path.join(dir, 'x.json'), '{}');
     expect(readEvents(root, dir)).toEqual({ events: [], skipped: [] });
   });
+
+  const commitAll = (root: string, msg: string, env: Record<string, string> = {}): void => {
+    const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@x.io', 'commit', '-q', '-am', msg], {
+      cwd: root,
+      encoding: 'utf8',
+      env: { ...process.env, ...env },
+    });
+    expect(r.status, r.stderr).toBe(0);
+  };
+
+  it('a deleted event file is still returned from history', () => {
+    const root = makeTmpDir('log-t');
+    ensureStore(root);
+    const e = ev(actor('a@x.io'), new Date());
+    appendEvents(root, [e]);
+    const f = path.join(eventsDir(root, NS, 'U-1'), `${e.id}.json`);
+    fs.rmSync(f);
+    expect(readEvents(root, eventsDir(root, NS, 'U-1')).events.map((x) => x.id)).toEqual([e.id]);
+    spawnSync('git', ['rm', '-q', '--cached', '--ignore-unmatch', f], { cwd: root });
+    commitAll(root, 'rm');
+    const r = readEvents(root, eventsDir(root, NS, 'U-1'));
+    expect(r.events.map((x) => x.id)).toEqual([e.id]);
+    expect(r.skipped).toEqual([]);
+  });
+
+  it('a renamed event file is not lost', () => {
+    const root = makeTmpDir('log-t');
+    ensureStore(root);
+    const e = ev(actor('a@x.io'), new Date());
+    appendEvents(root, [e]);
+    const dir = eventsDir(root, NS, 'U-1');
+    spawnSync('git', ['mv', path.join(dir, `${e.id}.json`), path.join(dir, 'moved.json')], { cwd: root });
+    commitAll(root, 'mv');
+    const r = readEvents(root, dir);
+    expect(r.events.map((x) => x.id)).toEqual([e.id]);
+    expect(r.skipped).toEqual([]);
+  });
+
+  it('a hand-edited event file returns the committed content', () => {
+    const root = makeTmpDir('log-t');
+    ensureStore(root);
+    const e = ev(actor('a@x.io'), new Date());
+    appendEvents(root, [e]);
+    const f = path.join(eventsDir(root, NS, 'U-1'), `${e.id}.json`);
+    fs.writeFileSync(f, JSON.stringify({ ...e, data: { text: 'tampered' } }));
+    expect(readEvents(root, eventsDir(root, NS, 'U-1')).events[0]!.data).toEqual({ text: 'hi' });
+  });
+
+  it('git log failure throws', () => {
+    const notRepo = makeTmpDir('log-t');
+    expect(() => readEvents(notRepo, 'x/events')).toThrow();
+    const root = makeTmpDir('log-t');
+    ensureStore(root);
+    appendEvents(root, [ev(actor('a@x.io'), new Date())]);
+    fs.writeFileSync(path.join(root, '.git', 'HEAD'), 'garbage\n');
+    expect(() => readEvents(root, eventsDir(root, NS, 'U-1'))).toThrow();
+    const empty = makeTmpDir('log-t');
+    spawnSync('git', ['init', '-q'], { cwd: empty });
+    expect(readEvents(empty, 'x/events')).toEqual({ events: [], skipped: [] });
+  });
+
+  it('merge with clock skew keeps parents before children', () => {
+    const root = makeTmpDir('log-t');
+    ensureStore(root);
+    const a = actor('a@x.io');
+    const g = (...args: string[]) => {
+      const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@x.io', ...args], { cwd: root, encoding: 'utf8' });
+      expect(r.status, r.stderr).toBe(0);
+    };
+    const e1 = ev(a, new Date('2026-12-14T09:00:00.000Z'));
+    const e2 = ev(a, new Date('2026-12-14T09:00:01.000Z'));
+    const e3 = ev(a, new Date('2026-12-14T09:00:02.000Z'));
+    appendEvents(root, [e1]);
+    g('checkout', '-q', '-b', 'side');
+    appendEvents(root, [e2]);
+    g('checkout', '-q', 'main');
+    appendEvents(root, [e3]);
+    g('merge', '-q', '--no-ff', '-m', 'merge', 'side');
+    const ids = readEvents(root, eventsDir(root, NS, 'U-1')).events.map((x) => x.id);
+    expect(ids[0]).toBe(e1.id);
+    expect(new Set(ids)).toEqual(new Set([e1.id, e2.id, e3.id]));
+    expect(ids).toHaveLength(3);
+  });
 });

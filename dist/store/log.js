@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { git } from '../git/exec.js';
@@ -115,50 +116,103 @@ function unquote(p) {
     }
     return Buffer.from(bytes).toString('utf8');
 }
+const BIG = 256 * 1024 * 1024;
+function runGit(root, args, input) {
+    const r = spawnSync('git', args, {
+        cwd: root,
+        input,
+        maxBuffer: BIG,
+        env: { ...process.env, ...GIT_ENV, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' },
+    });
+    if (r.error)
+        return { ok: false, out: Buffer.alloc(0), stderr: r.error.message };
+    return { ok: r.status === 0, out: r.stdout ?? Buffer.alloc(0), stderr: (r.stderr ?? Buffer.alloc(0)).toString('utf8').trim() };
+}
+/** Read blobs `<sha>:<path>` in one `git cat-file --batch`; null where missing. */
+function readBlobs(root, specs) {
+    const r = runGit(root, ['cat-file', '--batch'], specs.map((s) => s + '\n').join(''));
+    if (!r.ok)
+        throw new Error(`git cat-file failed: ${r.stderr}`);
+    const out = [];
+    let pos = 0;
+    for (let i = 0; i < specs.length; i++) {
+        const nl = r.out.indexOf(10, pos);
+        if (nl < 0)
+            throw new Error('git cat-file: truncated output');
+        const header = r.out.subarray(pos, nl).toString('utf8');
+        pos = nl + 1;
+        const m = / blob (\d+)$/.exec(header);
+        if (!m) {
+            out.push(null);
+            continue;
+        }
+        const size = Number(m[1]);
+        out.push(r.out.subarray(pos, pos + size).toString('utf8'));
+        pos += size + 1;
+    }
+    return out;
+}
 /**
- * Read events under `dir` (absolute, or relative to root) in commit order; within a
- * commit, by id. Uncommitted files are not returned. Invalid files go to `skipped`.
+ * Read events under `dir` (absolute, or relative to root) in git history order
+ * (topological, oldest first); within a commit, by id. Content comes from the
+ * commit that added each file, so working-tree edits and uncommitted files are
+ * ignored. Invalid files go to `skipped`. Throws if git log fails.
  */
 export function readEvents(root, dir) {
     const events = [];
     const skipped = [];
+    if (storeHead(root) === null) {
+        const g = runGit(root, ['rev-parse', '--git-dir']);
+        if (!g.ok)
+            throw new Error(`not a usable git repository at ${root}: ${g.stderr}`);
+        return { events, skipped }; // no commits yet
+    }
     const rel = (path.isAbsolute(dir) ? path.relative(root, dir) : dir).split(path.sep).join('/');
-    const r = git(['-c', 'core.quotepath=off', 'log', '--reverse', '--format=%x00%H', '--name-only', '--diff-filter=A', '--', rel], root, GIT_ENV);
+    const r = runGit(root, [
+        '-c', 'core.quotepath=off', 'log', '--reverse', '--topo-order', '--no-renames',
+        '--format=%x00%H', '--name-only', '--diff-filter=A', '--', rel,
+    ]);
     if (!r.ok)
-        return { events, skipped };
+        throw new Error(`git log failed in ${root}: ${r.stderr}`);
     const prefix = rel.replace(/\/+$/, '') + '/';
-    for (const chunk of r.stdout.split('\0')) {
+    const items = [];
+    for (const chunk of r.out.toString('utf8').split('\0')) {
         if (!chunk.trim())
             continue;
-        const files = chunk
-            .split('\n')
-            .slice(1)
+        const [sha, ...lines] = chunk.split('\n');
+        const files = lines
             .map((l) => unquote(l.trim()))
             .filter((l) => l.startsWith(prefix) && l.endsWith('.json'))
             .sort((a, b) => path.posix.basename(a).localeCompare(path.posix.basename(b)));
-        for (const f of files) {
-            let raw;
-            try {
-                raw = fs.readFileSync(path.join(root, f), 'utf8');
-            }
-            catch {
-                continue; // deleted since
-            }
-            let json;
-            try {
-                json = JSON.parse(raw);
-            }
-            catch (e) {
-                skipped.push({ file: f, reason: `invalid json: ${e.message}` });
-                continue;
-            }
-            const p = EventSchema.safeParse(json);
-            if (p.success)
-                events.push(p.data);
-            else
-                skipped.push({ file: f, reason: p.error.message });
-        }
+        for (const file of files)
+            items.push({ sha: sha.trim(), file });
     }
+    const blobs = items.length ? readBlobs(root, items.map((it) => `${it.sha}:${it.file}`)) : [];
+    const seen = new Set();
+    items.forEach((it, i) => {
+        const raw = blobs[i];
+        if (raw === null || raw === undefined) {
+            skipped.push({ file: it.file, reason: `unreadable blob in commit ${it.sha}` });
+            return;
+        }
+        let json;
+        try {
+            json = JSON.parse(raw);
+        }
+        catch (e) {
+            skipped.push({ file: it.file, reason: `invalid json: ${e.message}` });
+            return;
+        }
+        const p = EventSchema.safeParse(json);
+        if (!p.success) {
+            skipped.push({ file: it.file, reason: p.error.message });
+            return;
+        }
+        if (seen.has(p.data.id))
+            return; // same event re-added under another path (rename)
+        seen.add(p.data.id);
+        events.push(p.data);
+    });
     return { events, skipped };
 }
 /** The current commit of the store, or null when there are none. */

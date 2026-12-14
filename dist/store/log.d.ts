@@ -14,8 +14,10 @@ export declare function appendEvents(root: string, events: HarnessEvent[], docs?
     content: string;
 }>, message?: string): void;
 /**
- * Read events under `dir` (absolute, or relative to root) in commit order; within a
- * commit, by id. Uncommitted files are not returned. Invalid files go to `skipped`.
+ * Read events under `dir` (absolute, or relative to root) in git history order
+ * (topological, oldest first); within a commit, by id. Content comes from the
+ * commit that added each file, so working-tree edits and uncommitted files are
+ * ignored. Invalid files go to `skipped`. Throws if git log fails.
  */
 export declare function readEvents(root: string, dir: string): {
     events: HarnessEvent[];
