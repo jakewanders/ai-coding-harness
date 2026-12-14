@@ -93,4 +93,20 @@ export const UnitStateSchema = z.object({
         .object({ round: z.number().int().nonnegative(), status: z.string(), threads: z.array(ThreadSchema) })
         .optional(),
     siblings: z.array(z.string()).optional(),
+    claim: z
+        .object({
+        email: z.string(),
+        name: z.string(),
+        agent: z.string(),
+        at: iso,
+        acknowledged: z.array(z.string()),
+        takeover_of: z.string().nullable(),
+    })
+        .nullable()
+        .optional(),
+    depends: z.array(z.string()).optional(),
+    last_activity: z.array(z.object({ email: z.string(), agent: z.string(), at: iso })).optional(),
+    history: z.array(z.string()).optional(),
+    docs: z.record(z.string(), z.string()).optional(),
+    created_by: z.object({ email: z.string(), name: z.string() }).optional(),
 });

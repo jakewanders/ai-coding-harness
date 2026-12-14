@@ -95,6 +95,28 @@ export interface UnitState {
     };
     /** Batch siblings: other unit ids run in the same batch group. */
     siblings?: string[];
+    claim?: {
+        email: string;
+        name: string;
+        agent: string;
+        at: string;
+        acknowledged: string[];
+        takeover_of: string | null;
+    } | null;
+    depends?: string[];
+    /** Latest event per (email, agent). */
+    last_activity?: {
+        email: string;
+        agent: string;
+        at: string;
+    }[];
+    history?: string[];
+    /** Doc name to its store-relative file. */
+    docs?: Record<string, string>;
+    created_by?: {
+        email: string;
+        name: string;
+    };
 }
 export declare const STATE_FILE = "state.json";
 export declare function createState(init: Pick<UnitState, 'id' | 'repo' | 'tracked' | 'source' | 'mode' | 'base_branch'>, now?: () => Date): UnitState;

@@ -227,4 +227,24 @@ export declare const UnitStateSchema: z.ZodObject<{
         }, z.core.$strip>>;
     }, z.core.$strip>>;
     siblings: z.ZodOptional<z.ZodArray<z.ZodString>>;
+    claim: z.ZodOptional<z.ZodNullable<z.ZodObject<{
+        email: z.ZodString;
+        name: z.ZodString;
+        agent: z.ZodString;
+        at: z.ZodString;
+        acknowledged: z.ZodArray<z.ZodString>;
+        takeover_of: z.ZodNullable<z.ZodString>;
+    }, z.core.$strip>>>;
+    depends: z.ZodOptional<z.ZodArray<z.ZodString>>;
+    last_activity: z.ZodOptional<z.ZodArray<z.ZodObject<{
+        email: z.ZodString;
+        agent: z.ZodString;
+        at: z.ZodString;
+    }, z.core.$strip>>>;
+    history: z.ZodOptional<z.ZodArray<z.ZodString>>;
+    docs: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodString>>;
+    created_by: z.ZodOptional<z.ZodObject<{
+        email: z.ZodString;
+        name: z.ZodString;
+    }, z.core.$strip>>;
 }, z.core.$strip>;

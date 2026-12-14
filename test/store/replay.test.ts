@@ -1,0 +1,187 @@
+import { describe, expect, it, vi } from 'vitest';
+import { EVENT_SCHEMA, newEventId, type EventType, type HarnessEvent } from '../../src/store/events.js';
+import { replayLedger, replayUnit } from '../../src/store/replay.js';
+import { UnitStateSchema } from '../../src/store/schema.js';
+import type { Actor } from '../../src/team/identity.js';
+
+const NS = 'github.com/acme/app';
+const ada: Actor = { email: 'ada@example.com', name: 'Ada', agent: 's1', machine: 'm1' };
+const bob: Actor = { email: 'bob@example.com', name: 'Bob', agent: 's2', machine: 'm2' };
+
+let n = 0;
+function ev(type: EventType, data: unknown, opts: { actor?: Actor; at?: string; unit?: string | null; ledger?: string } = {}): HarnessEvent {
+  const at = opts.at ?? new Date(Date.UTC(2026, 11, 14, 10, 0, n++)).toISOString();
+  const actor = opts.actor ?? ada;
+  const e: HarnessEvent = {
+    schema: EVENT_SCHEMA, id: newEventId(new Date(at), actor, () => String(1000 + n).slice(-4).replace(/\D/g, 'a')),
+    repo: NS, unit: opts.unit === undefined ? 'U-1' : opts.unit, type, at, actor, data,
+  };
+  if (opts.ledger) e.ledger = opts.ledger;
+  return e;
+}
+
+const created = (o: Parameters<typeof ev>[2] = {}): HarnessEvent =>
+  ev('unit.created', { source: { kind: 'text', ref: null, pinned: false }, mode: 'standard', base_branch: 'main', tracked: true, kind: 'feature' }, o);
+const adv = (to: string, o: Parameters<typeof ev>[2] = {}): HarnessEvent => ev('stage.advanced', { to }, o);
+const report = (stage: string, cycle: number, verdict?: string): HarnessEvent =>
+  ev('report.recorded', { report: { stage, cycle, outcome: 'done', summary: 's', questions: [], artifacts: {}, at: '2026-12-14T10:00:00.000Z', ...(verdict ? { verdict } : {}) } });
+const prRec = (): HarnessEvent =>
+  ev('pr.recorded', { pr: { url: 'u', number: 1, base: 'main', head: 'h', opened_at: '2026-12-14T11:00:00.000Z', threads: [] } });
+
+describe('replayUnit', () => {
+  it('created then advanced twice yields stage review and cycle per applyTransition', () => {
+    const { state, skipped } = replayUnit([created(), adv('build'), adv('review')]);
+    expect(skipped).toEqual([]);
+    expect(state?.stage).toBe('review');
+    expect(state?.cycle).toBe(0);
+    expect(state?.kind).toBe('feature');
+    expect(state?.worktree).toBeNull();
+    expect(state?.created_by).toEqual({ email: 'ada@example.com', name: 'Ada' });
+    expect(replayUnit([created(), adv('review'), adv('build'), adv('review')]).state?.cycle).toBe(1);
+    expect(UnitStateSchema.safeParse(state).success).toBe(true);
+  });
+
+  it('second unit.created becomes a claim by its actor', () => {
+    const { state } = replayUnit([created(), created({ actor: bob })]);
+    expect(state?.claim).toMatchObject({ email: 'bob@example.com', name: 'Bob', agent: 's2', acknowledged: [], takeover_of: null });
+    expect(state?.created_by?.email).toBe('ada@example.com');
+  });
+
+  it('claim.taken and claim.released set and clear claim', () => {
+    const taken = ev('claim.taken', { acknowledged: ['x'], takeover_of: 'ada@example.com' }, { actor: bob });
+    expect(replayUnit([created(), taken]).state?.claim).toMatchObject({ email: 'bob@example.com', acknowledged: ['x'], takeover_of: 'ada@example.com', at: taken.at });
+    expect(replayUnit([created(), taken, ev('claim.released', { reason: 'manual' })]).state?.claim).toBeNull();
+  });
+
+  it('report with verdict sets reviews[cycle]', () => {
+    const { state } = replayUnit([created(), report('review', 2, 'ship'), report('build', 3, 'ship')]);
+    expect(state?.reviews).toEqual({ 2: 'ship' });
+    expect(state?.reports?.review).toHaveLength(1);
+    expect(state?.reports?.build).toHaveLength(1);
+  });
+
+  it('timers are rebuilt from stage events', () => {
+    const a = adv('build', { at: '2026-12-14T10:05:00.000Z' });
+    const b = adv('review', { at: '2026-12-14T10:10:00.000Z' });
+    const { state } = replayUnit([created({ at: '2026-12-14T10:00:00.000Z' }), a, b]);
+    expect(state?.timers).toEqual([
+      { stage: 'build', started_at: a.at, ended_at: b.at, idle_gaps_ms: 0 },
+      { stage: 'review', started_at: b.at, ended_at: null, idle_gaps_ms: 0 },
+    ]);
+    const closed = replayUnit([created(), a, b, prRec()]).state;
+    expect(closed?.timers.every((t) => t.ended_at !== null)).toBe(true);
+    expect(closed?.pr?.number).toBe(1);
+  });
+
+  it('skips malformed and future-schema events', () => {
+    const future = { ...adv('build'), schema: 2 } as unknown as HarnessEvent;
+    const bad = ev('stage.advanced', { to: 'nowhere' });
+    const { state, skipped } = replayUnit([created(), future, bad, adv('build')]);
+    expect(state?.stage).toBe('build');
+    expect(skipped).toHaveLength(2);
+    expect(skipped.map((s) => s.id)).toEqual([future.id, bad.id]);
+  });
+
+  it('skips unknown types', () => {
+    const odd = { ...adv('build'), type: 'mystery' } as unknown as HarnessEvent;
+    expect(replayUnit([created(), odd]).skipped).toHaveLength(1);
+  });
+
+  it('pr.threads without a pr is skipped', () => {
+    const t = ev('pr.threads', { threads: [] });
+    const { state, skipped } = replayUnit([created(), t]);
+    expect(skipped).toEqual([{ id: t.id, reason: 'no pr recorded' }]);
+    expect(state?.pr).toBeNull();
+    const th = ev('pr.threads', { threads: [{ id: 't', author: 'a', body: 'b', resolved: false }] });
+    expect(replayUnit([created(), prRec(), th]).state?.pr?.threads).toHaveLength(1);
+  });
+
+  it('events before unit.created are skipped', () => {
+    const early = adv('build');
+    const { state, skipped } = replayUnit([early, created()]);
+    expect(skipped).toEqual([{ id: early.id, reason: 'before unit.created' }]);
+    expect(state?.stage).toBe('define');
+    expect(replayUnit([early]).state).toBeNull();
+  });
+
+  it('ledger events in a unit stream are skipped', () => {
+    const l = ev('ledger.updated', { patch: { status: 'closed' } }, { unit: null, ledger: 'L-ABC123' });
+    expect(replayUnit([created(), l]).skipped).toHaveLength(1);
+  });
+
+  it('applies field, answers, depends, run, commit, evidence, doc and history events', () => {
+    const { state } = replayUnit([
+      created(),
+      ev('field.set', { field: 'branch', value: 'feat/x' }),
+      ev('field.set', { field: 'mode', value: 'fast' }),
+      ev('answers.recorded', { answers: { a: '1' } }),
+      ev('answers.recorded', { answers: { b: '2' } }),
+      ev('depends.set', { on: ['U-0'] }),
+      ev('depends.set', { on: ['U-2'] }),
+      ev('run.recorded', { run: { id: 'r', command: 'c', exit: 0, summary: 's', log: 'l', started_at: 'a', ended_at: 'b' } }),
+      ev('commit.recorded', { commit: { sha: 'abc', message: 'm', at: 'a', cycle: 0 } }),
+      ev('evidence.recorded', { record: { kind: 'self_critique', cycle: 0, recorded_at: 'a', payload: {} } }),
+      ev('doc.written', { name: 'plan', file: 'old.md' }),
+      ev('doc.written', { name: 'plan', file: 'new.md' }),
+      ev('history.note', { text: 'hello' }, { at: '2026-12-14T12:00:00.000Z' }),
+    ]);
+    expect(state).toMatchObject({ branch: 'feat/x', mode: 'fast', answers: { a: '1', b: '2' }, depends: ['U-2'], docs: { plan: 'new.md' } });
+    expect(state?.runs).toHaveLength(1);
+    expect(state?.commits).toHaveLength(1);
+    expect(state?.evidence).toHaveLength(1);
+    expect(state?.history).toEqual(['2026-12-14T12:00:00.000Z hello']);
+    expect(state?.updated_at).toBe('2026-12-14T12:00:00.000Z');
+  });
+
+  it('last_activity keeps the latest event per email and agent', () => {
+    const { state } = replayUnit([
+      created({ at: '2026-12-14T10:00:00.000Z' }),
+      ev('activity', {}, { actor: bob, at: '2026-12-14T10:01:00.000Z' }),
+      adv('build', { at: '2026-12-14T10:02:00.000Z' }),
+    ]);
+    expect(state?.last_activity).toEqual([
+      { email: 'bob@example.com', agent: 's2', at: '2026-12-14T10:01:00.000Z' },
+      { email: 'ada@example.com', agent: 's1', at: '2026-12-14T10:02:00.000Z' },
+    ]);
+  });
+
+  it('follows the given order, not at', () => {
+    const late = adv('build', { at: '2026-12-14T10:30:00.000Z' });
+    const early = adv('review', { at: '2026-12-14T10:01:00.000Z' });
+    expect(replayUnit([created(), late, early]).state?.stage).toBe('review');
+  });
+
+  it('replay is deterministic', () => {
+    vi.useFakeTimers();
+    try {
+      const events = [created(), adv('build'), ev('history.note', { text: 'x' })];
+      vi.setSystemTime(new Date('2030-01-01T00:00:00Z'));
+      const a = replayUnit(events);
+      vi.setSystemTime(new Date('2031-06-06T00:00:00Z'));
+      const b = replayUnit(events);
+      expect(b).toEqual(a);
+      expect(a.state?.created_at).toBe(events[0]!.at);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe('replayLedger', () => {
+  const entry = { id: 'L-ABC123', repo: NS, kind: 'ask', text: 't', origin_unit: null, created_at: '2026-12-14T10:00:00.000Z', status: 'open', notes: ['n0'] };
+  const lo = { unit: null, ledger: 'L-ABC123' };
+
+  it('ledger replay applies updates in order', () => {
+    const got = replayLedger([
+      ev('ledger.added', { entry }, lo),
+      ev('ledger.updated', { patch: { status: 'rechecked', notes: ['n1'], last_checked_unit: 'U-2' } }, lo),
+      ev('ledger.updated', { patch: { status: 'closed', closed_reason: 'done', notes: ['n2'] } }, lo),
+    ]);
+    expect(got).toMatchObject({ status: 'closed', closed_reason: 'done', last_checked_unit: 'U-2', notes: ['n0', 'n1', 'n2'] });
+  });
+
+  it('returns null without ledger.added', () => {
+    expect(replayLedger([ev('ledger.updated', { patch: { status: 'closed' } }, lo)])).toBeNull();
+    expect(replayLedger([])).toBeNull();
+  });
+});

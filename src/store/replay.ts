@@ -1,0 +1,144 @@
+import { EVENT_DATA_SCHEMAS, EVENT_TYPES, EVENT_SCHEMA, type EventData, type EventType, type HarnessEvent } from './events.js';
+import type { LedgerEntry } from './ledger.js';
+import { createState, type UnitState } from './state.js';
+import { applyTransition } from './transition.js';
+
+export interface Skipped { id: string; reason: string }
+export interface ReplayResult { state: UnitState | null; skipped: Skipped[] }
+
+const LEDGER_TYPES: readonly string[] = ['ledger.added', 'ledger.updated'];
+
+/** Check the envelope version, type and data shape; returns a skip reason or null. */
+function problem(ev: HarnessEvent): string | null {
+  if ((ev.schema as number) !== EVENT_SCHEMA) return `unsupported schema ${String(ev.schema)}`;
+  if (!(EVENT_TYPES as readonly string[]).includes(ev.type)) return `unknown type ${String(ev.type)}`;
+  const parsed = EVENT_DATA_SCHEMAS[ev.type].safeParse(ev.data);
+  return parsed.success ? null : `malformed ${ev.type} data`;
+}
+
+function data<T extends EventType>(ev: HarnessEvent): EventData<T> {
+  return ev.data as EventData<T>;
+}
+
+function closeTimers(state: UnitState, at: string): UnitState {
+  return { ...state, timers: state.timers.map((t) => (t.ended_at === null ? { ...t, ended_at: at } : t)) };
+}
+
+function touchActivity(state: UnitState, ev: HarnessEvent): UnitState {
+  const rest = (state.last_activity ?? []).filter((a) => !(a.email === ev.actor.email && a.agent === ev.actor.agent));
+  return { ...state, last_activity: [...rest, { email: ev.actor.email, agent: ev.actor.agent, at: ev.at }] };
+}
+
+function claimFrom(ev: HarnessEvent, acknowledged: string[], takeoverOf: string | null): NonNullable<UnitState['claim']> {
+  return { email: ev.actor.email, name: ev.actor.name, agent: ev.actor.agent, at: ev.at, acknowledged, takeover_of: takeoverOf };
+}
+
+/** Reduce one event onto the state. Returns null (with a reason) when the event cannot apply. */
+function step(state: UnitState, ev: HarnessEvent): UnitState | string {
+  switch (ev.type) {
+    case 'unit.created':
+      return { ...state, claim: claimFrom(ev, [], null) };
+    case 'claim.taken': {
+      const d = data<'claim.taken'>(ev);
+      return { ...state, claim: claimFrom(ev, d.acknowledged, d.takeover_of) };
+    }
+    case 'claim.released':
+      return { ...state, claim: null };
+    case 'activity':
+      return state;
+    case 'stage.advanced':
+      return applyTransition(state, data<'stage.advanced'>(ev).to, ev.at).state;
+    case 'report.recorded': {
+      const { report } = data<'report.recorded'>(ev);
+      const reports = { ...(state.reports ?? {}), [report.stage]: [...(state.reports?.[report.stage] ?? []), report] };
+      const next = { ...state, reports };
+      if (report.verdict && report.stage === 'review') next.reviews = { ...(state.reviews ?? {}), [report.cycle]: report.verdict };
+      return next;
+    }
+    case 'evidence.recorded':
+      return { ...state, evidence: [...state.evidence, data<'evidence.recorded'>(ev).record] };
+    case 'review.verdict': {
+      const d = data<'review.verdict'>(ev);
+      return { ...state, reviews: { ...(state.reviews ?? {}), [d.cycle]: d.verdict } };
+    }
+    case 'run.recorded':
+      return { ...state, runs: [...state.runs, data<'run.recorded'>(ev).run] };
+    case 'commit.recorded':
+      return { ...state, commits: [...state.commits, data<'commit.recorded'>(ev).commit] };
+    case 'pr.recorded':
+      return { ...closeTimers(state, ev.at), pr: data<'pr.recorded'>(ev).pr };
+    case 'pr.threads':
+      if (!state.pr) return 'no pr recorded';
+      return { ...state, pr: { ...state.pr, threads: data<'pr.threads'>(ev).threads } };
+    case 'answers.recorded':
+      return { ...state, answers: { ...state.answers, ...data<'answers.recorded'>(ev).answers } };
+    case 'depends.set':
+      return { ...state, depends: [...data<'depends.set'>(ev).on] };
+    case 'doc.written': {
+      const d = data<'doc.written'>(ev);
+      return { ...state, docs: { ...(state.docs ?? {}), [d.name]: d.file } };
+    }
+    case 'field.set': {
+      const d = data<'field.set'>(ev);
+      return { ...state, [d.field]: d.value } as UnitState;
+    }
+    case 'history.note':
+      return { ...state, history: [...(state.history ?? []), `${ev.at} ${data<'history.note'>(ev).text}`] };
+    default:
+      return `ledger event in unit stream`;
+  }
+}
+
+/** Rebuild a unit's state from its events, in the order given. Pure: no clock, no I/O. */
+export function replayUnit(events: HarnessEvent[]): ReplayResult {
+  const skipped: Skipped[] = [];
+  let state: UnitState | null = null;
+  for (const ev of events) {
+    const bad = problem(ev);
+    if (bad) { skipped.push({ id: ev.id, reason: bad }); continue; }
+    if (LEDGER_TYPES.includes(ev.type)) { skipped.push({ id: ev.id, reason: 'ledger event in unit stream' }); continue; }
+    if (state === null) {
+      if (ev.type !== 'unit.created') { skipped.push({ id: ev.id, reason: 'before unit.created' }); continue; }
+      const d = data<'unit.created'>(ev);
+      const created = createState(
+        { id: ev.unit ?? '', repo: ev.repo, tracked: d.tracked, source: d.source, mode: d.mode, base_branch: d.base_branch },
+        () => new Date(ev.at),
+      );
+      state = {
+        ...created,
+        kind: d.kind,
+        claim: claimFrom(ev, [], null),
+        depends: [],
+        last_activity: [],
+        history: [],
+        docs: {},
+        created_by: { email: ev.actor.email, name: ev.actor.name },
+      };
+    } else {
+      const next = step(state, ev);
+      if (typeof next === 'string') { skipped.push({ id: ev.id, reason: next }); continue; }
+      state = next;
+    }
+    state = { ...touchActivity(state, ev), updated_at: ev.at };
+  }
+  return { state, skipped };
+}
+
+/** Rebuild a ledger entry from its events; null when there is no ledger.added. */
+export function replayLedger(events: HarnessEvent[]): LedgerEntry | null {
+  let entry = null as LedgerEntry | null;
+  for (const ev of events) {
+    if ((ev.schema as number) !== EVENT_SCHEMA) continue;
+    if (ev.type === 'ledger.added') {
+      const parsed = EVENT_DATA_SCHEMAS['ledger.added'].safeParse(ev.data);
+      if (parsed.success && entry === null) entry = { ...parsed.data.entry };
+    } else if (ev.type === 'ledger.updated' && entry) {
+      const parsed = EVENT_DATA_SCHEMAS['ledger.updated'].safeParse(ev.data);
+      if (!parsed.success) continue;
+      const { notes, ...rest } = parsed.data.patch;
+      entry = { ...entry, ...rest };
+      if (notes) entry.notes = [...(entry.notes ?? []), ...notes];
+    }
+  }
+  return entry;
+}

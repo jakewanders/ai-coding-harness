@@ -37,6 +37,14 @@ export interface UnitState {
   bot?: { round: number; status: string; threads: Thread[] }
   /** Batch siblings: other unit ids run in the same batch group. */
   siblings?: string[]
+  claim?: { email: string; name: string; agent: string; at: string; acknowledged: string[]; takeover_of: string | null } | null
+  depends?: string[]
+  /** Latest event per (email, agent). */
+  last_activity?: { email: string; agent: string; at: string }[]
+  history?: string[]
+  /** Doc name to its store-relative file. */
+  docs?: Record<string, string>
+  created_by?: { email: string; name: string }
 }
 
 export const STATE_FILE = 'state.json';
