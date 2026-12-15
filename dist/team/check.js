@@ -9,6 +9,10 @@ export function safeText(raw, max = MAX_TEXT) {
     const clean = raw.replace(UNSAFE_ALL, ' ').replace(/\s+/g, ' ').trim();
     return clean.length > max ? `${clean.slice(0, max - 1)}…` : clean;
 }
+/** An id for an instruction or a response: unsafe characters replaced, never shortened or respaced (ids are bounded). */
+export function idText(id) {
+    return id.replace(UNSAFE_ALL, ' ');
+}
 const STATUS_WORDS = {
     ready: 'ready',
     in_progress: 'in progress',

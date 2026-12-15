@@ -6,7 +6,7 @@ import { inferProfile } from '../config/infer.js';
 import type { CommandsConfig } from '../config/schema.js';
 import { envelope } from '../contracts/envelope.js';
 import { runCommand, tailLines } from '../exec/run.js';
-import { action, defineTool, fail, result, type ToolContext } from '../registry/tools.js';
+import { action, defineTool, fail, recordAfter, result, type ToolContext } from '../registry/tools.js';
 import { own } from '../store/own.js';
 import { homeRelative } from '../store/paths.js';
 import type { RunRecord } from '../store/state.js';
@@ -118,12 +118,15 @@ export const execTool = defineTool({
           id, command: command!, exit: out.exit, summary: summary.slice(-STORED_SUMMARY_CHARS),
           log: path.posix.join('runs', `${id}.log`), started_at: started.toISOString(), ended_at: ended.toISOString(), cycle: unit.state.cycle,
         };
-        record(ctx, unit, [{ type: 'run.recorded', data: { run } }, note(`run ${id}: ${command} -> exit ${out.exit}${out.timedOut ? ' (timed out)' : ''}`)]);
-
         const ok = out.exit === 0 && !out.timedOut;
         const head = ok ? `Run ${id} passed (exit 0).` : out.timedOut ? `Run ${id} timed out after ${timeoutMs}ms.` : `Run ${id} failed (exit ${out.exit}).`;
         const text = `${head}\nlog: ${log}\n\n${summaryTail || '(no output)'}`;
-        return result(text, envelope(ok, ok ? `exit 0` : out.timedOut ? 'timed out' : `exit ${out.exit}`, { id: unit.id, run: id, command, exit: out.exit, timedOut: out.timedOut, summary, log }));
+        const data = { run: id, command, exit: out.exit, timedOut: out.timedOut, summary, log };
+        const effect = { happened: text, retry: 'Repeating exec run runs the command again, so do that only if a second run is wanted.', data };
+        recordAfter(effect, () =>
+          record(ctx, unit, [{ type: 'run.recorded', data: { run } }, note(`run ${id}: ${command} -> exit ${out.exit}${out.timedOut ? ' (timed out)' : ''}`)]),
+        );
+        return result(text, envelope(ok, ok ? `exit 0` : out.timedOut ? 'timed out' : `exit ${out.exit}`, { id: unit.id, ...data }));
       },
     }),
 

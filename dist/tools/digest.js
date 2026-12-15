@@ -51,7 +51,7 @@ export const digestTool = defineTool({
             handler: async (input, ctx) => withUnit(ctx, input.id, (unit) => {
                 requireClaim(ctx, unit);
                 const digest = { summary: input.summary, decisions: input.decisions, tags: input.tags ?? [] };
-                withDocs(unit.dir, { 'digest.md': renderDigest(unit.id, digest) }, () => record(ctx, unit, [note(`digest written (${digest.decisions.length} decision(s))`)]));
+                withDocs(unit.dir, { 'digest.md': renderDigest(unit.id, digest) }, () => record(ctx, unit, [note(`digest written (${digest.decisions.length} decision(s))`)], { needsClaim: true }));
                 const entry = entryFor(unit.id, unit.state.repo, digest, ctx.now().toISOString());
                 return result(`Digest written for ${unit.id} (${entry.tokens.length} index tokens).`, envelope(true, 'digest written', { id: unit.id, digest, tokens: entry.tokens }));
             }),

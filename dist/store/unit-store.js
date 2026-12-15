@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { checkStart, safeText } from '../team/check.js';
+import { checkStart, idText, safeText } from '../team/check.js';
 import { staleMinutesOf } from '../team/claims.js';
 import { ClaimRequiredError, NotOwnerError, decideClaim, decideWrite, needsClaim } from '../team/decide.js';
 import { resolveActor } from '../team/identity.js';
@@ -12,7 +12,7 @@ import { ensureStore, eventsDir, ledgerEventsDir, readEvents, withWriteLock } fr
 import { namespaceFor, toolNamespace } from './namespace.js';
 import { replayUnit } from './replay.js';
 import { ScreenError, dataItems, redactOutgoing, screenOutgoing } from './screen.js';
-import { captureDocs, markCaptured, materialize } from './workdir.js';
+import { captureDocs, markCaptured, materialize, staleDocs } from './workdir.js';
 export { ScreenError, screenOutgoing, namespaceFor, toolNamespace };
 /** The acting person: ctx.actor when set, else resolved from git config / HARNESS_IDENTITY. */
 export function actorOf(ctx) {
@@ -160,7 +160,8 @@ export function canWrite(ctx, unit) {
 }
 /**
  * The preflight every writing action runs BEFORE its side effects (files, git, commands). Throws
- * ClaimRequiredError, writes nothing. record decides again under the lock whatever this said.
+ * ClaimRequiredError, or the stale-edit refusal (R41), and writes nothing. record decides again under the lock
+ * whatever this said.
  */
 export function requireClaim(ctx, unit) {
     const actor = actorOf(ctx);
@@ -168,16 +169,29 @@ export function requireClaim(ctx, unit) {
     if (decideWrite(unit.state, actor, now, staleMinutesOf(ctx.config.config)).kind === 'refused') {
         throw refusal(ctx, unit.ns, unit.id, actor, now);
     }
+    refuseStale(ctx, unit, unit.state, captureDocs(ctx.vault, unit.dir, unit.state));
+}
+/** Throw when a doc was edited from a version that is no longer the store's (R41). Nothing is written or lost. */
+function refuseStale(ctx, unit, state, docs) {
+    const stale = staleDocs(ctx.vault, unit.dir, state, docs);
+    if (stale.length === 0)
+        return;
+    const shown = stale.slice(0, 5);
+    const more = stale.length > shown.length ? ` and ${stale.length - shown.length} more` : '';
+    const files = shown.map((name) => path.join(unit.dir, name));
+    throw new Error(`${shown.join(', ')}${more} changed here from a version that is no longer the team store's current one, so nothing was written. ` +
+        `To go on: save the edit in ${files.join(', ')} somewhere else, delete the file, ` +
+        `call \`unit brief\` with id ${idText(unit.id)} to get the current version, then reapply the edit`);
 }
 /** Under the lock: throw unless the write is allowed, and return the drafts that must lead it (a silent resume). */
-function admit(ctx, w, unit, state, drafts, capturesDocs) {
+function admit(ctx, w, unit, state, drafts, work) {
     if (drafts.some((d) => d.type === 'answers.recorded')) {
         if (!state.claim)
             throw refusal(ctx, unit.ns, unit.id, w.actor, w.at);
         if (state.claim.email !== w.actor.email)
             throw new NotOwnerError(unit.id, state.claim);
     }
-    if (!needsClaim(drafts, capturesDocs))
+    if (!needsClaim(drafts, work))
         return [];
     const decision = decideWrite(state, w.actor, w.at, staleMinutesOf(ctx.config.config));
     if (decision.kind === 'refused')
@@ -189,7 +203,7 @@ function admit(ctx, w, unit, state, drafts, capturesDocs) {
  * directory, enforce the claim (§7.4), screen everything, append one commit,
  * and return the reloaded unit. The claim is judged under the write lock on the
  * state being appended to; a resuming session's claim.taken leads the commit.
- * Throws ClaimRequiredError, NotOwnerError or ScreenError (nothing written); a
+ * Throws ClaimRequiredError, NotOwnerError, ScreenError or the stale-edit refusal (nothing written); a
  * commit failure propagates and leaves the docs uncaptured.
  */
 export function record(ctx, unit, drafts, opts = {}) {
@@ -201,7 +215,8 @@ export function record(ctx, unit, drafts, opts = {}) {
         if (!state)
             throw notFound();
         const docs = opts.captureDocs === false ? [] : captureDocs(ctx.vault, unit.dir, state);
-        const lead = admit(ctx, w, unit, state, drafts, docs.length > 0);
+        const lead = admit(ctx, w, unit, state, drafts, docs.length > 0 || opts.needsClaim === true);
+        refuseStale(ctx, unit, state, docs);
         if (commitStream(w, unit.ns, { unit: unit.id }, [...lead, ...drafts], docs, opts.message))
             markCaptured(unit.dir, docs);
     });

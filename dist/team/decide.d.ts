@@ -27,8 +27,11 @@ export declare function decideWrite(state: UnitState, actor: Actor, now: Date, s
  * never asked. Anyone else is asked about the warnings until `acknowledge` matches the token for those warnings.
  */
 export declare function decideClaim(unitId: string, actor: Actor, view: TeamView, now: Date, staleMinutes: number, acknowledge?: string): ClaimDecision;
-/** True when a write needs the claim: it records work, or it captures changed docs (even alongside notes only). */
-export declare function needsClaim(drafts: EventDraft[], capturesDocs: boolean): boolean;
+/**
+ * True when a write needs the claim: it records work, or `work` says it stands for some all the same (it captures
+ * changed docs, or had a side effect, even when the drafts are only notes).
+ */
+export declare function needsClaim(drafts: EventDraft[], work: boolean): boolean;
 /**
  * How to go on once the user agrees: `acknowledge` repeats the refused call with the token; `claim` claims with it
  * first, for the write tools, which take no token.

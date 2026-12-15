@@ -22,6 +22,15 @@ export declare function markCaptured(workdir: string, docs: Array<{
     content: string;
 }>): void;
 /**
+ * Of the changed `docs`, the ones that must not be captured (R41): the store's current version is neither the one
+ * the change started from nor the same content. Without a known base any different stored version counts. A doc
+ * the store has no version of is never stale.
+ */
+export declare function staleDocs(storeRoot: string, workdir: string, state: UnitState, docs: Array<{
+    name: string;
+    content: string;
+}>): string[];
+/**
  * Read-only: the store's current version of shared doc `name` for a unit, as
  * pinned by its doc.written events, or null when there is none or the pinned
  * file is missing, a symlink out of the store, or not a regular file. Writes nothing.

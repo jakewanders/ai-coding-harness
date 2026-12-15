@@ -37,11 +37,26 @@ export declare function result(text: string, env: Envelope): ToolResult;
 export declare function fail(summary: string, data?: unknown): ToolResult;
 /** The lines that put warnings in front of the user. */
 export declare function askUserLines(warnings: StartWarning[]): string[];
+/** What a tool had already done when its record failed (R38). */
+export interface SideEffect {
+    /** What happened, for the reader. */
+    happened: string;
+    /** What repeating the call does now. Replaces "repeat the original call". */
+    retry: string;
+    /** Returned as `data.unrecorded`. */
+    data?: Record<string, unknown>;
+}
+/**
+ * Record work that has already had its side effect. When `write` fails, dispatch answers as it would for that
+ * failure, and also says what happened, that it was not recorded, and what a repeat of the call would do.
+ */
+export declare function recordAfter<T>(effect: SideEffect, write: () => T): T;
 /**
  * The one response for a refused claim, wherever it happened: `needs_confirmation` with the warnings and their
- * token, or `claim_required` when the unit is free and only has to be claimed.
+ * token, or `claim_required` when the unit is free and only has to be claimed. After a side effect it says what
+ * happened instead of telling the caller to repeat the call.
  */
-export declare function claimRefused(e: ClaimRequiredError, tool: string, actionName: string): ToolResult;
+export declare function claimRefused(e: ClaimRequiredError, tool: string, actionName: string, effect?: SideEffect): ToolResult;
 /** `<description> Actions: a, b, c.` with the action list computed from the registry. */
 export declare function describeTool(t: ToolDef): string;
 type JsonSchema = Record<string, unknown> & {

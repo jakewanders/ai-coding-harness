@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { envelope } from '../contracts/envelope.js';
 import '../gates/index.js';
 import { resolveMode, UnknownModeError } from '../modes.js';
-import { action, defineTool, fail, result, type ToolContext, type ToolResult } from '../registry/tools.js';
+import { action, defineTool, fail, recordAfter, result, type ToolContext, type ToolResult } from '../registry/tools.js';
 import { parseRequirement } from '../spec/requirement.js';
 import { homeRelative } from '../store/paths.js';
 import type { PrRecord, Thread } from '../store/state.js';
@@ -53,7 +53,12 @@ export const pullreqTool = defineTool({
           const draftAbs = path.join(unit.dir, 'drafts', 'pr-body.md');
           fs.mkdirSync(path.dirname(draftAbs), { recursive: true });
           fs.writeFileSync(draftAbs, body);
-          record(ctx, unit, [note('pr body drafted')]);
+          const effect = {
+            happened: `The draft was written to ${homeRelative(draftAbs)}.`,
+            retry: 'Repeating pullreq body renders the draft again and replaces that file.',
+            data: { draft: homeRelative(draftAbs) },
+          };
+          recordAfter(effect, () => record(ctx, unit, [note('pr body drafted')], { needsClaim: true }));
           return result(body, envelope(true, `pr body drafted (${body.length} chars)`, { id: unit.id, body, draft: homeRelative(draftAbs), mode: mode.name }));
         }),
     }),

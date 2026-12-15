@@ -1,6 +1,6 @@
 import type { EventData, EventDraft, EventType } from '../store/events.js';
 import type { UnitState } from '../store/state.js';
-import { ackToken, checkStart, holderName, safeText, type StartWarning, type TeamView } from './check.js';
+import { ackToken, checkStart, holderName, idText, type StartWarning, type TeamView } from './check.js';
 import { claimRelation } from './claims.js';
 import type { Actor } from './identity.js';
 
@@ -49,9 +49,12 @@ export function decideClaim(
 
 const CLAIM_FREE: readonly EventType[] = ['answers.recorded', 'history.note', 'activity'];
 
-/** True when a write needs the claim: it records work, or it captures changed docs (even alongside notes only). */
-export function needsClaim(drafts: EventDraft[], capturesDocs: boolean): boolean {
-  return capturesDocs || drafts.some((d) => !CLAIM_FREE.includes(d.type));
+/**
+ * True when a write needs the claim: it records work, or `work` says it stands for some all the same (it captures
+ * changed docs, or had a side effect, even when the drafts are only notes).
+ */
+export function needsClaim(drafts: EventDraft[], work: boolean): boolean {
+  return work || drafts.some((d) => !CLAIM_FREE.includes(d.type));
 }
 
 /**
@@ -67,7 +70,7 @@ export class ClaimRequiredError extends Error {
     readonly warnings: StartWarning[],
     readonly confirmBy: ConfirmBy,
   ) {
-    super(`unit "${safeText(id)}" needs a claim by this agent`);
+    super(`unit "${idText(id)}" needs a claim by this agent`);
     this.name = 'ClaimRequiredError';
   }
 }
@@ -75,7 +78,7 @@ export class ClaimRequiredError extends Error {
 /** Only the owner (the claim holder's email, whatever the session) answers a unit's questions (§5 D4). */
 export class NotOwnerError extends Error {
   constructor(id: string, claim: NonNullable<UnitState['claim']>) {
-    super(`questions on ${safeText(id)} are for its owner, ${holderName(claim)}; only they can answer`);
+    super(`questions on ${idText(id)} are for its owner, ${holderName(claim)}; only they can answer`);
     this.name = 'NotOwnerError';
   }
 }

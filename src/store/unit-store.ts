@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { ToolContext } from '../registry/tools.js';
-import { checkStart, safeText } from '../team/check.js';
+import { checkStart, idText, safeText } from '../team/check.js';
 import { staleMinutesOf } from '../team/claims.js';
 import { ClaimRequiredError, NotOwnerError, decideClaim, decideWrite, needsClaim, type ClaimData } from '../team/decide.js';
 import { resolveActor, type Actor } from '../team/identity.js';
@@ -14,7 +14,7 @@ import { namespaceFor, toolNamespace, type NamespaceContext } from './namespace.
 import { replayUnit } from './replay.js';
 import { ScreenError, dataItems, redactOutgoing, screenOutgoing, type ScreenItem } from './screen.js';
 import type { UnitState } from './state.js';
-import { captureDocs, markCaptured, materialize } from './workdir.js';
+import { captureDocs, markCaptured, materialize, staleDocs } from './workdir.js';
 
 export { ScreenError, screenOutgoing, namespaceFor, toolNamespace, type NamespaceContext };
 
@@ -213,7 +213,8 @@ export function canWrite(ctx: ToolContext, unit: Pick<LoadedUnit, 'state'>): boo
 
 /**
  * The preflight every writing action runs BEFORE its side effects (files, git, commands). Throws
- * ClaimRequiredError, writes nothing. record decides again under the lock whatever this said.
+ * ClaimRequiredError, or the stale-edit refusal (R41), and writes nothing. record decides again under the lock
+ * whatever this said.
  */
 export function requireClaim(ctx: ToolContext, unit: LoadedUnit): void {
   const actor = actorOf(ctx);
@@ -221,15 +222,30 @@ export function requireClaim(ctx: ToolContext, unit: LoadedUnit): void {
   if (decideWrite(unit.state, actor, now, staleMinutesOf(ctx.config.config)).kind === 'refused') {
     throw refusal(ctx, unit.ns, unit.id, actor, now);
   }
+  refuseStale(ctx, unit, unit.state, captureDocs(ctx.vault, unit.dir, unit.state));
+}
+
+/** Throw when a doc was edited from a version that is no longer the store's (R41). Nothing is written or lost. */
+function refuseStale(ctx: ToolContext, unit: { id: string; dir: string }, state: UnitState, docs: PendingDoc[]): void {
+  const stale = staleDocs(ctx.vault, unit.dir, state, docs);
+  if (stale.length === 0) return;
+  const shown = stale.slice(0, 5);
+  const more = stale.length > shown.length ? ` and ${stale.length - shown.length} more` : '';
+  const files = shown.map((name) => path.join(unit.dir, name));
+  throw new Error(
+    `${shown.join(', ')}${more} changed here from a version that is no longer the team store's current one, so nothing was written. ` +
+    `To go on: save the edit in ${files.join(', ')} somewhere else, delete the file, ` +
+    `call \`unit brief\` with id ${idText(unit.id)} to get the current version, then reapply the edit`,
+  );
 }
 
 /** Under the lock: throw unless the write is allowed, and return the drafts that must lead it (a silent resume). */
-function admit(ctx: ToolContext, w: Writer, unit: { id: string; ns: string }, state: UnitState, drafts: EventDraft[], capturesDocs: boolean): EventDraft[] {
+function admit(ctx: ToolContext, w: Writer, unit: { id: string; ns: string }, state: UnitState, drafts: EventDraft[], work: boolean): EventDraft[] {
   if (drafts.some((d) => d.type === 'answers.recorded')) {
     if (!state.claim) throw refusal(ctx, unit.ns, unit.id, w.actor, w.at);
     if (state.claim.email !== w.actor.email) throw new NotOwnerError(unit.id, state.claim);
   }
-  if (!needsClaim(drafts, capturesDocs)) return [];
+  if (!needsClaim(drafts, work)) return [];
   const decision = decideWrite(state, w.actor, w.at, staleMinutesOf(ctx.config.config));
   if (decision.kind === 'refused') throw refusal(ctx, unit.ns, unit.id, w.actor, w.at);
   return decision.kind === 'resume' ? [taken(decision.claim)] : [];
@@ -242,6 +258,11 @@ export interface RecordOptions {
    * who does not hold the claim (the owner's answer, a heartbeat): capturing docs always needs the claim.
    */
   captureDocs?: boolean;
+  /**
+   * True re-checks the claim even when the drafts are only notes: for a writer that had a side effect (R45). A bare
+   * note, like `digest history`, stays claim-free.
+   */
+  needsClaim?: boolean;
 }
 
 /**
@@ -249,7 +270,7 @@ export interface RecordOptions {
  * directory, enforce the claim (§7.4), screen everything, append one commit,
  * and return the reloaded unit. The claim is judged under the write lock on the
  * state being appended to; a resuming session's claim.taken leads the commit.
- * Throws ClaimRequiredError, NotOwnerError or ScreenError (nothing written); a
+ * Throws ClaimRequiredError, NotOwnerError, ScreenError or the stale-edit refusal (nothing written); a
  * commit failure propagates and leaves the docs uncaptured.
  */
 export function record(
@@ -264,7 +285,8 @@ export function record(
     const { state } = replayed(ctx.vault, unit.ns, unit.id);
     if (!state) throw notFound();
     const docs = opts.captureDocs === false ? [] : captureDocs(ctx.vault, unit.dir, state);
-    const lead = admit(ctx, w, unit, state, drafts, docs.length > 0);
+    const lead = admit(ctx, w, unit, state, drafts, docs.length > 0 || opts.needsClaim === true);
+    refuseStale(ctx, unit, state, docs);
     if (commitStream(w, unit.ns, { unit: unit.id }, [...lead, ...drafts], docs, opts.message)) markCaptured(unit.dir, docs);
   });
   return reload(ctx, unit.ns, unit.id);

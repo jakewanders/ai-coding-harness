@@ -1,0 +1,321 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { dispatch, type ToolContext, type ToolDef, type ToolResult } from '../../src/registry/tools.js';
+import { claimUnit, loadUnit, unitDirFor } from '../../src/store/units.js';
+import { digestTool } from '../../src/tools/digest.js';
+import { execTool } from '../../src/tools/exec.js';
+import { evidenceTool } from '../../src/tools/evidence.js';
+import { pullreqTool } from '../../src/tools/pullreq.js';
+import { specTool } from '../../src/tools/spec.js';
+import { unitTool } from '../../src/tools/unit.js';
+import { vcsTool } from '../../src/tools/vcs.js';
+import { confirmationOf } from '../helpers/claims.js';
+import { repoRoot } from '../helpers/ctx.js';
+import { runGit } from '../helpers/git.js';
+import { moveTo, stateOf } from '../helpers/units.js';
+import { T0, ada, bob, makeWorld, ok, startUnit, takeOver } from '../helpers/world.js';
+
+// A claim lost in the middle of a call (R38, R45). The second actor is real: another process claiming through the
+// built server modules while the gate command, the run or git's hook is running.
+
+type World = ReturnType<typeof makeWorld>;
+
+const home = (): string => process.env.HARNESS_HOME!;
+const scriptPath = (): string => path.join(home(), 'second-actor.mjs');
+const armFile = (): string => path.join(home(), 'second-actor-armed');
+const secondActor = (): string => `node "${scriptPath()}"`;
+
+/** Arm the second actor: the next time its command runs, Bob takes CL-1 over (and, with `release`, lets it go). */
+function arm(w: World, release = false): void {
+  const dist = path.join(repoRoot, 'dist');
+  fs.writeFileSync(scriptPath(), `import fs from 'node:fs';
+const armed = ${JSON.stringify(armFile())};
+if (!fs.existsSync(armed)) process.exit(0);
+fs.rmSync(armed);
+for (const key of Object.keys(process.env)) if (key.startsWith('GIT_')) delete process.env[key];
+process.env.HARNESS_IDENTITY = ${JSON.stringify(bob.email)};
+process.env.HARNESS_SESSION_ID = ${JSON.stringify(bob.agent)};
+const { makeContext } = await import(${JSON.stringify(path.join(dist, 'server.js'))});
+const { dispatch } = await import(${JSON.stringify(path.join(dist, 'registry/tools.js'))});
+const { unitTool } = await import(${JSON.stringify(path.join(dist, 'tools/unit.js'))});
+const ctx = makeContext(${JSON.stringify(w.repo)});
+const asked = await dispatch(unitTool, { action: 'claim', id: 'CL-1' }, ctx);
+await dispatch(unitTool, { action: 'claim', id: 'CL-1', acknowledge: asked.envelope.data.acknowledge }, ctx);
+if (${release}) await dispatch(unitTool, { action: 'release', id: 'CL-1' }, ctx);
+`);
+  fs.writeFileSync(armFile(), '');
+}
+
+function gitHook(w: World, name: string): void {
+  const file = path.join(w.repo, '.git', 'hooks', name);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, `#!/bin/sh\n${secondActor()} >/dev/null 2>&1 || true\n`, { mode: 0o755 });
+}
+
+/** A refusal after a side effect: the confirmation contract, what happened, and no bare "repeat the call". */
+function expectUnrecorded(r: ToolResult, happened: RegExp): Record<string, unknown> {
+  confirmationOf(r);
+  expect(r.text).toMatch(happened);
+  expect(r.text).toContain('not recorded');
+  expect(r.text).toContain('Ask the user before continuing:');
+  expect(r.text).toContain('`unit claim`');
+  expect(r.text).not.toContain('repeat the original call');
+  expect(r.envelope.next).toEqual([{ tool: 'unit', action: 'claim', why: expect.stringMatching(/ask the user.*acknowledge/i) }]);
+  expect(r.envelope.next[0]!.why).not.toContain('then repeat');
+  return (r.envelope.data as { unrecorded: Record<string, unknown> }).unrecorded;
+}
+
+/** A context whose first look at the clock (the preflight's) is the moment Bob takes the claim. */
+async function losesClaimAfterPreflight(w: World, min = 2): Promise<ToolContext> {
+  const { acknowledge } = (await ok(unitTool, { action: 'check', id: 'CL-1' }, w.as(bob, min))).envelope.data as { acknowledge: string };
+  let taken = false;
+  return {
+    ...w.as(ada, min),
+    now: () => {
+      if (!taken) {
+        taken = true;
+        claimUnit(w.as(bob, min), { id: 'CL-1', ns: w.ns }, { acknowledge });
+      }
+      return new Date(T0 + min * 60_000);
+    },
+  };
+}
+
+/** CL-1 at build in its worktree, with the build gates met and a change to commit. */
+async function readyToCommit(gate = false) {
+  const files: Record<string, string> = { 'README.md': 'x\n' };
+  if (gate) files['.harness.yaml'] = `schema: 1\ncustom_gates:\n  - id: second_actor\n    stage: build\n    command: ${secondActor()}\n`;
+  const w = makeWorld(files, { under: home() });
+  const me = w.as(ada);
+  await startUnit(me);
+  moveTo(me, 'CL-1', 'build');
+  await ok(vcsTool, { action: 'worktree', id: 'CL-1' }, me);
+  await ok(execTool, { action: 'run', id: 'CL-1', command: 'true' }, me);
+  for (const kind of ['self_critique', 'pii']) await ok(evidenceTool, { action: 'record', id: 'CL-1', kind, payload: { findings: [] } }, me);
+  const worktree = stateOf(me, 'CL-1').worktree ?? loadUnit(me, 'CL-1')!.state.worktree!;
+  fs.writeFileSync(path.join(worktree, 'work.txt'), 'work\n');
+  return { w, worktree, before: runGit(['rev-parse', 'HEAD'], worktree) };
+}
+
+const commit = { action: 'commit', id: 'CL-1', message: 'CL-1: work' };
+
+describe('vcs commit', () => {
+  it('re-checks the claim after the gates, before git add', async () => {
+    const { w, worktree, before } = await readyToCommit(true);
+    arm(w);
+    const r = await dispatch(vcsTool, commit, w.as(ada, 2));
+    confirmationOf(r);
+    expect(runGit(['rev-parse', 'HEAD'], worktree)).toBe(before);
+    expect(runGit(['status', '--porcelain'], worktree)).toBe('?? work.txt');
+    expect(stateOf(w.as(ada), 'CL-1').commits).toEqual([]);
+  }, 60_000);
+
+  it('a commit whose record is refused says so, and a retry records that commit', async () => {
+    const { w, worktree, before } = await readyToCommit();
+    gitHook(w, 'post-commit');
+    arm(w);
+    const r = await dispatch(vcsTool, commit, w.as(ada, 2));
+    const sha = runGit(['rev-parse', 'HEAD'], worktree);
+    expect(sha).not.toBe(before);
+    expect(expectUnrecorded(r, new RegExp(`Committed ${sha.slice(0, 7)}`))).toMatchObject({ sha });
+    expect(r.text).toMatch(/records that commit/);
+    expect(stateOf(w.as(ada), 'CL-1')).toMatchObject({ stage: 'build', commits: [] });
+    expect(runGit(['ls-files'], w.base.vault)).not.toContain('pending');
+
+    await takeOver(w.as(ada, 3));
+    const retry = await ok(vcsTool, commit, w.as(ada, 3));
+    expect(retry.envelope.data).toMatchObject({ sha, stage: 'review' });
+    expect(runGit(['rev-parse', 'HEAD'], worktree)).toBe(sha);
+    const state = stateOf(w.as(ada), 'CL-1');
+    expect(state.stage).toBe('review');
+    expect(state.commits).toEqual([expect.objectContaining({ sha, message: 'CL-1: work', files: ['work.txt'] })]);
+    expect(runGit(['ls-files'], w.base.vault)).not.toContain('pending');
+    expect((await dispatch(vcsTool, commit, w.as(ada, 4))).envelope.summary).toMatch(/nothing to commit/);
+    expect(fs.readdirSync(unitDirFor(w.as(ada), 'CL-1')).filter((f) => f.includes('pending'))).toEqual([]);
+  }, 60_000);
+
+  it('a retry never adopts another commit', async () => {
+    const { w, worktree } = await readyToCommit();
+    gitHook(w, 'post-commit');
+    arm(w);
+    confirmationOf(await dispatch(vcsTool, commit, w.as(ada, 2)));
+    fs.writeFileSync(path.join(worktree, 'manual.txt'), 'by hand\n');
+    runGit(['add', '-A'], worktree);
+    runGit(['commit', '-q', '-m', 'by hand'], worktree);
+    await takeOver(w.as(ada, 3));
+    const r = await dispatch(vcsTool, commit, w.as(ada, 3));
+    expect(r.envelope.summary).toMatch(/nothing to commit/);
+    expect(stateOf(w.as(ada), 'CL-1')).toMatchObject({ stage: 'build', commits: [] });
+  }, 60_000);
+
+  it('a new commit on top of an unrecorded one records both', async () => {
+    const { w, worktree } = await readyToCommit();
+    gitHook(w, 'post-commit');
+    arm(w);
+    confirmationOf(await dispatch(vcsTool, commit, w.as(ada, 2)));
+    const first = runGit(['rev-parse', 'HEAD'], worktree);
+    await takeOver(w.as(ada, 3));
+    fs.writeFileSync(path.join(worktree, 'more.txt'), 'more\n');
+    await ok(vcsTool, { ...commit, message: 'CL-1: more' }, w.as(ada, 3));
+    const shas = stateOf(w.as(ada), 'CL-1').commits.map((c) => c.sha);
+    expect(shas).toEqual([first, runGit(['rev-parse', 'HEAD'], worktree)]);
+  }, 60_000);
+
+  it('a record that fails for another reason also says what happened', async () => {
+    const { w, worktree, before } = await readyToCommit();
+    const plan = path.join(unitDirFor(w.as(ada), 'CL-1'), 'plan.md');
+    fs.writeFileSync(plan, '-----BEGIN RSA PRIVATE KEY-----\n');
+    const r = await dispatch(vcsTool, commit, w.as(ada, 2));
+    expect(r.envelope.ok).toBe(false);
+    expect(r.envelope.summary).toContain('refused to write');
+    expect(r.text).toContain('not recorded');
+    const sha = runGit(['rev-parse', 'HEAD'], worktree);
+    expect(sha).not.toBe(before);
+    fs.rmSync(plan);
+    expect((await ok(vcsTool, commit, w.as(ada, 3))).envelope.data).toMatchObject({ sha });
+  }, 60_000);
+
+  it('a message the store would refuse is refused before the commit, so no commit is left unrecordable', async () => {
+    const { w, worktree, before } = await readyToCommit();
+    const r = await dispatch(vcsTool, { ...commit, message: 'CL-1: work\n\n-----BEGIN RSA PRIVATE KEY-----' }, w.as(ada, 2));
+    expect(r.envelope.ok).toBe(false);
+    expect(r.envelope.summary).toContain('refused to write');
+    expect(runGit(['rev-parse', 'HEAD'], worktree)).toBe(before);
+    await ok(vcsTool, commit, w.as(ada, 3));
+  }, 60_000);
+});
+
+describe('exec run', () => {
+  it('a refused record still returns the output, exit and log, and says a repeat runs it again', async () => {
+    const w = makeWorld();
+    await startUnit(w.as(ada));
+    arm(w);
+    const r = await dispatch(execTool, { action: 'run', id: 'CL-1', command: `echo RUN-OUTPUT; ${secondActor()}` }, w.as(ada, 1));
+    const data = expectUnrecorded(r, /RUN-OUTPUT/);
+    expect(data).toMatchObject({ exit: 0, summary: expect.stringContaining('RUN-OUTPUT'), log: expect.any(String) });
+    expect(r.text).toContain(data.log as string);
+    expect(r.text).toMatch(/runs the command again/);
+    expect(r.envelope.next[0]!.why).toMatch(/runs the command again/);
+    expect(fs.readdirSync(path.join(unitDirFor(w.as(ada), 'CL-1'), 'runs'))).toHaveLength(1);
+    expect(stateOf(w.as(ada), 'CL-1').runs).toEqual([]);
+  }, 60_000);
+
+  it('claim_required keeps its contract after a run', async () => {
+    const w = makeWorld();
+    await startUnit(w.as(ada));
+    arm(w, true);
+    const r = await dispatch(execTool, { action: 'run', id: 'CL-1', command: `echo RUN-OUTPUT; ${secondActor()}; exit 3` }, w.as(ada, 1));
+    expect(r.envelope).toMatchObject({ ok: false, summary: 'claim_required', data: { id: 'CL-1', warnings: [], unrecorded: { exit: 3 } }, next: [{ tool: 'unit', action: 'claim' }] });
+    expect(r.text).toContain('RUN-OUTPUT');
+    expect(r.text).toMatch(/runs the command again/);
+    expect(r.text).not.toContain('repeat the original call');
+  }, 60_000);
+});
+
+describe('vcs worktree and branch', () => {
+  it('a worktree whose record is refused is recorded by the retry', async () => {
+    const w = makeWorld({ 'README.md': 'x\n' }, { under: home() });
+    await startUnit(w.as(ada));
+    gitHook(w, 'post-checkout');
+    arm(w);
+    const data = expectUnrecorded(await dispatch(vcsTool, { action: 'worktree', id: 'CL-1' }, w.as(ada, 2)), /worktree/i);
+    const dir = `${w.repo}-CL-1`;
+    expect(data).toMatchObject({ worktree: dir, branch: 'CL-1' });
+    expect(fs.existsSync(dir)).toBe(true);
+    expect(loadUnit(w.as(ada), 'CL-1')!.state).toMatchObject({ branch: null, worktree: null });
+
+    await takeOver(w.as(ada, 3));
+    expect((await ok(vcsTool, { action: 'worktree', id: 'CL-1' }, w.as(ada, 3))).envelope.data).toMatchObject({ worktree: dir, created: false });
+    expect(loadUnit(w.as(ada), 'CL-1')!.state).toMatchObject({ branch: 'CL-1', worktree: dir });
+    const head = w.head();
+    await ok(vcsTool, { action: 'worktree', id: 'CL-1' }, w.as(ada, 4));
+    expect(w.head()).toBe(head);
+  }, 60_000);
+
+  it.each(['another branch', 'another repo', 'a plain directory of an enclosing repo', 'a symlink'])('never adopts %s at the worktree path', async (what) => {
+    const w = makeWorld({ 'README.md': 'x\n' }, { under: home() });
+    await startUnit(w.as(ada));
+    const dir = `${w.repo}-CL-1`;
+    if (what === 'another branch') runGit(['worktree', 'add', '-q', '-b', 'someone-else', dir], w.repo);
+    if (what === 'another repo') {
+      fs.mkdirSync(dir);
+      runGit(['init', '-q', '-b', 'CL-1'], dir);
+      runGit(['commit', '-q', '--allow-empty', '-m', 'theirs'], dir);
+    }
+    if (what === 'a plain directory of an enclosing repo') {
+      runGit(['init', '-q', '-b', 'CL-1'], home());
+      fs.mkdirSync(dir);
+    }
+    if (what === 'a symlink') {
+      runGit(['worktree', 'add', '-q', '-b', 'CL-1', `${w.repo}-elsewhere`], w.repo);
+      fs.symlinkSync(`${w.repo}-elsewhere`, dir);
+    }
+    const head = w.head();
+    const r = await dispatch(vcsTool, { action: 'worktree', id: 'CL-1' }, w.as(ada, 1));
+    expect(r.envelope.ok).toBe(false);
+    expect(r.envelope.summary).toMatch(/not adopted/);
+    expect(w.head()).toBe(head);
+    expect(loadUnit(w.as(ada), 'CL-1')!.state).toMatchObject({ branch: null, worktree: null });
+  }, 60_000);
+
+  it.each([
+    ['branch', undefined],
+    ['worktree', 'branch'],
+  ])('vcs %s says what it checked out when the record is refused (isolation %s)', async (action, isolation) => {
+    const w = makeWorld({ 'README.md': 'x\n' }, { under: home() });
+    const config = { ...w.base.config, config: { ...w.base.config.config, repos: { [w.ns]: { capabilities: isolation ? { isolation: 'branch' as const } : {} } } } };
+    await startUnit(w.as(ada));
+    gitHook(w, 'post-checkout');
+    arm(w);
+    expectUnrecorded(await dispatch(vcsTool, { action, id: 'CL-1' }, { ...w.as(ada, 2), config }), /branch CL-1/i);
+    await takeOver(w.as(ada, 3));
+    await ok(vcsTool, { action, id: 'CL-1' }, { ...w.as(ada, 3), config });
+    expect(stateOf(w.as(ada), 'CL-1').branch).toBe('CL-1');
+  }, 60_000);
+});
+
+describe('writers that record only a note', () => {
+  it('vcs cleanup is re-checked and says what it removed', async () => {
+    const { w, worktree } = await readyToCommit();
+    runGit(['add', '-A'], worktree);
+    runGit(['commit', '-q', '-m', 'unmerged'], worktree); // an unmerged branch is kept, so only a note is recorded
+    const ctx = await losesClaimAfterPreflight(w);
+    expectUnrecorded(await dispatch(vcsTool, { action: 'cleanup', id: 'CL-1' }, ctx), /removed worktree/i);
+    expect(stateOf(w.as(ada), 'CL-1').history!.join('\n')).not.toContain('cleanup');
+  }, 60_000);
+
+  it('vcs cleanup with nothing to do is still re-checked', async () => {
+    const w = makeWorld();
+    await startUnit(w.as(ada));
+    const r = await dispatch(vcsTool, { action: 'cleanup', id: 'CL-1' }, await losesClaimAfterPreflight(w));
+    confirmationOf(r);
+    expect(r.text).toContain('repeat the original call');
+  });
+
+  it('pullreq body is re-checked and says the draft was written', async () => {
+    const w = makeWorld();
+    await startUnit(w.as(ada));
+    const r = await dispatch(pullreqTool, { action: 'body', id: 'CL-1' }, await losesClaimAfterPreflight(w));
+    expectUnrecorded(r, /pr-body\.md/);
+    expect(stateOf(w.as(ada), 'CL-1').history!.join('\n')).not.toContain('pr body drafted');
+  });
+
+  it.each([
+    ['digest write', digestTool, { action: 'write', summary: 's', decisions: [] }],
+    ['spec criteria', specTool, { action: 'criteria', set: ['works'] }],
+    ['spec related', specTool, { action: 'related', items: [] }],
+  ] as Array<[string, ToolDef, Record<string, unknown>]>)('%s with unchanged content is re-checked', async (_name, tool, params) => {
+    const w = makeWorld();
+    await startUnit(w.as(ada));
+    await ok(tool, { id: 'CL-1', ...params }, w.as(ada, 1)); // so the same write again captures nothing
+    const ctx = await losesClaimAfterPreflight(w);
+    confirmationOf(await dispatch(tool, { id: 'CL-1', ...params }, ctx));
+  });
+
+  it('digest history stays claim-free', async () => {
+    const w = makeWorld();
+    await startUnit(w.as(ada));
+    await ok(digestTool, { action: 'history', id: 'CL-1', line: 'seen' }, w.as(bob, 1));
+  });
+});

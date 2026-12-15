@@ -5,18 +5,19 @@ import '../gates/index.js';
 import { envelope } from '../contracts/envelope.js';
 import { baseRefFor, diffAgainst, fetchOrigin, hasRemote, isProtected, porcelainStatus, refuseLocalRef } from '../git/diff.js';
 import { currentBranch, git, gitRoot } from '../git/exec.js';
-import { addWorktree, createOrCheckoutBranch, deleteBranch, isMerged, refExists, removeWorktree, worktreePathFor } from '../git/worktree.js';
+import { addWorktree, createOrCheckoutBranch, deleteBranch, isMerged, listWorktrees, refExists, removeWorktree, worktreePathFor } from '../git/worktree.js';
 import { resolveMode, UnknownModeError } from '../modes.js';
 import { resolveGates, transitionAllowed } from '../registry/gates.js';
-import { action, defineTool, fail, result } from '../registry/tools.js';
+import { action, defineTool, fail, recordAfter, result } from '../registry/tools.js';
 import { parseRequirement } from '../spec/requirement.js';
 import { branchNameFor } from '../store/ids.js';
 import { writeLocal } from '../store/local.js';
 import { own } from '../store/own.js';
 import { homeRelative } from '../store/paths.js';
 import { loadUnit, note, record, requireClaim } from '../store/units.js';
-import { screenedPaths } from '../store/screen.js';
+import { ScreenError, dataItems, screenOutgoing, screenedPaths } from '../store/screen.js';
 import { readSharedDoc } from '../store/workdir.js';
+import { safeText } from '../team/check.js';
 function setBranch(value) {
     return { type: 'field.set', data: { field: 'branch', value } };
 }
@@ -43,6 +44,57 @@ function unitBranchName(unit, title) {
 /** Prefer origin/<base> as the starting point when it exists. */
 function startPoint(root, base) {
     return hasRemote(root) && refExists(root, `origin/${base}`) ? `origin/${base}` : base;
+}
+/** True when `dir` itself is a worktree of the repo at `root` with `branch` checked out: one this tool would make. */
+function isUnitWorktree(root, dir, branch) {
+    if (fs.lstatSync(dir).isSymbolicLink())
+        return false;
+    const real = fs.realpathSync(dir);
+    return listWorktrees(root).some((w) => path.resolve(w) === real) && currentBranch(dir) === branch;
+}
+/** Commits this tool made whose record has not succeeded yet. Machine-local; never enters the store. */
+const pendingFile = (unit) => path.join(unit.dir, '.pending-commit');
+/**
+ * The unrecorded commits a retry may record: the marker's, and only while the newest is HEAD. Any other commit
+ * is never adopted.
+ */
+function pendingCommits(unit, dir) {
+    const file = pendingFile(unit);
+    if (!fs.existsSync(file))
+        return [];
+    const shas = fs.readFileSync(file, 'utf8').split('\n').filter(Boolean);
+    if (!shas.length || git(['rev-parse', 'HEAD'], dir).stdout !== shas.at(-1))
+        return [];
+    return shas.filter((sha) => !unit.state.commits.some((c) => c.sha === sha));
+}
+/** Record commits git already made, with the branch and the move to review, and clear the pending marker. */
+function recordCommits(ctx, unit, dir, shas, warnings) {
+    const branch = currentBranch(dir);
+    const at = ctx.now().toISOString();
+    const commits = shas.map((sha) => {
+        const changed = git(['diff-tree', '--no-commit-id', '--name-only', '-r', '--root', '-z', sha], dir);
+        const files = screenedPaths(changed.ok ? changed.stdout.split('\0').filter(Boolean) : []);
+        return { sha, message: git(['log', '-1', '--no-show-signature', '--format=%B', sha], dir).stdout, at, cycle: unit.state.cycle, files };
+    });
+    const { sha, message } = commits.at(-1);
+    const short = sha.slice(0, 7);
+    const moved = unit.state.stage === 'build';
+    const drafts = commits.map((commit) => ({ type: 'commit.recorded', data: { commit } }));
+    if (branch && branch !== unit.state.branch)
+        drafts.push(setBranch(branch));
+    if (moved)
+        drafts.push({ type: 'stage.advanced', data: { to: 'review' } });
+    for (const c of commits)
+        drafts.push(note(`commit ${c.sha.slice(0, 7)}: ${c.message}${moved && c.sha === sha ? ' (-> review)' : ''}`));
+    const effect = {
+        happened: `Committed ${short} on ${safeText(branch ?? '(detached)', 100)}.`,
+        retry: 'Repeating vcs commit records that commit instead of committing again.',
+        data: { sha, branch },
+    };
+    const next = recordAfter(effect, () => record(ctx, unit, drafts)).state;
+    fs.rmSync(pendingFile(unit), { force: true });
+    const warn = warnings.length ? ` Warnings: ${warnings.map((g) => g.id).join(', ')}.` : '';
+    return result(`Committed ${short} on ${branch ?? '(detached)'}: ${safeText(message, 500)}.${moved ? ' Unit moved to review.' : ''}${warn}`, envelope(true, `committed ${short}`, { id: unit.id, sha, branch, stage: next.stage, cycle: next.cycle, warnings }, [{ tool: 'unit', action: 'brief', why: `now at ${next.stage}; request the brief for ${unit.id}` }]));
 }
 export const vcsTool = defineTool({
     name: 'vcs',
@@ -108,7 +160,12 @@ export const vcsTool = defineTool({
                 if (!r.ok)
                     return fail(`vcs branch: ${r.error}`);
                 if (unit.state.branch !== name) {
-                    record(ctx, unit, [setBranch(name), note(`branch ${r.created ? 'created' : 'checked out'}: ${name}`)]);
+                    const effect = {
+                        happened: `${r.created ? 'Created and checked out' : 'Checked out'} branch ${safeText(name, 100)}.`,
+                        retry: 'Repeating vcs branch with the same title checks out that branch and records it.',
+                        data: { branch: name, created: r.created },
+                    };
+                    recordAfter(effect, () => record(ctx, unit, [setBranch(name), note(`branch ${r.created ? 'created' : 'checked out'}: ${name}`)]));
                 }
                 return result(`${r.created ? 'Created' : 'Checked out'} branch ${name}.`, envelope(true, `branch ${name}`, { id: unit.id, branch: name, created: r.created }));
             }),
@@ -125,21 +182,46 @@ export const vcsTool = defineTool({
                     const r = createOrCheckoutBranch(root, branch, base);
                     if (!r.ok)
                         return fail(`vcs worktree: ${r.error}`);
-                    record(ctx, unit, [setBranch(branch), note(`branch isolation: ${branch} in place`)]);
-                    writeLocal(unit.dir, { worktree: null }, ctx.env);
+                    const effect = {
+                        happened: `${r.created ? 'Created and checked out' : 'Checked out'} branch ${safeText(branch, 100)} in place.`,
+                        retry: 'Repeating vcs worktree with the same title checks out that branch and records it.',
+                        data: { branch, worktree: null, created: r.created },
+                    };
+                    recordAfter(effect, () => {
+                        record(ctx, unit, [setBranch(branch), note(`branch isolation: ${branch} in place`)]);
+                        writeLocal(unit.dir, { worktree: null }, ctx.env);
+                    });
                     return result(`Branch ${branch} ${r.created ? 'created' : 'checked out'} in place (isolation: branch).`, envelope(true, `branch ${branch} in place`, { id: unit.id, isolation, worktree: null, branch, created: r.created }));
                 }
                 const dir = unit.state.worktree ?? worktreePathFor(root, unit.id);
-                if (fs.existsSync(dir) && git(['rev-parse', '--is-inside-work-tree'], dir).ok) {
-                    return result(`Worktree already present at ${homeRelative(dir)}.`, envelope(true, 'worktree present', { id: unit.id, isolation, worktree: dir, branch: unit.state.branch ?? branch, created: false }));
+                const present = fs.existsSync(dir) && git(['rev-parse', '--is-inside-work-tree'], dir).ok;
+                if (present) {
+                    if (unit.state.worktree && unit.state.branch) {
+                        return result(`Worktree already present at ${homeRelative(dir)}.`, envelope(true, 'worktree present', { id: unit.id, isolation, worktree: dir, branch, created: false }));
+                    }
+                    // An unrecorded one is left from a refused record. Only exactly what this action would have made is recorded.
+                    if (!isUnitWorktree(root, dir, branch)) {
+                        return fail(`vcs worktree: ${homeRelative(dir)} exists but is not a worktree of this repo on branch ${safeText(branch, 100)}, so it was not adopted`);
+                    }
                 }
-                const r = addWorktree(root, dir, branch, base);
-                if (!r.ok)
-                    return fail(`vcs worktree: ${r.error}`);
-                // The worktree path is local to this machine: it goes to local.json, never into the store,
-                // and only once the record succeeded, so a refused write leaves local.json as it was.
-                record(ctx, unit, [setBranch(branch), note(`worktree created on ${branch}`)]);
-                writeLocal(unit.dir, { worktree: dir }, ctx.env);
+                else {
+                    const r = addWorktree(root, dir, branch, base);
+                    if (!r.ok)
+                        return fail(`vcs worktree: ${r.error}`);
+                }
+                const effect = {
+                    happened: `The worktree at ${homeRelative(dir)} is on branch ${safeText(branch, 100)}.`,
+                    retry: 'Repeating vcs worktree with the same title records that worktree instead of creating another.',
+                    data: { worktree: dir, branch },
+                };
+                recordAfter(effect, () => {
+                    // The worktree path is local to this machine: it goes to local.json, never into the store,
+                    // and only once the record succeeded, so a refused write leaves local.json as it was.
+                    record(ctx, unit, [setBranch(branch), note(`worktree ${present ? 'recorded' : 'created'} on ${branch}`)]);
+                    writeLocal(unit.dir, { worktree: dir }, ctx.env);
+                });
+                if (present)
+                    return result(`Recorded the existing worktree at ${homeRelative(dir)} on branch ${safeText(branch, 100)}.`, envelope(true, `worktree ${homeRelative(dir)}`, { id: unit.id, isolation, worktree: dir, branch, created: false }));
                 return result(`Worktree created at ${homeRelative(dir)} on branch ${branch}.`, envelope(true, `worktree ${homeRelative(dir)}`, { id: unit.id, isolation, worktree: dir, branch, created: true }));
             }),
         }),
@@ -167,8 +249,13 @@ export const vcsTool = defineTool({
                 const status = porcelainStatus(dir);
                 if ('error' in status)
                     return fail(`vcs commit: ${status.error}`);
+                const pending = pendingCommits(unit, dir);
                 if (status.clean)
-                    return fail('vcs commit: nothing to commit');
+                    return pending.length ? recordCommits(ctx, unit, dir, pending, []) : fail('vcs commit: nothing to commit');
+                // A message the store refuses would leave a commit that no retry can record. Emails are redacted, not refused.
+                const screened = screenOutgoing(dataItems('commit message', { message: input.message }).map((it) => ({ ...it, kind: 'doc' })));
+                if (!screened.ok)
+                    throw new ScreenError(screened.findings);
                 let mode;
                 try {
                     mode = resolveMode(unit.state.mode, ctx.config.config);
@@ -184,27 +271,20 @@ export const vcsTool = defineTool({
                     const lines = ['Commit refused: build-stage gates are failing.', ...verdict.blocking.map((g) => `- ${g.id}: ${g.remedy ?? 'no remedy given'}`)];
                     return result(lines.join('\n'), envelope(false, 'commit blocked by gates', { id: unit.id, blocking: verdict.blocking, warnings: verdict.warnings }));
                 }
+                // The gates can take minutes: judge the claim again on the store as it is now, before anything is staged.
+                const fresh = loadUnit(ctx, unit.id, { materialize: false, ns: unit.ns });
+                if (!fresh)
+                    return fail(`vcs commit: unit "${unit.id}" can no longer be read`);
+                requireClaim(ctx, fresh);
                 const add = git(['add', '-A'], dir);
                 if (!add.ok)
                     return fail(`vcs commit: git add failed: ${add.stderr}`);
                 const commit = git(['commit', '-q', '-m', input.message], dir);
                 if (!commit.ok)
                     return fail(`vcs commit: git commit failed: ${commit.stderr || commit.stdout}`);
-                const sha = git(['rev-parse', 'HEAD'], dir).stdout;
-                const at = ctx.now().toISOString();
-                const changed = git(['diff-tree', '--no-commit-id', '--name-only', '-r', '--root', '-z', 'HEAD'], dir);
-                const files = screenedPaths(changed.ok ? changed.stdout.split('\0').filter(Boolean) : []);
-                const commitRec = { sha, message: input.message, at, cycle: unit.state.cycle, files };
-                const moved = unit.state.stage === 'build';
-                const drafts = [{ type: 'commit.recorded', data: { commit: commitRec } }];
-                if (branch && branch !== unit.state.branch)
-                    drafts.push(setBranch(branch));
-                if (moved)
-                    drafts.push({ type: 'stage.advanced', data: { to: 'review' } });
-                drafts.push(note(`commit ${sha.slice(0, 7)}: ${input.message}${moved ? ' (-> review)' : ''}`));
-                const next = record(ctx, unit, drafts).state;
-                const warn = verdict.warnings.length ? ` Warnings: ${verdict.warnings.map((g) => g.id).join(', ')}.` : '';
-                return result(`Committed ${sha.slice(0, 7)} on ${branch ?? '(detached)'}: ${input.message}.${moved ? ' Unit moved to review.' : ''}${warn}`, envelope(true, `committed ${sha.slice(0, 7)}`, { id: unit.id, sha, branch, stage: next.stage, cycle: next.cycle, warnings: verdict.warnings }, [{ tool: 'unit', action: 'brief', why: `now at ${next.stage}; request the brief for ${unit.id}` }]));
+                const shas = [...pending, git(['rev-parse', 'HEAD'], dir).stdout];
+                fs.writeFileSync(pendingFile(unit), `${shas.join('\n')}\n`);
+                return recordCommits(ctx, unit, dir, shas, verdict.warnings);
             }),
         }),
         cleanup: action({
@@ -244,8 +324,21 @@ export const vcsTool = defineTool({
                         shared.push(notes.at(-1));
                     }
                 }
-                record(ctx, unit, [...(branchDeleted ? [setBranch(null)] : []), note(`cleanup: ${shared.join('; ') || 'nothing to do'}`)]);
-                writeLocal(unit.dir, { worktree: null }, ctx.env);
+                const recordCleanup = () => {
+                    record(ctx, unit, [...(branchDeleted ? [setBranch(null)] : []), note(`cleanup: ${shared.join('; ') || 'nothing to do'}`)], { needsClaim: true });
+                    writeLocal(unit.dir, { worktree: null }, ctx.env);
+                };
+                if (worktreeRemoved || branchDeleted) {
+                    const effect = {
+                        happened: `${safeText(notes.join('; '), 500)}.`,
+                        retry: 'Repeating vcs cleanup is safe: what is already removed is skipped.',
+                        data: { worktree_removed: worktreeRemoved, branch_deleted: branchDeleted },
+                    };
+                    recordAfter(effect, recordCleanup);
+                }
+                else {
+                    recordCleanup();
+                }
                 return result(notes.join('\n') || 'Nothing to clean up.', envelope(true, 'cleanup done', { id: unit.id, worktree_removed: worktreeRemoved, branch_deleted: branchDeleted, notes }));
             }),
         }),

@@ -166,11 +166,28 @@ export function markCaptured(workdir, docs) {
     updateManifest(workdir, Object.fromEntries(docs.map((d) => [d.name, sha(d.content)])));
 }
 /**
+ * Of the changed `docs`, the ones that must not be captured (R41): the store's current version is neither the one
+ * the change started from nor the same content. Without a known base any different stored version counts. A doc
+ * the store has no version of is never stale.
+ */
+export function staleDocs(storeRoot, workdir, state, docs) {
+    const manifest = readManifest(workdir);
+    return docs
+        .filter(({ name, content }) => {
+        const current = readPinned(storeRoot, state, name);
+        return current !== null && sha(current) !== manifest[name] && current.toString('utf8') !== content;
+    })
+        .map((d) => d.name);
+}
+/**
  * Read-only: the store's current version of shared doc `name` for a unit, as
  * pinned by its doc.written events, or null when there is none or the pinned
  * file is missing, a symlink out of the store, or not a regular file. Writes nothing.
  */
 export function readSharedDoc(storeRoot, state, name) {
+    return readPinned(storeRoot, state, name)?.toString('utf8') ?? null;
+}
+function readPinned(storeRoot, state, name) {
     if (!isSharedDoc(name))
         return null;
     const rel = state.docs?.[name];
@@ -181,7 +198,7 @@ export function readSharedDoc(storeRoot, state, name) {
         const src = fs.realpathSync(path.join(storeRoot, rel));
         if (!src.startsWith(realStore + path.sep) || !fs.statSync(src).isFile())
             return null;
-        return fs.readFileSync(src, 'utf8');
+        return fs.readFileSync(src);
     }
     catch {
         return null;

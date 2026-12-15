@@ -41,6 +41,11 @@ export function safeText(raw: string, max = MAX_TEXT): string {
   return clean.length > max ? `${clean.slice(0, max - 1)}…` : clean;
 }
 
+/** An id for an instruction or a response: unsafe characters replaced, never shortened or respaced (ids are bounded). */
+export function idText(id: string): string {
+  return id.replace(UNSAFE_ALL, ' ');
+}
+
 const STATUS_WORDS: Record<UnitStatus, string> = {
   ready: 'ready',
   in_progress: 'in progress',

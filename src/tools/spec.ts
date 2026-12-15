@@ -98,7 +98,7 @@ export const specTool = defineTool({
           if (input.set) {
             req = { ...req, criteria: numberCriteria(input.set) };
             const count = req.criteria.length;
-            withDocs(unit.dir, { 'requirement.md': renderRequirement(req) }, () => record(ctx, unit, [note(`acceptance criteria set (${count})`)]));
+            withDocs(unit.dir, { 'requirement.md': renderRequirement(req) }, () => record(ctx, unit, [note(`acceptance criteria set (${count})`)], { needsClaim: true }));
           }
           const summary = input.set ? `${req.criteria.length} criteria set` : `${req.criteria.length} criteria`;
           return result(criteriaText(req), envelope(true, summary, { id: unit.id, criteria: req.criteria }));
@@ -120,7 +120,7 @@ export const specTool = defineTool({
         withUnit(ctx, input.id, (unit) => {
           requireClaim(ctx, unit);
           const items: RelatedItem[] = input.items.map((it) => ({ kind: it.kind, ref: it.ref, title: it.title ?? null, note: it.note ?? null }));
-          withDocs(unit.dir, { 'related.md': renderRelated(items) }, () => record(ctx, unit, [note(`related items recorded (${items.length})`)]));
+          withDocs(unit.dir, { 'related.md': renderRelated(items) }, () => record(ctx, unit, [note(`related items recorded (${items.length})`)], { needsClaim: true }));
           return result(renderRelated(items).trimEnd(), envelope(true, `${items.length} related item(s) recorded`, { id: unit.id, related: items }));
         }),
     }),

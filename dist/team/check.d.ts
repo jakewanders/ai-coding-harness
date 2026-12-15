@@ -22,6 +22,8 @@ export interface TeamView {
 }
 /** Text that came from a teammate's event: control characters removed, whitespace collapsed, length capped. */
 export declare function safeText(raw: string, max?: number): string;
+/** An id for an instruction or a response: unsafe characters replaced, never shortened or respaced (ids are bounded). */
+export declare function idText(id: string): string;
 /** The holder's name, safe to show in messages. */
 export declare function holderName(claim: NonNullable<UnitState['claim']>): string;
 /**

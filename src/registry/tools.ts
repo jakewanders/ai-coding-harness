@@ -2,7 +2,7 @@ import { z } from 'zod';
 import type { LoadedConfig } from '../config/load.js';
 import { envelope, renderResponse, type Envelope } from '../contracts/envelope.js';
 import { ScreenError } from '../store/screen.js';
-import { ackToken, safeText, type StartWarning } from '../team/check.js';
+import { ackToken, idText, type StartWarning } from '../team/check.js';
 import { ClaimRequiredError } from '../team/decide.js';
 import type { Actor } from '../team/identity.js';
 
@@ -58,28 +58,67 @@ export function askUserLines(warnings: StartWarning[]): string[] {
   return ['Ask the user before continuing:', ...warnings.map((w) => `- ${w.message}`)];
 }
 
+/** What a tool had already done when its record failed (R38). */
+export interface SideEffect {
+  /** What happened, for the reader. */
+  happened: string;
+  /** What repeating the call does now. Replaces "repeat the original call". */
+  retry: string;
+  /** Returned as `data.unrecorded`. */
+  data?: Record<string, unknown>;
+}
+
+class UnrecordedError extends Error {
+  constructor(
+    readonly reason: unknown,
+    readonly effect: SideEffect,
+  ) {
+    super(reason instanceof Error ? reason.message : String(reason));
+    this.name = 'UnrecordedError';
+  }
+}
+
+/**
+ * Record work that has already had its side effect. When `write` fails, dispatch answers as it would for that
+ * failure, and also says what happened, that it was not recorded, and what a repeat of the call would do.
+ */
+export function recordAfter<T>(effect: SideEffect, write: () => T): T {
+  try {
+    return write();
+  } catch (e) {
+    throw new UnrecordedError(e, effect);
+  }
+}
+
+const notRecorded = (effect: SideEffect): string[] => [`${effect.happened}\n\nThat was not recorded.`, ''];
+
 /**
  * The one response for a refused claim, wherever it happened: `needs_confirmation` with the warnings and their
- * token, or `claim_required` when the unit is free and only has to be claimed.
+ * token, or `claim_required` when the unit is free and only has to be claimed. After a side effect it says what
+ * happened instead of telling the caller to repeat the call.
  */
-export function claimRefused(e: ClaimRequiredError, tool: string, actionName: string): ToolResult {
-  const unit = safeText(e.id);
+export function claimRefused(e: ClaimRequiredError, tool: string, actionName: string, effect?: SideEffect): ToolResult {
+  const unit = idText(e.id);
   const call = `${tool} ${actionName}`;
+  const before = effect ? notRecorded(effect) : [];
+  const unrecorded = effect ? { unrecorded: effect.data ?? {} } : {};
+  const andRepeat = effect ? `. ${effect.retry}` : `, then repeat the original call (${call}).`;
+  const whyRepeat = effect ? `. ${effect.retry}` : `, then repeat ${call}`;
   if (e.warnings.length === 0) {
-    const text = `${unit} is not claimed. Call \`unit claim\` with id ${unit}, then repeat the original call (${call}).`;
-    const next = [{ tool: 'unit', action: 'claim', why: `claim ${unit}, then repeat ${call}` }];
-    return result(text, envelope(false, 'claim_required', { id: e.id, warnings: [] }, next));
+    const text = [...before, `${unit} is not claimed. Call \`unit claim\` with id ${unit}${andRepeat}`].join('\n');
+    const next = [{ tool: 'unit', action: 'claim', why: `claim ${unit}${whyRepeat}` }];
+    return result(text, envelope(false, 'claim_required', { id: e.id, warnings: [], ...unrecorded }, next));
   }
   const acknowledge = ackToken(e.id, e.warnings);
   const viaClaim = e.confirmBy === 'claim';
   const goAhead = viaClaim
-    ? `call \`unit claim\` with id ${unit} and acknowledge "${acknowledge}", then repeat the original call (${call})`
-    : `repeat ${call} with acknowledge "${acknowledge}"`;
-  const text = [...askUserLines(e.warnings), '', `Only if the user says to go ahead, ${goAhead}.`].join('\n');
+    ? `call \`unit claim\` with id ${unit} and acknowledge "${acknowledge}"${andRepeat}`
+    : `repeat ${call} with acknowledge "${acknowledge}".`;
+  const text = [...before, ...askUserLines(e.warnings), '', `Only if the user says to go ahead, ${goAhead}`].join('\n');
   const next = viaClaim
-    ? { tool: 'unit', action: 'claim', why: `ask the user first; if they agree, claim ${unit} with acknowledge "${acknowledge}", then repeat ${call}` }
+    ? { tool: 'unit', action: 'claim', why: `ask the user first; if they agree, claim ${unit} with acknowledge "${acknowledge}"${whyRepeat}` }
     : { tool, action: actionName, why: `ask the user first; if they agree, repeat ${call} with acknowledge "${acknowledge}"` };
-  return result(text, envelope(false, 'needs_confirmation', { id: e.id, warnings: e.warnings, acknowledge }, [next]));
+  return result(text, envelope(false, 'needs_confirmation', { id: e.id, warnings: e.warnings, acknowledge, ...unrecorded }, [next]));
 }
 
 /** `<description> Actions: a, b, c.` with the action list computed from the registry. */
@@ -132,10 +171,16 @@ export async function dispatch(t: ToolDef, input: Record<string, unknown>, ctx: 
   }
   try {
     return await def.handler(parsed.data, ctx);
-  } catch (e) {
-    if (e instanceof ClaimRequiredError) return claimRefused(e, t.name, name);
-    if (e instanceof ScreenError) return fail(`${t.name} ${name}: ${e.message}`, { screen: e.findings });
+  } catch (thrown) {
+    const effect = thrown instanceof UnrecordedError ? thrown.effect : undefined;
+    const e = thrown instanceof UnrecordedError ? thrown.reason : thrown;
+    if (e instanceof ClaimRequiredError) return claimRefused(e, t.name, name, effect);
+    const screened = e instanceof ScreenError;
     const message = e instanceof Error ? e.message : String(e);
-    return fail(`${t.name} ${name} failed: ${message}`);
+    const summary = screened ? `${t.name} ${name}: ${message}` : `${t.name} ${name} failed: ${message}`;
+    const data = screened ? { screen: e.findings } : null;
+    if (!effect) return fail(summary, data);
+    const text = [...notRecorded(effect), summary, '', effect.retry].join('\n');
+    return result(text, envelope(false, summary, { ...data, unrecorded: effect.data ?? {} }));
   }
 }

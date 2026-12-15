@@ -54,7 +54,8 @@ export declare function recordLedger(ctx: ToolContext, ns: string, ledgerId: str
 export declare function canWrite(ctx: ToolContext, unit: Pick<LoadedUnit, 'state'>): boolean;
 /**
  * The preflight every writing action runs BEFORE its side effects (files, git, commands). Throws
- * ClaimRequiredError, writes nothing. record decides again under the lock whatever this said.
+ * ClaimRequiredError, or the stale-edit refusal (R41), and writes nothing. record decides again under the lock
+ * whatever this said.
  */
 export declare function requireClaim(ctx: ToolContext, unit: LoadedUnit): void;
 export interface RecordOptions {
@@ -64,13 +65,18 @@ export interface RecordOptions {
      * who does not hold the claim (the owner's answer, a heartbeat): capturing docs always needs the claim.
      */
     captureDocs?: boolean;
+    /**
+     * True re-checks the claim even when the drafts are only notes: for a writer that had a side effect (R45). A bare
+     * note, like `digest history`, stays claim-free.
+     */
+    needsClaim?: boolean;
 }
 /**
  * Record events for a unit: capture changed shared docs from its working
  * directory, enforce the claim (§7.4), screen everything, append one commit,
  * and return the reloaded unit. The claim is judged under the write lock on the
  * state being appended to; a resuming session's claim.taken leads the commit.
- * Throws ClaimRequiredError, NotOwnerError or ScreenError (nothing written); a
+ * Throws ClaimRequiredError, NotOwnerError, ScreenError or the stale-edit refusal (nothing written); a
  * commit failure propagates and leaves the docs uncaptured.
  */
 export declare function record(ctx: ToolContext, unit: {
