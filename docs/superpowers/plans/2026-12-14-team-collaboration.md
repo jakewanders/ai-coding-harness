@@ -466,7 +466,7 @@ export function editTimeWarnings(unitId: string, actor: Actor, view: TeamView, n
 - Wrap-up `done` adds `claim.released {reason: 'done'}`.
 - Skill text: one standing rule saying that when a harness tool returns `needs_confirmation`, the agent shows the warnings to the user, waits for a decision, and repeats the call with `acknowledge` only if the user says to go ahead.
 
-- [ ] **Step 1: Write failing tests:**
+- [x] **Step 1: Write failing tests:**
   - `start claims the new unit`
   - `claim by a second actor returns needs_confirmation with warnings`
   - `claim with the token succeeds and records acknowledged codes`
@@ -475,10 +475,10 @@ export function editTimeWarnings(unitId: string, actor: Actor, view: TeamView, n
   - `answer from a non-owner is refused`
   - `wrap_up done releases the claim`
   - `duplicate start of the same id becomes a claim attempt`
-- [ ] **Step 2:** Run. Expected: FAIL.
-- [ ] **Step 3:** Implement. Then run `npm run gen:tools` to refresh `docs/tools.md`.
-- [ ] **Step 4:** Run `npm run typecheck && npm test`. Expected: PASS (including `test/contracts/skills.test.ts` and the vocabulary lint).
-- [ ] **Step 5:** Build, then commit: `feat(unit): claims, release, depend, check with warn-and-wait`.
+- [x] **Step 2:** Run. Expected: FAIL.
+- [x] **Step 3:** Implement. Then run `npm run gen:tools` to refresh `docs/tools.md`.
+- [x] **Step 4:** Run `npm run typecheck && npm test`. Expected: PASS (including `test/contracts/skills.test.ts` and the vocabulary lint).
+- [x] **Step 5:** Build, then commit: `feat(unit): claims, release, depend, check with warn-and-wait`.
 
 ---
 

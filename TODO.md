@@ -1,7 +1,33 @@
 # TODO
 
-Open items from the team collaboration work on `feat/team-collaboration`, as of 11:52 PM EST, Mon Dec 14, 2026.
+Open items from the team collaboration work on `feat/team-collaboration`.
 Nothing on this branch has been pushed.
+
+## Status, 3:10 AM EST, Tue Dec 15, 2026 (overnight run 6)
+
+Phase 2 is closed at `76ee45e`. Jake delegated every open decision; each one is a ruling (R54-R74) in the ledger with its reason and its cost if wrong.
+
+| Item | Fixed in | Ruling |
+|---|---|---|
+| Issue 1, secrets in remote URLs | `18653f6`, `305d4ce`, `a6b0b1a`, `849eace` | R54, R71 (unusual remotes, or a literal `%`, fall back to `local/<dir>`) |
+| Issue 2, typed config keys | `18653f6` | R55 |
+| Issue 3, recall for repos named Units | `18653f6`, `89fae37` | R56 |
+| Issue 4, invalid kits and the bad-YAML crash | `8be74f4` | R59 |
+| Issue 5, `.git` paths and foreign docs (5a, 5b), plus symlinked docs | `18653f6`, `305d4ce` | R57, R69 |
+| Issue 6, merge request shorthand | `86bb98b`, `df91c9e`, `76ee45e` | R60, R72, R74 |
+| EI1/EI2 table rows | `18653f6` | R58 (which rows were fixed, accepted or deferred) |
+| EI5, spec paragraph | `ef362c6` and later | R66 |
+| EI6, build report after `vcs commit` | `777c922`, `e8fc27a` | R61 |
+| Q1, `unit depend` waits on unfinished work | `01734d8` | R62 |
+| Q2, an agent approving its own token | Task 17 (pre-unit hook asks on any call that carries a token) | R65 |
+| Batch noise from `multiple_claims` | `4b4a1aa` | R63 |
+| Released inspect and screen units | `d74b58b` | R64, R70 |
+| Phase 2 closing review (events at any depth, test types, ssh user, other-repo PRs) | `09e1ace`..`76ee45e` | R72-R74 |
+
+Verified at `a6b0b1a` from a clean clone (1,178 tests, dist fresh), plus a two-person MCP run (9/9). `76ee45e` has 1,231 tests.
+
+Still open: EI4 (Jake's call, out of scope per R66). Also, check any store built from a credentialed remote, and rotate that credential if it leaked (none exists on this machine).
+The detailed sections below are the original investigation, kept for reference.
 
 - Plan: `docs/superpowers/plans/2026-12-14-team-collaboration.md`
 - Spec: `docs/superpowers/specs/2026-12-14-team-collaboration-design.md`
@@ -9,7 +35,7 @@ Nothing on this branch has been pushed.
 
 ## In progress
 
-### [ ] EH1. Finish phase 2: review and fix Task 13, commit, summarize
+### [x] EH1. Finish phase 2: review and fix Task 13, commit, summarize
 
 *Updated Dec 15, 2026, at `f18869e`.* The code is committed, no agents are running, and phase 2 is waiting for Jake's review. Phase 3 hasn't started.
 
@@ -56,7 +82,7 @@ Open questions for Jake:
 - Any of the rulings from this run to overturn (R37-R53, each in the ledger with its cost if wrong).
 - Which deferred minors to fix before phase 3. Recommended at least: git's background maintenance racing a rebase (Task 14), and the loser of a create race overwriting the winner's `source.md` (Task 15).
 
-### [ ] EI1. Fix Azure DevOps and sourcehut namespace URLs
+### [x] EI1. Fix Azure DevOps and sourcehut namespace URLs
 
 *Corrected Dec 15, 2026, by testing each claim at `f18869e` against `de0da7b`.* Committed in `41686d5` (ruling R50). The reported bug is fixed, but the commit caused or widened other bugs, so this stays open. Its independent review was stopped partway at Jake's request and gave no verdict.
 
@@ -86,11 +112,11 @@ The paragraph proposed in EI5 overstates this fix: "credentials and queries neve
 
 Left to do:
 
-- [ ] Fix issue 1, and the part of issue 2 this commit caused.
-- [ ] Fix or explicitly accept each row tracked here.
+- [x] Fix issue 1, and the part of issue 2 this commit caused.
+- [x] Fix or explicitly accept each row tracked here.
 - [ ] Jake reviews `41686d5` and those fixes, then close this.
 
-### [ ] EI2. Fix namespaces that differ only in URL letter case
+### [x] EI2. Fix namespaces that differ only in URL letter case
 
 *Corrected Dec 15, 2026, by testing each claim at `f18869e` against `de0da7b`.* Committed in `1bd5aa2` (ruling R51). The reported bug is fixed, but the commit broke recall for some repos, so this stays open. Its independent review was stopped partway at Jake's request and gave no verdict.
 
@@ -116,8 +142,8 @@ Accepted behavior changes:
 
 Left to do:
 
-- [ ] Fix issue 3, and issue 2 together with EI1.
-- [ ] Fix, defer or explicitly accept each row tracked here.
+- [x] Fix issue 3, and issue 2 together with EI1.
+- [x] Fix, defer or explicitly accept each row tracked here.
 - [ ] Jake reviews `1bd5aa2` and those fixes, then close this.
 
 ## To investigate
@@ -166,7 +192,7 @@ probe() {
 
 ### 1. Secrets in remote URLs reach store paths
 
-- [ ] Investigate and fix.
+- [x] Investigate and fix.
 
 **Problem.** The repo namespace is built from the `origin` URL, then used as a committed folder path and as `repo` in every event. With some URL shapes, the credential becomes part of that namespace. In a shared store every teammate gets it, and deleting the file later doesn't remove it from git history.
 
@@ -219,7 +245,7 @@ Nothing catches it later: `commitStream` in `src/store/unit-store.ts` screens ev
 
 ### 2. Config keys are silently ignored
 
-- [ ] Investigate and fix.
+- [x] Investigate and fix.
 
 **Problem.** Derived namespaces are decoded, made store-safe and lowercased. Namespaces a person types are only lowercased, so the two no longer match. Configured commands, base branch and capabilities are dropped, and `doctor` reports healthy. Gates and `exec` then use inferred values.
 
@@ -275,7 +301,7 @@ probe 'https://example.test/My%20Project/web' "
 
 ### 3. Case fix breaks recall for repos named Units
 
-- [ ] Investigate and fix.
+- [x] Investigate and fix.
 
 **Problem.** `recall search`, and the "Prior decisions" section of briefs that uses the same index, find no digests for a repo, owner, group or Azure project named `Units`. The digests are stored correctly. Only the index misses them.
 
@@ -315,8 +341,8 @@ done
 
 ### 4. System kits reports an invalid kit as missing
 
-- [ ] Fix the message (4a).
-- [ ] Fix the crash (4b).
+- [x] Fix the message (4a).
+- [x] Fix the crash (4b).
 
 **4a. Problem.** A kit that exists and fails validation is listed as "Missing … (not found on the kit search path)", which sends you looking for a path problem. `doctor` shows the real error.
 
@@ -361,8 +387,8 @@ probe https://github.com/acme/web.git "
 
 ### 5. Ledger creates folders in the store .git
 
-- [ ] Fix the write path (5a).
-- [ ] Fix the read path (5b).
+- [x] Fix the write path (5a).
+- [x] Fix the read path (5b).
 
 **5a. Problem.** `ledger add` accepts `.git`, `.git/hooks`, `.GIT` or `x/.git` as `repo`. It writes event files there, fails when git refuses the pathspec, deletes the files and leaves the folders behind.
 
@@ -414,7 +440,7 @@ probe https://github.com/acme/web.git "
 
 ### 6. GitLab merge request shorthand gets the wrong unit
 
-- [ ] Investigate and fix.
+- [x] Investigate and fix.
 
 Found by reading the `f18869e` diff, then reproduced and compared with `c06dec7`, the commit before it.
 
@@ -504,7 +530,7 @@ Done in `b02e5d5`, which also closed Task 4 step 3 in the plan. The wider dead-c
 
 The schema is strict, so deleting a key outright makes any config file that sets it fail that whole layer. Deprecate through `src/config/legacy.ts`.
 
-### [ ] EI5. Decide: add the namespace paragraph to the approved spec
+### [x] EI5. Decide: add the namespace paragraph to the approved spec
 
 The URL-fix agent wrote this for §7.2, directly before the **Replay** paragraph. It was held out of `41686d5` because the spec is already approved.
 
@@ -518,7 +544,7 @@ The URL-fix agent wrote this for §7.2, directly before the **Replay** paragraph
 
 Recommendation: add it, plus one sentence saying namespaces are lowercase (R51). The same text is a patch at `.superpowers/sdd/2026-12-14-team-collaboration/spec-namespace-paragraph.patch`.
 
-### [ ] EI6. Decide: fix the build subagent's report that fails after `vcs commit`
+### [x] EI6. Decide: fix the build subagent's report that fails after `vcs commit`
 
 `vcs commit` moves the unit from build to review, so the build subagent's closing `unit report` for build is refused ("is at review, not build"). Every conductor run hits this. It predates phase 2 (reproduced at `b20daf8`) and doesn't block phase 3.
 
