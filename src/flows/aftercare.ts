@@ -66,7 +66,7 @@ export const render: BriefRenderer = (ctx) => {
   }
   const tri = triage(pr.threads);
   const total = tri.fix_now.length + tri.new_ticket.length + tri.reply_only.length;
-  lines.push(`PR: ${pr.url}; ${total} open comment(s).`, '');
+  lines.push(`PR: ${safeText(pr.url, 500)}; ${total} open comment(s).`, '');
   const buckets: Array<[keyof Triage, string]> = [['fix_now', 'Fix now'], ['new_ticket', 'New ticket'], ['reply_only', 'Reply only']];
   for (const [key, title] of buckets) {
     lines.push(`## ${title}`, '', ...(tri[key].length ? tri[key].map((t) => `- ${t.id} (${t.author}): ${t.body}`) : ['- none']), '');

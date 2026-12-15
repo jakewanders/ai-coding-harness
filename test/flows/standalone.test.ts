@@ -74,17 +74,53 @@ describe('inspect (I2)', () => {
   it('the skill, as written, reports and ends with no claim', async () => {
     const ctx = makeWorld().as(ada);
     await follow(callsIn(skill('inspect'), values), ctx);
-    expect(stateOf(ctx, 'pr-7').reports!.inspect).toHaveLength(1);
-    await expectFree(ctx, 'pr-7');
+    expect(stateOf(ctx, 'inspect-pr-7').reports!.inspect).toHaveLength(1);
+    expect(loadUnit(ctx, 'pr-7')).toBeNull();
+    await expectFree(ctx, 'inspect-pr-7');
   });
 
-  it('the brief, as written, works for a unit that exists and is finished', async () => {
+  it('the brief, as written, works for an inspection unit that exists and is finished', async () => {
     const ctx = makeWorld().as(ada);
-    await ok(unitTool, { action: 'start', source: 'pr', ref: '#7' }, ctx);
-    await finished(ctx, 'pr-7');
-    await follow(callsIn(await brief(ctx, 'pr-7', 'inspect')), ctx);
-    expect(stateOf(ctx, 'pr-7')).toMatchObject({ stage: 'wrap_up', reports: { inspect: [{ stage: 'inspect', outcome: 'done' }] } });
-    await expectFree(ctx, 'pr-7');
+    const id = 'inspect-pr-7';
+    await ok(unitTool, { action: 'start', source: 'pr', ref: '#7', id }, ctx);
+    await finished(ctx, id);
+    await follow(callsIn(await brief(ctx, id, 'inspect')), ctx);
+    expect(stateOf(ctx, id)).toMatchObject({ stage: 'wrap_up', reports: { inspect: [{ stage: 'inspect', outcome: 'done' }] } });
+    await expectFree(ctx, id);
+  });
+
+  it('the brief with no unit starts an inspection unit', async () => {
+    const ctx = makeWorld().as(ada);
+    const calls = callsIn((await ok(unitTool, { action: 'brief', stage: 'inspect' }, ctx)).text, values);
+    await follow(calls, ctx);
+    expect(stateOf(ctx, 'inspect-pr-7').claim?.email).toBe(ada.email);
+  });
+
+  it.each([
+    ['a ticket with a recorded PR', { source: 'ticket', ref: 'CL-1' }, 'CL-1', true],
+    ['a ticket with no PR yet', { source: 'ticket', ref: 'CL-1' }, 'CL-1', false],
+    ['a unit started from the PR', { source: 'pr', ref: '#7' }, 'pr-7', false],
+  ] as const)('on %s at review the brief inspects a separate unit and leaves its verdict (R49)', async (_name, start, id, recorded) => {
+    const w = makeWorld();
+    const owner = w.as(ada);
+    await ok(unitTool, { action: 'start', ...start }, owner);
+    if (recorded) await ok(pullreqTool, { action: 'record', id, url: 'https://example.test/o/n/pull/7', base: 'main', head: id }, owner);
+    moveTo(owner, id, 'review');
+    await ok(unitTool, { action: 'report', id, stage: 'review', outcome: 'done', summary: 's', verdict: 'ship' }, owner);
+    const before = stateOf(owner, id);
+    expect(JSON.stringify(before.reviews)).toContain('ship');
+
+    const inspector = w.as(bob, 1);
+    const text = await brief(inspector, id, 'inspect');
+    const calls = callsIn(text, values);
+    expect(calls.map((c) => c.params.id)).toEqual(['inspect-pr-7', 'inspect-pr-7']);
+    expect(text).not.toContain(`evidence synthesize { "id": "${id}"`);
+    await follow(calls, inspector);
+    await follow(callsIn(await brief(inspector, 'inspect-pr-7', 'inspect')), inspector);
+
+    const after = stateOf(owner, id);
+    for (const key of ['reviews', 'evidence', 'reports', 'claim', 'stage', 'cycle'] as const) expect(after[key], key).toEqual(before[key]);
+    expect(stateOf(owner, 'inspect-pr-7').reports!.inspect).toHaveLength(1);
   });
 });
 

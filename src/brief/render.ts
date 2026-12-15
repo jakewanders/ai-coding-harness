@@ -9,10 +9,14 @@ import { own } from '../store/own.js';
 import { homeRelative } from '../store/paths.js';
 import type { UnitState } from '../store/state.js';
 import { readSource } from '../store/units.js';
+import { idText, safeText } from '../text/safe.js';
 import { buildRoleBlock, roleWiring } from './roles.js';
 
 export const STOP_BANNER = 'Stop after this stage and report to the user.';
 export const NO_UNIT = '(none)';
+const MAX_MODE_SHOWN = 100;
+const MAX_REF_SHOWN = 255;
+const MAX_REPO_SHOWN = 500;
 
 export interface HeaderInputs {
   state: UnitState | null;
@@ -30,12 +34,12 @@ export function buildHeader(h: HeaderInputs): BriefHeader {
   const capabilities = (own(h.config.config.repos, repo)?.capabilities ?? {}) as Record<string, unknown>;
   return {
     contract: BRIEF_CONTRACT,
-    unit: h.state?.id ?? NO_UNIT,
-    mode: h.state?.mode ?? 'thorough',
+    unit: h.state ? idText(h.state.id) : NO_UNIT,
+    mode: safeText(h.state?.mode ?? 'thorough', MAX_MODE_SHOWN),
     stage: h.stage,
-    repo,
+    repo: safeText(repo, MAX_REPO_SHOWN),
     worktree: h.state?.worktree ? homeRelative(h.state.worktree) : null,
-    base_branch: h.state?.base_branch ?? h.baseBranch ?? 'main',
+    base_branch: safeText(h.state?.base_branch ?? h.baseBranch ?? 'main', MAX_REF_SHOWN),
     root: h.root,
     roles: roleWiring(h.config.config),
     capabilities,
@@ -73,7 +77,7 @@ function sourceBlock(ctx: BriefContext): string[] {
 
 function modeOf(ctx: BriefContext): ModeDef {
   try {
-    return resolveMode(ctx.header.mode, ctx.config.config);
+    return resolveMode(ctx.state?.mode ?? ctx.header.mode, ctx.config.config); // the header's is cleaned and capped
   } catch (e) {
     if (e instanceof UnknownModeError) return resolveMode('thorough', ctx.config.config);
     throw e;

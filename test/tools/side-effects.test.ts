@@ -186,6 +186,72 @@ describe('vcs commit', () => {
   }, 60_000);
 });
 
+describe('a commit can always be recorded (R48)', () => {
+  const KEY = `api_key=${'abcd1234'.repeat(3)}`;
+  const WITHHELD = /withheld/;
+
+  function files(worktree: string, ...names: string[]): void {
+    for (const name of names) {
+      fs.mkdirSync(path.dirname(path.join(worktree, name)), { recursive: true });
+      fs.writeFileSync(path.join(worktree, name), name);
+    }
+  }
+  const triggers: Array<[string, (w: World, worktree: string) => void, Record<string, unknown>]> = [
+    ['file names that trip the screen only side by side', (_w, worktree) => files(worktree, 'src/auth-token.ts', 'src/validate-request.ts'),
+      { message: 'CL-1: work', files: ['src/auth-token.ts', 'work.txt'] }],
+    ['a message a hook changed into one that trips', (w) => {
+      const hook = path.join(w.repo, '.git', 'hooks', 'commit-msg');
+      fs.mkdirSync(path.dirname(hook), { recursive: true });
+      fs.writeFileSync(hook, `#!/bin/sh\ncase "$(cat "$1")" in *work*) printf '\\n%s\\n' '${KEY}' >> "$1";; esac\n`, { mode: 0o755 });
+    }, { message: expect.stringMatching(WITHHELD), files: ['work.txt'] }],
+  ];
+
+  for (const [name, trigger, recorded] of triggers) {
+    it(`${name}: the commit records, and so does a later one`, async () => {
+      const { w, worktree } = await readyToCommit();
+      trigger(w, worktree);
+      await ok(vcsTool, commit, w.as(ada, 2));
+      const first = runGit(['rev-parse', 'HEAD'], worktree);
+      files(worktree, 'later.md');
+      await ok(vcsTool, { ...commit, message: 'CL-1: later' }, w.as(ada, 3));
+      const state = stateOf(w.as(ada), 'CL-1');
+      expect(state.commits).toEqual([
+        expect.objectContaining({ sha: first, ...recorded }),
+        expect.objectContaining({ sha: runGit(['rev-parse', 'HEAD'], worktree), message: 'CL-1: later', files: ['later.md'] }),
+      ]);
+      expect(state.stage).toBe('review');
+      expect(JSON.stringify(w.events('CL-1'))).not.toContain(KEY);
+    }, 60_000);
+
+    it.each(['a retry', 'a later unrelated commit'])(`${name}: left pending, %s records it`, async (by) => {
+      const { w, worktree } = await readyToCommit();
+      trigger(w, worktree);
+      const plan = path.join(unitDirFor(w.as(ada), 'CL-1'), 'plan.md');
+      fs.writeFileSync(plan, '-----BEGIN RSA PRIVATE KEY-----\n'); // what keeps the first record from landing
+      expect((await dispatch(vcsTool, commit, w.as(ada, 2))).envelope.ok).toBe(false);
+      fs.rmSync(plan);
+      const first = runGit(['rev-parse', 'HEAD'], worktree);
+      const later = by !== 'a retry';
+      if (later) files(worktree, 'later.md');
+      await ok(vcsTool, later ? { ...commit, message: 'CL-1: later' } : commit, w.as(ada, 3));
+      const { commits } = stateOf(w.as(ada), 'CL-1');
+      expect(commits[0]).toEqual(expect.objectContaining({ sha: first, ...recorded }));
+      expect(commits).toHaveLength(later ? 2 : 1);
+      expect(JSON.stringify(w.events('CL-1'))).not.toContain(KEY);
+    }, 60_000);
+  }
+
+  it('a branch name that trips is left out, and the commit still records', async () => {
+    const { w, worktree } = await readyToCommit();
+    runGit(['checkout', '-q', '-b', `fix/${KEY}`], worktree);
+    await ok(vcsTool, commit, w.as(ada, 2));
+    const state = stateOf(w.as(ada), 'CL-1');
+    expect(state.commits).toHaveLength(1);
+    expect(state.branch).toBe('CL-1');
+    expect(JSON.stringify(w.events('CL-1'))).not.toContain(KEY);
+  }, 60_000);
+});
+
 describe('exec run', () => {
   it('a refused record still returns the output, exit and log, and says a repeat runs it again', async () => {
     const w = makeWorld();
@@ -283,6 +349,39 @@ describe('writers that record only a note', () => {
     const ctx = await losesClaimAfterPreflight(w);
     expectUnrecorded(await dispatch(vcsTool, { action: 'cleanup', id: 'CL-1' }, ctx), /removed worktree/i);
     expect(stateOf(w.as(ada), 'CL-1').history!.join('\n')).not.toContain('cleanup');
+  }, 60_000);
+
+  it('vcs cleanup retried after a refusal clears the branch it deleted', async () => {
+    const w = makeWorld(undefined, { under: home() });
+    await startUnit(w.as(ada));
+    await ok(vcsTool, { action: 'worktree', id: 'CL-1' }, w.as(ada));
+    confirmationOf(await dispatch(vcsTool, { action: 'cleanup', id: 'CL-1' }, await losesClaimAfterPreflight(w)));
+    expect(runGit(['branch', '--list', 'CL-1'], w.repo)).toBe('');
+    expect(stateOf(w.as(ada), 'CL-1').branch).toBe('CL-1');
+    await takeOver(w.as(ada, 3));
+    const retry = await ok(vcsTool, { action: 'cleanup', id: 'CL-1' }, w.as(ada, 3));
+    expect(retry.envelope.data).toMatchObject({ branch_deleted: true });
+    expect(stateOf(w.as(ada), 'CL-1').branch).toBeNull();
+  }, 60_000);
+
+  it('vcs cleanup keeps a branch that only exists on another machine', async () => {
+    const w = makeWorld();
+    await startUnit(w.as(ada));
+    w.inject('CL-1', 'field.set', { field: 'branch', value: 'CL-1-elsewhere' }, ada);
+    await ok(vcsTool, { action: 'cleanup', id: 'CL-1' }, w.as(ada, 1));
+    expect(stateOf(w.as(ada), 'CL-1').branch).toBe('CL-1-elsewhere');
+  });
+
+  it('vcs cleanup keeps a deleted branch that someone went on to commit to elsewhere', async () => {
+    const w = makeWorld(undefined, { under: home() });
+    await startUnit(w.as(ada));
+    await ok(vcsTool, { action: 'worktree', id: 'CL-1' }, w.as(ada));
+    confirmationOf(await dispatch(vcsTool, { action: 'cleanup', id: 'CL-1' }, await losesClaimAfterPreflight(w)));
+    const at = new Date(T0 + 150_000).toISOString();
+    w.inject('CL-1', 'commit.recorded', { commit: { sha: 'f'.repeat(40), message: 'theirs', at, cycle: 0 } }, bob);
+    await takeOver(w.as(ada, 3));
+    await ok(vcsTool, { action: 'cleanup', id: 'CL-1' }, w.as(ada, 3));
+    expect(stateOf(w.as(ada), 'CL-1').branch).toBe('CL-1');
   }, 60_000);
 
   it('vcs cleanup with nothing to do is still re-checked', async () => {

@@ -81,13 +81,26 @@ export function screenOutgoing(items: ScreenItem[]): ScreenResult {
 export const MAX_COMMIT_FILES = 200;
 
 /**
- * The repo paths that are safe to store: any name that would fail the outgoing
- * screen (a credential-shaped or email-shaped name) is left out rather than
- * failing the write, because git has already made the commit. Capped at MAX_COMMIT_FILES.
+ * The repo paths that are safe to store as the array they are stored in: any name that would fail the outgoing
+ * screen, alone (a credential-shaped or email-shaped name) or next to the one kept before it (rule C), is left out
+ * rather than failing the write, because git has already made the commit. Capped at MAX_COMMIT_FILES.
  */
 export function screenedPaths(paths: string[]): string[] {
-  const kept = paths.filter((p) => p.length > 0 && p.length <= 500 && screenOutgoing([{ where: 'file', text: p, kind: 'data' }]).ok);
-  return kept.slice(0, MAX_COMMIT_FILES);
+  const kept: string[] = [];
+  for (const p of paths) {
+    if (kept.length === MAX_COMMIT_FILES) break;
+    if (p.length > 0 && p.length <= 500 && screenOutgoing(dataItems('file', [...kept.slice(-1), p])).ok) kept.push(p);
+  }
+  return kept;
+}
+
+/**
+ * Whether record would store this event data: credentials screened as written, then everything as redacted.
+ * For a value git already made, which is withheld rather than failing the write (R48).
+ */
+export function isStorable(data: unknown): boolean {
+  if (!screenOutgoing(dataItems('event', data).map((it) => ({ ...it, kind: 'doc' as const }))).ok) return false;
+  return screenOutgoing(dataItems('event', redactValue(data))).ok;
 }
 
 /** Lowercased name segments: split on `_ - .`, whitespace and camelCase; leading dashes dropped. */

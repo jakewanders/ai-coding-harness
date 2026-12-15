@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { registerRenderer } from '../registry/stages.js';
+import { safeText } from '../text/safe.js';
 import { groupThreads, renderReplies } from '../text/replies.js';
 import { FLOW_CLAIM, FLOW_FINISH, claimCall, finishCalls } from './_shared.js';
 const DISPATCHED = 'When dispatched by a conductor, skip the claim and the release: the conductor keeps the claim.';
@@ -15,7 +16,7 @@ export const render = (ctx) => {
         return lines.join('\n');
     }
     const open = pr.threads.filter((t) => !t.resolved);
-    lines.push(`PR: ${pr.url} (${pr.head} → ${pr.base}); ${pr.threads.length} thread(s), ${open.length} open.`, '');
+    lines.push(`PR: ${safeText(pr.url, 500)} (${safeText(pr.head, 255)} → ${safeText(pr.base, 255)}); ${pr.threads.length} thread(s), ${open.length} open.`, '');
     if (!open.length) {
         lines.push('No open threads. Refresh them with `pullreq threads` if the host shows new ones.', ...claimAndFinish);
         return lines.join('\n');

@@ -17,12 +17,13 @@ import { own } from '../store/own.js';
 import { homeRelative } from '../store/paths.js';
 import type { CommitRecord } from '../store/state.js';
 import { loadUnit, note, record, requireClaim, type LoadedUnit } from '../store/units.js';
-import { ScreenError, dataItems, screenOutgoing, screenedPaths } from '../store/screen.js';
+import { ScreenError, dataItems, isStorable, screenOutgoing, screenedPaths } from '../store/screen.js';
 import { readSharedDoc } from '../store/workdir.js';
 import { safeText } from '../team/check.js';
 
 const MAX_BRANCH_SHOWN = 255;
 const MAX_GIT_ERROR = 1000;
+const WITHHELD = '(message withheld: the team store screen refused it)';
 
 /** A branch name for a response: it can be one a teammate's event wrote. */
 const shownBranch = (name: string): string => safeText(name, MAX_BRANCH_SHOWN);
@@ -69,6 +70,17 @@ function isUnitWorktree(root: string, dir: string, branch: string): boolean {
 /** Commits this tool made whose record has not succeeded yet. Machine-local; never enters the store. */
 const pendingFile = (unit: LoadedUnit): string => path.join(unit.dir, '.pending-commit');
 
+/** The branch cleanup deleted before its record succeeded. Machine-local; never enters the store. */
+const deletedFile = (unit: LoadedUnit): string => path.join(unit.dir, '.deleted-branch');
+
+/** What identifies that deletion: a commit recorded since means the branch went on living on another machine. */
+const deletion = (unit: LoadedUnit, branch: string): string => `${unit.state.commits.length} ${branch}`;
+
+function deletedHere(unit: LoadedUnit, branch: string): boolean {
+  const file = deletedFile(unit);
+  return fs.existsSync(file) && fs.readFileSync(file, 'utf8') === deletion(unit, branch);
+}
+
 /**
  * The unrecorded commits a retry may record: the marker's, and only while the newest is HEAD. Any other commit
  * is never adopted.
@@ -86,18 +98,23 @@ function recordCommits(ctx: ToolContext, unit: LoadedUnit, dir: string, shas: st
   const branch = currentBranch(dir);
   const shown = branch === null ? null : shownBranch(branch);
   const at = ctx.now().toISOString();
+  const moved = unit.state.stage === 'build';
+  const history = (sha: string, message: string): EventDraft =>
+    note(`commit ${sha.slice(0, 7)}: ${message}${moved && sha === shas.at(-1) ? ' (-> review)' : ''}`);
+  // Git already made these, so what the store would refuse is left out: a refusal would block every later commit.
   const commits = shas.map((sha): CommitRecord => {
     const changed = git(['diff-tree', '--no-commit-id', '--name-only', '-r', '--root', '-z', sha], dir);
     const files = screenedPaths(changed.ok ? changed.stdout.split('\0').filter(Boolean) : []);
-    return { sha, message: git(['log', '-1', '--no-show-signature', '--format=%B', sha], dir).stdout, at, cycle: unit.state.cycle, files };
+    const said = git(['log', '-1', '--no-show-signature', '--format=%B', sha], dir).stdout;
+    const message = isStorable({ message: said }) && isStorable(history(sha, said).data) ? said : WITHHELD;
+    return { sha, message, at, cycle: unit.state.cycle, files };
   });
   const { sha, message } = commits.at(-1)!;
   const short = sha.slice(0, 7);
-  const moved = unit.state.stage === 'build';
   const drafts: EventDraft[] = commits.map((commit) => ({ type: 'commit.recorded', data: { commit } }));
-  if (branch && branch !== unit.state.branch) drafts.push(setBranch(branch));
+  if (branch && branch !== unit.state.branch && isStorable(setBranch(branch).data)) drafts.push(setBranch(branch));
   if (moved) drafts.push({ type: 'stage.advanced', data: { to: 'review' } });
-  for (const c of commits) drafts.push(note(`commit ${c.sha.slice(0, 7)}: ${c.message}${moved && c.sha === sha ? ' (-> review)' : ''}`));
+  for (const c of commits) drafts.push(history(c.sha, c.message));
   const effect = {
     happened: `Committed ${short} on ${shown ?? '(detached)'}.`,
     retry: 'Repeating vcs commit records that commit instead of committing again.',
@@ -326,6 +343,7 @@ export const vcsTool = defineTool({
             } else if (isMerged(root, branch, into)) {
               const d = deleteBranch(root, branch, true);
               branchDeleted = d.ok;
+              if (d.ok) fs.writeFileSync(deletedFile(unit), deletion(unit, branch));
               notes.push(d.ok ? `deleted merged branch ${branch}` : `could not delete ${branch}: ${d.error}`);
               // git's error text can name local paths; keep it out of the store.
               shared.push(d.ok ? notes.at(-1)! : `could not delete ${branch}`);
@@ -333,10 +351,15 @@ export const vcsTool = defineTool({
               notes.push(`branch ${branch} is not merged into ${into}; kept`);
               shared.push(notes.at(-1)!);
             }
+          } else if (branch && deletedHere(unit, branch)) {
+            branchDeleted = true; // by this action, before its record was refused
+            notes.push(`deleted merged branch ${branch}`);
+            shared.push(notes.at(-1)!);
           }
           const recordCleanup = (): void => {
             record(ctx, unit, [...(branchDeleted ? [setBranch(null)] : []), note(`cleanup: ${shared.join('; ') || 'nothing to do'}`)], { needsClaim: true });
             writeLocal(unit.dir, { worktree: null }, ctx.env);
+            fs.rmSync(deletedFile(unit), { force: true });
           };
           if (worktreeRemoved || branchDeleted) {
             const effect = {

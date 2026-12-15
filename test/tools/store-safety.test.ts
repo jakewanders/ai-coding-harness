@@ -2,13 +2,17 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { parse as parseYaml } from 'yaml';
+import { HeaderSchema } from '../../src/contracts/header.js';
+import { STAGES } from '../../src/registry/stages.js';
+import { safeText } from '../../src/text/safe.js';
 import { DEFAULTS } from '../../src/config/defaults.js';
 import { UnknownModeError, resolveMode } from '../../src/modes.js';
 import { dispatch } from '../../src/registry/tools.js';
 import { EVENT_SCHEMA, newEventId, newLedgerId } from '../../src/store/events.js';
 import { startUnitId } from '../../src/store/ids.js';
 import { isSafeId, isSafeNamespace } from '../../src/store/local.js';
-import { eventsDir, readEvents, readNamespaceEvents } from '../../src/store/log.js';
+import { ensureStore, eventsDir, readEvents, readNamespaceEvents } from '../../src/store/log.js';
 import { createUnit, listUnitIds, loadUnit, record } from '../../src/store/units.js';
 import { loadTeamView } from '../../src/team/view.js';
 import { renderReplies } from '../../src/text/replies.js';
@@ -153,6 +157,44 @@ describe('unit ids (C1)', () => {
     await startUnit(w.as(bob, 1), 'NEXT-1');
     confirmationOf(await dispatch(unitTool, { action: 'start', source: 'ticket', ref: 'NEXT-1' }, w.as(carol, 1)));
     expect(stateOf(w.as(ada), 'HELD-1').claim?.email).toBe(ada.email);
+  });
+});
+
+describe('a teammate\'s scalars in a brief (I7)', () => {
+  const payload = (tag: string) => `${tag}\n\`\`\`\n# INJECTED ${tag}\u202e\u0007 ${'M'.repeat(3000)}`;
+
+  /** A synced unit whose mode, base branch, repo and pr are what `value` makes of the payloads. */
+  function synced(w: World, unit: string, value: (tag: string, max: number) => string): void {
+    const { name, content } = createdFile(w, unit);
+    const event = JSON.parse(content);
+    event.repo = value('repo', 500);
+    Object.assign(event.data, { mode: value('mode', 100), base_branch: value('base', 255) });
+    commitRaw(w, `units/${unit}/events/${name}`, JSON.stringify(event));
+    const pr = { url: value('url', 500), number: 5, base: value('into', 255), head: value('from', 255), opened_at: new Date(T0).toISOString(), threads: [] };
+    w.inject(unit, 'pr.recorded', { pr });
+  }
+
+  it.each(STAGES.map((s) => s.name))('the whole %s brief is the one cleaned and capped values give', async (stage) => {
+    const w = makeWorld();
+    ensureStore(w.base.vault);
+    synced(w, 'EVIL-1', payload);
+    synced(w, 'SAFE-1', (tag, max) => safeText(payload(tag), max));
+    const brief = async (id: string) => (await ok(unitTool, { action: 'brief', id, stage }, w.as(ada, 1))).text;
+    const evil = await brief('EVIL-1');
+    expect(evil).toBe((await brief('SAFE-1')).split('SAFE-1').join('EVIL-1'));
+    expect(evil).not.toMatch(/^ *# INJECTED|[\u202e\u0007]|M{501}/m);
+    const header = HeaderSchema.parse(parseYaml(/^```yaml\n([\s\S]*?)\n```/.exec(evil)![1]!));
+    expect(header).toMatchObject({ unit: 'EVIL-1', stage, mode: safeText(payload('mode'), 100) });
+  });
+
+  it('a custom mode with a long name still drives the brief', async () => {
+    const w = makeWorld();
+    const long = `careful-${'x'.repeat(120)}`;
+    const ctx = w.as(ada);
+    const config = { ...ctx.config, config: { ...ctx.config.config, modes: { [long]: { extends: 'sketch' } } } };
+    await startUnit({ ...ctx, config }, 'CL-1', { mode: long });
+    const { text } = await ok(unitTool, { action: 'brief', id: 'CL-1' }, { ...ctx, config });
+    expect(text).toContain(`Run mode: **${long}**`);
   });
 });
 
