@@ -341,6 +341,59 @@ describe('vcs worktree and branch', () => {
   }, 60_000);
 });
 
+describe('creating the branch again under the same name is recorded (R53)', () => {
+  it.each([
+    ['branch', undefined],
+    ['worktree', undefined],
+    ['worktree', 'branch'],
+  ])('vcs %s (isolation %s) records it, also on a retry after a refusal, and a plain repeat records nothing', async (action, isolation) => {
+    const w = makeWorld({ 'README.md': 'x\n' }, { under: home() });
+    const config = { ...w.base.config, config: { ...w.base.config.config, repos: { [w.ns]: { capabilities: isolation ? { isolation: 'branch' as const } : {} } } } };
+    const call = { action, id: 'CL-1' };
+    const as = (min: number): ToolContext => ({ ...w.as(ada, min), config });
+    const sets = () => w.events('CL-1').filter((e) => e.type === 'field.set').length;
+    const forget = () => {
+      if (action === 'worktree' && !isolation) runGit(['worktree', 'remove', '--force', loadUnit(as(1), 'CL-1')!.state.worktree!], w.repo);
+      else runGit(['checkout', '-q', 'main'], w.repo);
+      runGit(['branch', '-D', 'CL-1'], w.repo);
+    };
+    await startUnit(as(0));
+    await ok(vcsTool, call, as(0));
+    expect(sets()).toBe(1);
+
+    forget(); // the recorded name stays, and nothing on this machine has it
+    await ok(vcsTool, call, as(1));
+    expect(sets()).toBe(2);
+    const head = w.head();
+    await ok(vcsTool, call, as(1));
+    expect(w.head()).toBe(head);
+
+    forget();
+    gitHook(w, 'post-checkout');
+    arm(w);
+    expectUnrecorded(await dispatch(vcsTool, call, as(2)), /branch CL-1/i);
+    expect(sets()).toBe(2);
+    await takeOver(as(3));
+    await ok(vcsTool, call, as(3)); // creates nothing now, and still has that creation to record
+    expect(sets()).toBe(3);
+    const recorded = w.head();
+    await ok(vcsTool, call, as(3));
+    expect(w.head()).toBe(recorded);
+  }, 120_000);
+
+  it('checking out a branch that was already here, in place, is adopting it', async () => {
+    const w = makeWorld({ 'README.md': 'x\n' }, { under: home() });
+    const config = { ...w.base.config, config: { ...w.base.config.config, repos: { [w.ns]: { capabilities: { isolation: 'branch' as const } } } } };
+    const ctx = { ...w.as(ada), config };
+    await startUnit(ctx);
+    await ok(vcsTool, { action: 'worktree', id: 'CL-1' }, ctx);
+    runGit(['checkout', '-q', 'main'], w.repo);
+    const head = w.head();
+    await ok(vcsTool, { action: 'worktree', id: 'CL-1' }, ctx);
+    expect(w.head()).not.toBe(head);
+  }, 60_000);
+});
+
 describe('writers that record only a note', () => {
   it('vcs cleanup is re-checked and says what it removed', async () => {
     const { w, worktree } = await readyToCommit();
@@ -385,8 +438,10 @@ describe('writers that record only a note', () => {
   }, 60_000);
 
   it.each([
-    ['vcs worktree set the branch again on the other clone', true, 'CL-1'],
-    ['nobody touched the branch', false, null],
+    ['vcs worktree set the branch again on the other clone', { action: 'worktree' }, 'CL-1'],
+    ['vcs branch created the branch again on the other clone', { action: 'branch' }, 'CL-1'],
+    ['vcs worktree created the branch in place on the other clone', { action: 'worktree', isolation: 'branch' }, 'CL-1'],
+    ['nobody touched the branch', null, null],
   ] as const)('a cleanup retry across two clones, where %s', async (_name, bobWorks, branch) => {
     const origin = makeRepo({ 'README.md': 'x\n' }, { under: home() });
     /** One machine: its own checkout, store clone and working directories. */
@@ -424,11 +479,16 @@ describe('writers that record only a note', () => {
     confirmationOf(await dispatch(vcsTool, { action: 'cleanup', id: 'CL-1' }, cleaning));
     expect(runGit(['branch', '--list', 'CL-1'], a.repo)).toBe('');
 
-    if (bobWorks) await ok(vcsTool, { action: 'worktree', id: 'CL-1' }, b.as(bob, 3));
+    if (bobWorks) {
+      const ctx = b.as(bob, 3);
+      const repos = 'isolation' in bobWorks ? { 'example.test/acme/web': { capabilities: { isolation: 'branch' as const } } } : {};
+      const config = { ...ctx.config, config: { ...ctx.config.config, repos } };
+      await ok(vcsTool, { action: bobWorks.action, id: 'CL-1' }, { ...ctx, config });
+    }
     sync(b, a);
     await takeOver(a.as(ada, 4));
     const retry = await ok(vcsTool, { action: 'cleanup', id: 'CL-1' }, a.as(ada, 4));
-    expect(retry.envelope.data).toMatchObject({ branch_deleted: !bobWorks });
+    expect(retry.envelope.data).toMatchObject({ branch_deleted: bobWorks === null });
     expect(stateOf(a.as(ada, 5), 'CL-1').branch).toBe(branch);
     if (bobWorks) expect(runGit(['branch', '--list', 'CL-1'], b.repo)).toContain('CL-1');
   }, 120_000);

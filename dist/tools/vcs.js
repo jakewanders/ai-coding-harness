@@ -74,9 +74,14 @@ function deletion(vault, unit, branch) {
     const uses = events.filter((e) => e.type === 'commit.recorded' || (e.type === 'field.set' && e.data.field === 'branch'));
     return `${uses.length} ${branch}`;
 }
-function deletedHere(unit, mark) {
-    const file = deletedFile(unit);
-    return fs.existsSync(file) && fs.readFileSync(file, 'utf8') === mark;
+/**
+ * The branch this machine created or adopted and has not recorded yet (R53): the name can be the recorded one
+ * already, so the state can't tell a retry after a refusal from a plain repeat. Machine-local; never enters the store.
+ */
+const madeFile = (unit) => path.join(unit.dir, '.made-branch');
+/** Whether a machine-local marker says exactly this. */
+function marked(file, value) {
+    return fs.existsSync(file) && fs.readFileSync(file, 'utf8') === value;
 }
 /**
  * The unrecorded commits a retry may record: the marker's, and only while the newest is HEAD. Any other commit
@@ -188,13 +193,18 @@ export const vcsTool = defineTool({
                 const r = createOrCheckoutBranch(dir, name, startPoint(dir, unit.state.base_branch));
                 if (!r.ok)
                     return fail(`vcs branch: ${gitError(r.error)}`);
-                if (unit.state.branch !== name) {
+                if (r.created)
+                    fs.writeFileSync(madeFile(unit), name);
+                if (unit.state.branch !== name || marked(madeFile(unit), name)) {
                     const effect = {
                         happened: `${r.created ? 'Created and checked out' : 'Checked out'} branch ${shownBranch(name)}.`,
                         retry: 'Repeating vcs branch with the same title checks out that branch and records it.',
                         data: { branch: shownBranch(name), created: r.created },
                     };
-                    recordAfter(effect, () => record(ctx, unit, [setBranch(name), note(`branch ${r.created ? 'created' : 'checked out'}: ${name}`)]));
+                    recordAfter(effect, () => {
+                        record(ctx, unit, [setBranch(name), note(`branch ${r.created ? 'created' : 'checked out'}: ${name}`)]);
+                        fs.rmSync(madeFile(unit), { force: true });
+                    });
                 }
                 const shown = shownBranch(name);
                 return result(`${r.created ? 'Created' : 'Checked out'} branch ${shown}.`, envelope(true, `branch ${shown}`, { id: unit.id, branch: shown, created: r.created }));
@@ -209,25 +219,32 @@ export const vcsTool = defineTool({
                 const branch = unitBranchName(unit, input.title);
                 const base = startPoint(root, unit.state.base_branch);
                 if (isolation === 'branch') {
+                    const wasOn = currentBranch(root);
                     const r = createOrCheckoutBranch(root, branch, base);
                     if (!r.ok)
                         return fail(`vcs worktree: ${gitError(r.error)}`);
+                    if (r.created || wasOn !== branch)
+                        fs.writeFileSync(madeFile(unit), branch);
+                    const changed = unit.state.branch !== branch || unit.state.worktree !== null || marked(madeFile(unit), branch);
                     const effect = {
                         happened: `${r.created ? 'Created and checked out' : 'Checked out'} branch ${shownBranch(branch)} in place.`,
                         retry: 'Repeating vcs worktree with the same title checks out that branch and records it.',
                         data: { branch: shownBranch(branch), worktree: null, created: r.created },
                     };
-                    recordAfter(effect, () => {
-                        record(ctx, unit, [setBranch(branch), note(`branch isolation: ${branch} in place`)]);
-                        writeLocal(unit.dir, { worktree: null }, ctx.env);
-                    });
+                    if (changed) {
+                        recordAfter(effect, () => {
+                            record(ctx, unit, [setBranch(branch), note(`branch isolation: ${branch} in place`)]);
+                            writeLocal(unit.dir, { worktree: null }, ctx.env);
+                            fs.rmSync(madeFile(unit), { force: true });
+                        });
+                    }
                     const shown = shownBranch(branch);
                     return result(`Branch ${shown} ${r.created ? 'created' : 'checked out'} in place (isolation: branch).`, envelope(true, `branch ${shown} in place`, { id: unit.id, isolation, worktree: null, branch: shown, created: r.created }));
                 }
                 const dir = unit.state.worktree ?? worktreePathFor(root, unit.id);
                 const present = fs.existsSync(dir) && git(['rev-parse', '--is-inside-work-tree'], dir).ok;
                 if (present) {
-                    if (unit.state.worktree && unit.state.branch) {
+                    if (unit.state.worktree && unit.state.branch && !marked(madeFile(unit), branch)) {
                         return result(`Worktree already present at ${homeRelative(dir)}.`, envelope(true, 'worktree present', { id: unit.id, isolation, worktree: dir, branch: shownBranch(branch), created: false }));
                     }
                     // An unrecorded one is left from a refused record. Only exactly what this action would have made is recorded.
@@ -240,6 +257,7 @@ export const vcsTool = defineTool({
                     if (!r.ok)
                         return fail(`vcs worktree: ${gitError(r.error)}`);
                 }
+                fs.writeFileSync(madeFile(unit), branch);
                 const effect = {
                     happened: `The worktree at ${homeRelative(dir)} is on branch ${shownBranch(branch)}.`,
                     retry: 'Repeating vcs worktree with the same title records that worktree instead of creating another.',
@@ -250,6 +268,7 @@ export const vcsTool = defineTool({
                     // and only once the record succeeded, so a refused write leaves local.json as it was.
                     record(ctx, unit, [setBranch(branch), note(`worktree ${present ? 'recorded' : 'created'} on ${branch}`)]);
                     writeLocal(unit.dir, { worktree: dir }, ctx.env);
+                    fs.rmSync(madeFile(unit), { force: true });
                 });
                 if (present)
                     return result(`Recorded the existing worktree at ${homeRelative(dir)} on branch ${shownBranch(branch)}.`, envelope(true, `worktree ${homeRelative(dir)}`, { id: unit.id, isolation, worktree: dir, branch: shownBranch(branch), created: false }));
@@ -359,7 +378,7 @@ export const vcsTool = defineTool({
                         shared.push(notes.at(-1));
                     }
                 }
-                else if (branch && deletedHere(unit, mark)) {
+                else if (branch && marked(deletedFile(unit), mark)) {
                     branchDeleted = true; // by this action, before its record was refused
                     notes.push(`deleted merged branch ${branch}`);
                     shared.push(notes.at(-1));

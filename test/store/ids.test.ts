@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { branchNameFor, slugify, syntheticId, unitFromBranch } from '../../src/store/ids.js';
+import { branchNameFor, slugify, startUnitId, syntheticId, unitFromBranch } from '../../src/store/ids.js';
 
 describe('syntheticId', () => {
   it('is local- plus 8 hex, stable for equal text, different for different text', () => {
@@ -8,6 +8,29 @@ describe('syntheticId', () => {
     expect(syntheticId('fix the login redirect')).toBe(a);
     expect(syntheticId('fix the logout redirect')).not.toBe(a);
     expect(syntheticId('')).toMatch(/^local-[0-9a-f]{8}$/);
+  });
+});
+
+describe('startUnitId for a pr', () => {
+  it.each([
+    ['https://example.test/o/n/pull/7#issuecomment-987654', 'pr-7'],
+    ['https://example.test/o/n/pull/7/files', 'pr-7'],
+    ['https://example.test/o/p/_git/n/pullrequest/7?discussionId=55', 'pr-7'],
+    ['https://example.test/o/n/-/merge_requests/7#note_987654', 'pr-7'],
+    ['https://example.test/o/n/pull/7 ', 'pr-7'],
+    [' #7 ', 'pr-7'],
+    ['PR #7', 'pr-7'],
+  ])('%j gives %s', (ref, id) => {
+    expect(startUnitId({ source: 'pr', ref })).toBe(id);
+  });
+
+  it.each([
+    'https://example.test/o/n/issues/3?next=/pull/9',
+    'https://example.test/o/n/tree/v2#L120',
+    'feature/retry-2',
+  ])('%j has no number in its path, so it gets a synthetic id', (ref) => {
+    expect(startUnitId({ source: 'pr', ref })).toBe(syntheticId(ref));
+    expect(startUnitId({ source: 'pr', ref, text: 'the change' })).toBe(syntheticId('the change'));
   });
 });
 

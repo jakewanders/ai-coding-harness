@@ -1,5 +1,6 @@
 import { registerRenderer, type BriefRenderer } from '../registry/stages.js';
 import { REVIEW_COLUMNS } from '../review/columns.js';
+import { pullNumber } from '../store/ids.js';
 import type { UnitState } from '../store/state.js';
 import { safeText } from '../text/safe.js';
 import { FLOW_CLAIM, FLOW_FINISH, claimCall, finishCalls } from './_shared.js';
@@ -7,15 +8,6 @@ import { FLOW_CLAIM, FLOW_FINISH, claimCall, finishCalls } from './_shared.js';
 /** A unit started for inspection. Any other does its own work, and a synthesis would replace its verdict (R49). */
 const INSPECTION_ID = /^inspect-pr-\d+$/;
 const PR_REF = '<pr url or #number>';
-/** The pull's segment in a url path, on the usual code hosts. */
-const PULL_PATH = /\/(?:pull|pulls|pull-requests|pullrequest|merge_requests)\/(\d{1,20})(?:\/|$)/i;
-/** A ref that is only a number: `7`, `#7`, `PR #7`, `owner/repo#7`. */
-const PULL_SHORT = /^(?:(?:pr[ -]?)?#?|[\w.-]+\/[\w.-]+#)(\d{1,20})$/i;
-
-/** The pull number a ref names. A query or fragment never does: it can hold a comment's id or a line. */
-function pullNumber(ref: string): string | undefined {
-  return PULL_SHORT.exec(ref)?.[1] ?? PULL_PATH.exec(ref.split(/[?#]/)[0]!)?.[1];
-}
 
 function startCalls(ref = PR_REF, number = '<number>'): string[] {
   const id = `inspect-pr-${number}`;

@@ -1,4 +1,6 @@
 import type { SourceKind } from './state.js';
+/** The pull number a ref names. A query or fragment never does: it can hold a comment's id or a line. */
+export declare function pullNumber(ref: string): string | undefined;
 /** `local-` plus the first 8 hex of sha256 over the source text; stable for equal text. */
 export declare function syntheticId(sourceText: string): string;
 /**

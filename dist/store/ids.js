@@ -1,5 +1,14 @@
 import { createHash } from 'node:crypto';
 const TRACKER_TOKEN = /(?<![A-Z0-9])[A-Z][A-Z0-9]+-\d+(?![0-9])/g;
+/** The pull's segment in a url path, on the usual code hosts. */
+const PULL_PATH = /\/(?:pull|pulls|pull-requests|pullrequest|merge_requests)\/(\d{1,20})(?:\/|$)/i;
+/** A ref that is only a number: `7`, `#7`, `PR #7`, `owner/repo#7`. */
+const PULL_SHORT = /^(?:(?:pr[ -]?)?#?|[\w.-]+\/[\w.-]+#)(\d{1,20})$/i;
+/** The pull number a ref names. A query or fragment never does: it can hold a comment's id or a line. */
+export function pullNumber(ref) {
+    const named = ref.trim();
+    return PULL_SHORT.exec(named)?.[1] ?? PULL_PATH.exec(named.split(/[?#]/)[0])?.[1];
+}
 /** `local-` plus the first 8 hex of sha256 over the source text; stable for equal text. */
 export function syntheticId(sourceText) {
     return `local-${createHash('sha256').update(sourceText, 'utf8').digest('hex').slice(0, 8)}`;
@@ -15,7 +24,7 @@ export function startUnitId(input) {
         return id;
     if (source === 'ticket')
         return ref?.trim() ? ref : null;
-    const prNumber = source === 'pr' && ref ? /(\d+)\s*$/.exec(ref.trim())?.[1] : undefined;
+    const prNumber = source === 'pr' && ref ? pullNumber(ref) : undefined;
     if (prNumber)
         return `pr-${prNumber}`;
     const content = text?.trim() ? text : ref?.trim() ? ref : null;
