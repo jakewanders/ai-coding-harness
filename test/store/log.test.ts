@@ -441,13 +441,13 @@ describe('committed paths are data (C1)', () => {
     expect(readNamespaceEvents(root, NS).get('LINK-1')?.events).toEqual([]);
   });
 
-  it('a file nested under events/ reads the same through both readers', () => {
+  it('a file nested under events/ is read by neither reader (R72)', () => {
     const root = makeTmpDir('log-t');
     ensureStore(root);
     const nested = ev(a, new Date(t), 'U-1');
     commitRaw(root, `${NS}/units/U-1/events/more/${nested.id}.json`, JSON.stringify(nested));
-    expect(readEvents(root, eventsDir(root, NS, 'U-1')).events).toEqual([nested]);
-    expectEqualReads(root, ['U-1']);
+    expect(readEvents(root, eventsDir(root, NS, 'U-1'))).toEqual({ events: [], skipped: [] });
+    expect(readNamespaceEvents(root, NS).has('U-1')).toBe(false);
   });
 
   it('a directory name is never a pathspec pattern', () => {

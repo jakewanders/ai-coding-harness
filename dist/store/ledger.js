@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { newLedgerId } from './events.js';
 import { isSafeId, isSafeNamespace } from './local.js';
-import { ledgerEventsDir, readEvents } from './log.js';
+import { ledgerEventsDir, readEvents, readLedgerEvents } from './log.js';
 import { replayLedger } from './replay.js';
 import { recordLedger } from './unit-store.js';
 /** `<root>/<ns>/ledger` */
@@ -32,7 +32,7 @@ export function readLedger(root, ns) {
         .filter((e) => e.isDirectory() && isSafeId(e.name))
         .map((e) => e.name);
     // One history walk over the whole ledger; events are grouped by the entry they name.
-    const { events } = readEvents(root, dir);
+    const { events } = readLedgerEvents(root, ns);
     const entries = ids.map((id) => replayEntry(events, ns, id)).filter((e) => e !== null);
     entries.sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
     return { schema: 1, entries };

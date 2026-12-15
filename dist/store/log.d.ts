@@ -5,6 +5,14 @@ export declare function ensureStore(root: string): void;
 export declare function eventsDir(root: string, ns: string, unit: string): string;
 /** `<root>/<ns>/ledger/<entry>/events` */
 export declare function ledgerEventsDir(root: string, ns: string, entry: string): string;
+/**
+ * The namespace whose `units/` or `ledger/` folder `ns` would sit inside, when that folder holds streams in the
+ * store: `<a>/units/<b>/...` under an `<a>/units` with a unit in it. Writing there would put files inside another repo's streams.
+ */
+export declare function enclosingNamespace(root: string, ns: string): {
+    ns: string;
+    folder: string;
+} | null;
 /** Commits a batch while the write lock is held. */
 export type Append = (events: HarnessEvent[], docs?: Array<{
     rel: string;
@@ -36,6 +44,11 @@ export declare function readEvents(root: string, dir: string): ReadResult;
  * event files are absent from the map.
  */
 export declare function readNamespaceEvents(root: string, ns: string): Map<string, ReadResult>;
+/**
+ * Every ledger event of one namespace, `<ns>/ledger/<id>/events/<file>.json` and nothing at another depth, in git
+ * history order, with a single `git log` and a single `git cat-file`.
+ */
+export declare function readLedgerEvents(root: string, ns: string): ReadResult;
 /** The current commit of the store, or null when there are none. */
 export declare function storeHead(root: string): string | null;
 export {};

@@ -61,6 +61,32 @@ function eventRel(ev: HarnessEvent): string {
   return path.join(ev.repo, 'units', ev.unit, 'events', `${ev.id}.json`);
 }
 
+/**
+ * The namespace whose `units/` or `ledger/` folder `ns` would sit inside, when that folder holds streams in the
+ * store: `<a>/units/<b>/...` under an `<a>/units` with a unit in it. Writing there would put files inside another repo's streams.
+ */
+export function enclosingNamespace(root: string, ns: string): { ns: string; folder: string } | null {
+  const segments = ns.split('/');
+  // A strict prefix, then `units` or `ledger`, then at least one more segment of ns.
+  for (let i = 1; i < segments.length - 1; i++) {
+    const folder = segments[i]!;
+    if (folder !== 'units' && folder !== 'ledger') continue;
+    const outer = segments.slice(0, i).join('/');
+    if (holdsStreams(path.join(root, outer, folder))) return { ns: outer, folder };
+  }
+  return null;
+}
+
+/** Whether `dir` is a `units/` or `ledger/` folder: some folder in it has an `events` folder. */
+function holdsStreams(dir: string): boolean {
+  try {
+    return fs.readdirSync(dir, { withFileTypes: true })
+      .some((e) => e.isDirectory() && fs.lstatSync(path.join(dir, e.name, 'events'), { throwIfNoEntry: false })?.isDirectory());
+  } catch {
+    return false; // not there: nothing to collide with
+  }
+}
+
 /** Commits a batch while the write lock is held. */
 export type Append = (events: HarnessEvent[], docs?: Array<{ rel: string; content: string }>, message?: string) => void;
 
@@ -80,6 +106,10 @@ function commitBatch(
   message?: string,
 ): void {
   if (events.length === 0) return;
+  for (const ns of new Set(events.map((e) => e.repo))) {
+    const host = enclosingNamespace(root, ns);
+    if (host) throw new Error(`repo namespace "${ns}" lies inside the ${host.folder} folder of ${host.ns}; name another repo`);
+  }
   const first = events[0]!;
   const rels = [...events.map(eventRel), ...docs.map((d) => d.rel)];
   const contents = [...events.map((e) => JSON.stringify(e, null, 2) + '\n'), ...docs.map((d) => d.content)];
@@ -262,7 +292,9 @@ const relOf = (root: string, dir: string): string =>
  * ignored. Invalid files go to `skipped`. Throws if git log fails.
  */
 export function readEvents(root: string, dir: string): ReadResult {
-  const items = listLogItems(root, relOf(root, dir), () => true);
+  // Only files directly in the folder: anything deeper is not a layout path (closing review I2).
+  const prefix = relOf(root, dir).replace(/\/+$/, '') + '/';
+  const items = listLogItems(root, prefix.slice(0, -1), (f) => !f.slice(prefix.length).includes('/'));
   if (items === null) return { events: [], skipped: [] };
   return decodeItems(items, items.length ? readBlobs(root, items.map((it) => it.blob)) : []);
 }
@@ -276,7 +308,8 @@ export function readEvents(root: string, dir: string): ReadResult {
 export function readNamespaceEvents(root: string, ns: string): Map<string, ReadResult> {
   const out = new Map<string, ReadResult>();
   const base = `${ns.replace(/\/+$/, '')}/units/`;
-  const unitOf = (file: string): string | null => /^([^/]+)\/events\//.exec(file.slice(base.length))?.[1] ?? null;
+  // Exactly `<ns>/units/<id>/events/<file>.json`: a file at any other depth belongs to no unit (closing review I2).
+  const unitOf = (file: string): string | null => /^([^/]+)\/events\/[^/]+$/.exec(file.slice(base.length))?.[1] ?? null;
   const items = listLogItems(root, base.slice(0, -1), (f) => unitOf(f) !== null);
   if (!items || items.length === 0) return out;
   const blobs = readBlobs(root, items.map((it) => it.blob));
@@ -290,6 +323,17 @@ export function readNamespaceEvents(root: string, ns: string): Map<string, ReadR
   });
   for (const [unit, g] of groups) out.set(unit, decodeItems(g.items, g.blobs));
   return out;
+}
+
+/**
+ * Every ledger event of one namespace, `<ns>/ledger/<id>/events/<file>.json` and nothing at another depth, in git
+ * history order, with a single `git log` and a single `git cat-file`.
+ */
+export function readLedgerEvents(root: string, ns: string): ReadResult {
+  const base = `${ns.replace(/\/+$/, '')}/ledger/`;
+  const items = listLogItems(root, base.slice(0, -1), (f) => /^[^/]+\/events\/[^/]+$/.test(f.slice(base.length)));
+  if (items === null) return { events: [], skipped: [] };
+  return decodeItems(items, items.length ? readBlobs(root, items.map((it) => it.blob)) : []);
 }
 
 /** The current commit of the store, or null when there are none. */

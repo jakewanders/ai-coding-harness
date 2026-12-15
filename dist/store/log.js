@@ -60,6 +60,33 @@ function eventRel(ev) {
     return path.join(ev.repo, 'units', ev.unit, 'events', `${ev.id}.json`);
 }
 /**
+ * The namespace whose `units/` or `ledger/` folder `ns` would sit inside, when that folder holds streams in the
+ * store: `<a>/units/<b>/...` under an `<a>/units` with a unit in it. Writing there would put files inside another repo's streams.
+ */
+export function enclosingNamespace(root, ns) {
+    const segments = ns.split('/');
+    // A strict prefix, then `units` or `ledger`, then at least one more segment of ns.
+    for (let i = 1; i < segments.length - 1; i++) {
+        const folder = segments[i];
+        if (folder !== 'units' && folder !== 'ledger')
+            continue;
+        const outer = segments.slice(0, i).join('/');
+        if (holdsStreams(path.join(root, outer, folder)))
+            return { ns: outer, folder };
+    }
+    return null;
+}
+/** Whether `dir` is a `units/` or `ledger/` folder: some folder in it has an `events` folder. */
+function holdsStreams(dir) {
+    try {
+        return fs.readdirSync(dir, { withFileTypes: true })
+            .some((e) => e.isDirectory() && fs.lstatSync(path.join(dir, e.name, 'events'), { throwIfNoEntry: false })?.isDirectory());
+    }
+    catch {
+        return false; // not there: nothing to collide with
+    }
+}
+/**
  * Run `fn` holding the store write lock. What `fn` reads from the store is still true when it calls `append`, so
  * any decision a commit depends on (who holds a claim, whether a unit exists) belongs inside `fn`. Not reentrant.
  */
@@ -70,6 +97,11 @@ export function withWriteLock(root, fn) {
 function commitBatch(root, events, docs = [], message) {
     if (events.length === 0)
         return;
+    for (const ns of new Set(events.map((e) => e.repo))) {
+        const host = enclosingNamespace(root, ns);
+        if (host)
+            throw new Error(`repo namespace "${ns}" lies inside the ${host.folder} folder of ${host.ns}; name another repo`);
+    }
     const first = events[0];
     const rels = [...events.map(eventRel), ...docs.map((d) => d.rel)];
     const contents = [...events.map((e) => JSON.stringify(e, null, 2) + '\n'), ...docs.map((d) => d.content)];
@@ -259,7 +291,9 @@ const relOf = (root, dir) => (path.isAbsolute(dir) ? path.relative(root, dir) : 
  * ignored. Invalid files go to `skipped`. Throws if git log fails.
  */
 export function readEvents(root, dir) {
-    const items = listLogItems(root, relOf(root, dir), () => true);
+    // Only files directly in the folder: anything deeper is not a layout path (closing review I2).
+    const prefix = relOf(root, dir).replace(/\/+$/, '') + '/';
+    const items = listLogItems(root, prefix.slice(0, -1), (f) => !f.slice(prefix.length).includes('/'));
     if (items === null)
         return { events: [], skipped: [] };
     return decodeItems(items, items.length ? readBlobs(root, items.map((it) => it.blob)) : []);
@@ -273,7 +307,8 @@ export function readEvents(root, dir) {
 export function readNamespaceEvents(root, ns) {
     const out = new Map();
     const base = `${ns.replace(/\/+$/, '')}/units/`;
-    const unitOf = (file) => /^([^/]+)\/events\//.exec(file.slice(base.length))?.[1] ?? null;
+    // Exactly `<ns>/units/<id>/events/<file>.json`: a file at any other depth belongs to no unit (closing review I2).
+    const unitOf = (file) => /^([^/]+)\/events\/[^/]+$/.exec(file.slice(base.length))?.[1] ?? null;
     const items = listLogItems(root, base.slice(0, -1), (f) => unitOf(f) !== null);
     if (!items || items.length === 0)
         return out;
@@ -289,6 +324,17 @@ export function readNamespaceEvents(root, ns) {
     for (const [unit, g] of groups)
         out.set(unit, decodeItems(g.items, g.blobs));
     return out;
+}
+/**
+ * Every ledger event of one namespace, `<ns>/ledger/<id>/events/<file>.json` and nothing at another depth, in git
+ * history order, with a single `git log` and a single `git cat-file`.
+ */
+export function readLedgerEvents(root, ns) {
+    const base = `${ns.replace(/\/+$/, '')}/ledger/`;
+    const items = listLogItems(root, base.slice(0, -1), (f) => /^[^/]+\/events\/[^/]+$/.test(f.slice(base.length)));
+    if (items === null)
+        return { events: [], skipped: [] };
+    return decodeItems(items, items.length ? readBlobs(root, items.map((it) => it.blob)) : []);
 }
 /** The current commit of the store, or null when there are none. */
 export function storeHead(root) {
