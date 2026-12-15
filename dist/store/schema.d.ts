@@ -210,6 +210,7 @@ export declare const UnitStateSchema: z.ZodObject<{
         }>>;
         artifacts: z.ZodRecord<z.ZodString, z.ZodString>;
         at: z.ZodString;
+        answered: z.ZodOptional<z.ZodArray<z.ZodString>>;
     }, z.core.$strip>>>>;
     reviews: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodEnum<{
         needs_attention: "needs_attention";

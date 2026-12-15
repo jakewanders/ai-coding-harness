@@ -1,0 +1,34 @@
+import { own } from '../store/own.js';
+// Which questions are open (R39, R44). Free of runtime imports from the registry: replay and the store's claim
+// checks read it too.
+/** The standalone flows that report beside the core stages, whatever stage the unit is at. */
+export const REPORT_FLOWS = ['inspect', 'screen', 'aftercare', 'respond'];
+/** A report's questions still unanswered. Answers count only when recorded after that report. */
+export function unanswered(report) {
+    if (report?.outcome !== 'blocked')
+        return [];
+    const answered = new Set(report.answered ?? []);
+    return report.questions.filter((q) => !answered.has(q));
+}
+/** The report whose questions count for `stage`: a flow's latest, or a core stage's latest in the current cycle. */
+function latestReport(state, stage) {
+    const reports = own(state.reports, stage) ?? [];
+    return REPORT_FLOWS.includes(stage) ? reports.at(-1) : reports.filter((r) => r.cycle === state.cycle).at(-1);
+}
+/** The questions waiting on the owner: the current stage's, and each flow's. */
+export function openQuestions(state, stages = [state.stage, ...REPORT_FLOWS]) {
+    return stages.flatMap((stage) => unanswered(latestReport(state, stage)));
+}
+/** The reports with `answers` marked on the open questions they answer. */
+export function markAnswered(state, answers) {
+    let reports = state.reports;
+    for (const stage of [state.stage, ...REPORT_FLOWS]) {
+        const latest = latestReport(state, stage);
+        const now = unanswered(latest).filter((q) => Object.hasOwn(answers, q));
+        if (!latest || !now.length)
+            continue;
+        const marked = { ...latest, answered: [...(latest.answered ?? []), ...now] };
+        reports = { ...reports, [stage]: own(reports, stage).map((r) => (r === latest ? marked : r)) };
+    }
+    return reports;
+}

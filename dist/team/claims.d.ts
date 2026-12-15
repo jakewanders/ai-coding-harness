@@ -18,5 +18,7 @@ export declare function claimIdleMinutes(state: UnitState, now: Date, agentOnly?
 export type ClaimRelation = 'none' | 'mine' | 'mine_resume' | 'mine_parallel' | 'other_active' | 'other_stale';
 /** How the actor relates to the unit's claim (§7.4a). */
 export declare function claimRelation(state: UnitState, actor: Actor, now: Date, staleMinutes: number): ClaimRelation;
+/** Reached wrap_up and reported it done (§7.4). */
+export declare function isDone(state: UnitState): boolean;
 /** The derived board status, first match wins (§7.4). */
 export declare function deriveStatus(state: UnitState, others: Map<string, UnitState>, now: Date, staleMinutes: number): UnitStatus;

@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { OVERLAP_THRESHOLD, jaccard } from '../conductor/cluster.js';
+import { openQuestions } from '../conductor/questions.js';
 import { UNSAFE_CHARS } from '../store/local.js';
 import { claimIdleMinutes, claimRelation, deriveStatus, isStale } from './claims.js';
 const MAX_TEXT = 60;
@@ -146,10 +147,6 @@ function multipleClaimsWarning(id, actor, view, now, staleMinutes) {
             units: held,
         }];
 }
-function openQuestions(state) {
-    const latest = (state.reports?.[state.stage] ?? []).at(-1);
-    return Math.max(1, latest?.outcome === 'blocked' ? latest.questions.length : 1);
-}
 function waitingOnYouWarning(actor, view, now, staleMinutes) {
     const waiting = [];
     for (const [otherId, other] of view.units) {
@@ -157,7 +154,7 @@ function waitingOnYouWarning(actor, view, now, staleMinutes) {
             continue;
         if (deriveStatus(other, view.units, now, staleMinutes) === 'done')
             continue;
-        waiting.push({ id: safeText(otherId), n: openQuestions(other) });
+        waiting.push({ id: safeText(otherId), n: Math.max(1, openQuestions(other).length) });
     }
     if (waiting.length === 0)
         return [];

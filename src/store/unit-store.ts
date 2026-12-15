@@ -353,14 +353,15 @@ export type ClaimOutcome = 'created' | 'claimed' | 'resumed' | 'held';
  * Claim a unit, or create and claim it when `create` is given and it does not exist. The check, the takeover
  * target and the exists check are all evaluated under the write lock, so of several racing callers exactly one
  * takes the claim. Throws ClaimRequiredError (nothing written) while there are warnings `acknowledge` does not match.
+ * `admitExisting` sees an existing unit's state under the lock, before any decision; throwing there writes nothing.
  */
 export function claimUnit(
   ctx: ToolContext,
   unit: { id: string; ns: string },
-  opts: { acknowledge?: string; create?: NewUnit } = {},
+  opts: { acknowledge?: string; create?: NewUnit; admitExisting?: (state: UnitState) => void } = {},
 ): { unit: LoadedUnit; outcome: ClaimOutcome } {
   const { id, ns } = unit;
-  const { acknowledge, create } = opts;
+  const { acknowledge, create, admitExisting } = opts;
   if (!isSafeId(id)) throw invalidId(id);
   if (create) ensureStore(ctx.vault);
   const outcome = underLock(ctx, (w): ClaimOutcome => {
@@ -368,6 +369,7 @@ export function claimUnit(
     if (view.unreadable?.has(id)) throw unreadableUnit(id);
     const exists = view.units.has(id);
     if (!exists && !create) throw new Error(`unit "${id}" not found in ${ns}`);
+    if (exists) admitExisting?.(view.units.get(id)!);
     const decision = decideClaim(id, w.actor, view, w.at, staleMinutesOf(ctx.config.config), acknowledge);
     if (decision.kind === 'confirm') throw new ClaimRequiredError(id, decision.warnings, 'acknowledge');
     if (decision.kind === 'held') return 'held';

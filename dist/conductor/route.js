@@ -1,5 +1,6 @@
 import { nextStageFor } from '../registry/stages.js';
 import { MAX_BUILD_FAILURES, MAX_OTHER_FAILURES, MAX_REVIEW_CYCLES } from './limits.js';
+import { unanswered } from './questions.js';
 export { MAX_BUILD_FAILURES, MAX_OTHER_FAILURES, MAX_REVIEW_CYCLES };
 function reportsFor(state, stage) {
     return (state.reports?.[stage] ?? []).filter((r) => r.cycle === state.cycle);
@@ -7,7 +8,8 @@ function reportsFor(state, stage) {
 /**
  * Decide what the conductor does next from the unit's reports for the
  * current stage and cycle. Pure: never mutates the state. A review verdict
- * other than ship sends the unit back to build (retry) while cycle < 4.
+ * other than ship sends the unit back to build (retry) while cycle < 4. A blocked
+ * report whose questions are all answered dispatches the same stage again (R44).
  */
 export function routeNext(state, mode, browserUi = false) {
     const stage = state.stage;
@@ -17,7 +19,10 @@ export function routeNext(state, mode, browserUi = false) {
     if (!latest)
         return { next: stage, decision: 'proceed', questions: [] };
     if (latest.outcome === 'blocked') {
-        return { next: stage, decision: 'blocked', questions: latest.questions.length ? latest.questions : [`${stage} reported blocked: ${latest.summary}`] };
+        if (!latest.questions.length)
+            return { next: stage, decision: 'blocked', questions: [`${stage} reported blocked: ${latest.summary}`] };
+        const open = unanswered(latest);
+        return { next: stage, decision: open.length ? 'blocked' : 'proceed', questions: open };
     }
     if (latest.outcome === 'failed') {
         const failures = reports.filter((r) => r.outcome === 'failed').length;

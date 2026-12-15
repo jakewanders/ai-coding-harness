@@ -1,6 +1,7 @@
 import { statusHint } from '../config/tickets.js';
 import { registerRenderer } from '../registry/stages.js';
 import { SCREEN_SLOTS } from '../review/consensus.js';
+import { FLOW_CLAIM, FLOW_FINISH, claimCall, finishCalls } from './_shared.js';
 export const render = (ctx) => {
     const id = ctx.state?.id ?? '<id>';
     const hint = ctx.state ? statusHint(ctx.state.id, 'define', ctx.config.config) : null;
@@ -8,6 +9,12 @@ export const render = (ctx) => {
         '# screen',
         '',
         `Ticket validity triage for ${id}: decide whether this ticket is valid to work on before anyone scopes it.`,
+        '',
+        FLOW_CLAIM,
+        '',
+        '```harness',
+        claimCall(id),
+        '```',
         '',
         '## Four structured calls',
         '',
@@ -32,7 +39,15 @@ export const render = (ctx) => {
         '',
         hint ? `Suggested status hint for a valid ticket: "${hint}" (from the ticket rule for define). Apply it only through the tracker role and only with the user's approval.` : 'No status hint is configured for this ticket at the define boundary; report the verdict without proposing a status change.',
         '',
+        '## Finish',
+        '',
         `Finish with \`unit report\` for stage screen carrying the consensus verdict in the summary; do not advance the unit.`,
+        FLOW_FINISH,
+        'When the user goes straight on to build it, skip the release and keep the claim for the conductor.',
+        '',
+        '```harness',
+        ...finishCalls(id, 'screen', '<consensus verdict and dissent>'),
+        '```',
     ];
     return lines.join('\n');
 };

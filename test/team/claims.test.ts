@@ -223,6 +223,14 @@ describe('every routeNext blocked branch (R22)', () => {
       expect(status(s)).toBe(questions ? 'waiting_on_human' : 'blocked');
     });
   }
+  it('an answered blocked report is neither blocked nor waiting, at any stage or cycle (R44)', () => {
+    const answered = { questions: ['Which?'], answered: ['Which?'], verdict: 'not_ready' as const };
+    for (const [stage, cycle] of [['build', 0], ['review', 0], ['review', MAX_REVIEW_CYCLES]] as const) {
+      const s = withReports(stage, [rep(stage, 'blocked', answered, cycle)], { cycle, awaiting_answer: false, reviews: { [cycle]: 'not_ready' } });
+      expect(routeNext(s, mode, false)).toMatchObject({ decision: 'proceed', next: stage });
+      expect(status(s)).toBe('ready');
+    }
+  });
   it('review verdict in the report is read like routeNext (ship, no reviews map)', () => {
     const s = withReports('review', [rep('review', 'done', { verdict: 'ship' })]);
     expect(routeNext(s, mode, false).decision).not.toBe('blocked');

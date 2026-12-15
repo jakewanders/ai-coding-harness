@@ -69,7 +69,8 @@ export function claimRelation(state: UnitState, actor: Actor, now: Date, staleMi
   return isStale(state, now, staleMinutes) ? 'other_stale' : 'other_active';
 }
 
-function isDone(state: UnitState): boolean {
+/** Reached wrap_up and reported it done (§7.4). */
+export function isDone(state: UnitState): boolean {
   return state.stage === 'wrap_up' && state.reports?.wrap_up?.at(-1)?.outcome === 'done';
 }
 
@@ -77,7 +78,8 @@ function isDone(state: UnitState): boolean {
 function stuck(state: UnitState): boolean {
   const current = (state.reports?.[state.stage] ?? []).filter((r) => r.cycle === state.cycle);
   const latest = current.at(-1);
-  if (latest?.outcome === 'blocked' && latest.questions.length === 0) return true;
+  // With questions it waits on the owner (awaiting_answer), and once they are answered routeNext proceeds (R44).
+  if (latest?.outcome === 'blocked') return latest.questions.length === 0;
   if (latest?.outcome === 'failed') {
     const failures = current.filter((r) => r.outcome === 'failed').length;
     const cap = state.stage === 'build' ? MAX_BUILD_FAILURES : MAX_OTHER_FAILURES;

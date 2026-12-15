@@ -6,7 +6,8 @@ export declare function isTrackerId(s: string): boolean;
 export declare function syntheticId(sourceText: string): string;
 /**
  * The id `unit start` gives a unit: the explicit id, else the ticket key, `pr-<number>`, or a synthetic id from the
- * source text (or ref). Null for a ticket with neither id nor ref. Anything predicting start must use this.
+ * source text (or ref). Null when there is nothing to derive one from: no id, and for a ticket no ref, for anything
+ * else neither text nor ref (blank counts as none). Anything predicting start must use this.
  */
 export declare function startUnitId(input: {
     source: SourceKind;

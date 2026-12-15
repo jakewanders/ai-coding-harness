@@ -1,3 +1,4 @@
+import { REPORT_FLOWS, markAnswered, openQuestions } from '../conductor/questions.js';
 import { EVENT_DATA_SCHEMAS, EVENT_TYPES, EVENT_SCHEMA } from './events.js';
 import { own } from './own.js';
 import { createState } from './state.js';
@@ -58,12 +59,17 @@ function step(state, ev) {
             return state.claim && byHolder(state.claim, ev) ? { ...state, claim: null } : state;
         case 'activity':
             return state;
-        case 'stage.advanced':
-            return { ...applyTransition(state, data(ev).to, ev.at).state, awaiting_answer: false };
+        case 'stage.advanced': {
+            const next = applyTransition(state, data(ev).to, ev.at).state;
+            return { ...next, awaiting_answer: openQuestions(next).length > 0 };
+        }
         case 'report.recorded': {
             const { report } = data(ev);
             const reports = { ...(state.reports ?? {}), [report.stage]: [...(own(state.reports, report.stage) ?? []), report] };
-            const next = { ...state, reports, awaiting_answer: report.outcome === 'blocked' && report.questions.length > 0 };
+            const next = { ...state, reports };
+            // A flow's report stands beside the core stages (R39); a report for some other stage waits on nobody.
+            const beside = report.stage === state.stage || REPORT_FLOWS.includes(report.stage);
+            next.awaiting_answer = openQuestions(next, beside ? undefined : REPORT_FLOWS).length > 0;
             if (report.verdict && report.stage === 'review')
                 next.reviews = { ...(state.reviews ?? {}), [report.cycle]: report.verdict };
             return next;
@@ -84,8 +90,14 @@ function step(state, ev) {
             if (!state.pr)
                 return 'no pr recorded';
             return { ...state, pr: { ...state.pr, threads: data(ev).threads } };
-        case 'answers.recorded':
-            return { ...state, answers: { ...state.answers, ...data(ev).answers }, awaiting_answer: false };
+        case 'answers.recorded': {
+            const { answers } = data(ev);
+            const next = { ...state, answers: { ...state.answers, ...answers } };
+            const reports = markAnswered(state, answers);
+            if (reports)
+                next.reports = reports;
+            return { ...next, awaiting_answer: openQuestions(next).length > 0 };
+        }
         case 'depends.set':
             return { ...state, depends: [...data(ev).on] };
         case 'doc.written': {

@@ -89,7 +89,7 @@ export const UnitStateSchema = z.object({
     challenge_passed: z.boolean(),
     created_at: iso,
     updated_at: iso,
-    reports: z.record(z.string(), z.array(ReportSchema)).optional(),
+    reports: z.record(z.string(), z.array(ReportSchema.extend({ answered: z.array(z.string()).optional() }))).optional(),
     reviews: z.record(z.string(), z.enum(REVIEW_VERDICTS)).optional(),
     bot: z
         .object({ round: z.number().int().nonnegative(), status: z.string(), threads: z.array(ThreadSchema) })

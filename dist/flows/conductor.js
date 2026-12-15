@@ -45,13 +45,13 @@ export const render = (ctx) => {
         '',
         '## Checkpoint rules',
         '',
-        '- Blocked questions go to the user verbatim; persist their answers with `unit answer` before routing again.',
+        '- Blocked questions go to the user verbatim; persist their answers with `unit answer`, keyed by each question\'s exact text, before routing again. Once all are answered, route returns proceed at the same stage: dispatch it again and pass the answers along.',
         '- A commit failure is retried by the engine at most twice, then it becomes a checkpoint for the user.',
         '- Check every report against the standing rules (scope, cross-check, remote refs, no posting without approval, confirmation); re-dispatch the stage on a breach.',
         '- When a call of yours or of a subagent returns `needs_confirmation`, show the warnings to the user and wait. Only if they say to go ahead, repeat the call with `acknowledge` (`unit start`, `unit claim`, `unit advance`), or pass it to `unit claim` and then repeat the call or dispatch. On `claim_required`, call `unit claim` and repeat.',
         '- The wrap_up done report releases the claim, so it is the last write on the unit. Only the unit\'s owner answers its questions.',
         '- Never post to a tracker, code host or chat yourself; subagents draft, the user approves.',
-        '- After the pr stage, if the reviewbot role is wired, pull the bot threads into state with `pullreq threads`, dispatch the respond flow once, then close; further bot rounds are the human\'s call.',
+        '- After the pr stage, if the reviewbot role is wired, pull the bot threads into state with `pullreq threads`, dispatch the respond flow once (it reports for stage respond and neither claims nor releases: you keep the claim), then close; further bot rounds are the human\'s call.',
     ];
     return lines.join('\n');
 };

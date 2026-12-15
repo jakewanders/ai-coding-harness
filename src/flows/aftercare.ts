@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { registerRenderer, type BriefRenderer } from '../registry/stages.js';
 import type { Thread } from '../store/state.js';
+import { FLOW_CLAIM, FLOW_FINISH, claimCall, finishCalls } from './_shared.js';
 
 export interface Triage {
   fix_now: Thread[];
@@ -51,10 +52,11 @@ export function renderAftercare(id: string, tri: Triage): string {
 
 export const render: BriefRenderer = (ctx) => {
   const id = ctx.state?.id ?? '<id>';
-  const lines = ['# aftercare', '', `Triage follow-up comments on the shipped unit ${id} into fix now, new ticket, or reply only.`, ''];
+  const lines = ['# aftercare', '', `Triage follow-up comments on the shipped unit ${id} into fix now, new ticket, or reply only.`, '', FLOW_CLAIM, FLOW_FINISH, ''];
+  const finish = finishCalls(id, 'aftercare', '<buckets and actions>');
   const pr = ctx.state?.pr;
   if (!pr) {
-    lines.push('No pull request recorded; record it and pull its threads first (`pullreq record`, `pullreq threads`).');
+    lines.push('No pull request recorded; record it and pull its threads first (`pullreq record`, `pullreq threads`).', '', '```harness', claimCall(id), ...finish, '```');
     return lines.join('\n');
   }
   const tri = triage(pr.threads);
@@ -70,7 +72,11 @@ export const render: BriefRenderer = (ctx) => {
     fs.writeFileSync(draft, renderAftercare(id, tri));
     lines.push('Drafted text per comment is at drafts/aftercare.md in the unit directory; the classification above is a wording heuristic, so re-bucket anything that reads wrong.', '');
   }
-  lines.push('## Calls', '', '```harness', `pullreq threads { "id": "${id}", "threads": [] }`, `ledger add { "kind": "ask", "text": "<standing ask from a comment>", "id": "${id}" }`, `unit start { "source": "pr", "ref": "${pr.url}" }`, `unit report { "id": "${id}", "stage": "aftercare", "outcome": "done", "summary": "<buckets and actions>" }`, '```');
+  lines.push('Fix now starts last, after the release, so it doesn\'t ask about a second claim. It needs an explicit id (`<n>` is the follow-up\'s number): without one the PR would name the shipped unit.', '',
+    '## Calls', '', '```harness', claimCall(id), `pullreq threads { "id": "${id}", "threads": [] }`,
+    `ledger add { "kind": "ask", "text": "<standing ask from a comment>", "id": "${id}" }`,
+    ...finish,
+    `unit start { "source": "pr", "ref": "${pr.url}", "id": "${id}-fix-<n>" }`, '```');
   return lines.join('\n');
 };
 

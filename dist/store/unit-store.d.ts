@@ -103,6 +103,7 @@ export type ClaimOutcome = 'created' | 'claimed' | 'resumed' | 'held';
  * Claim a unit, or create and claim it when `create` is given and it does not exist. The check, the takeover
  * target and the exists check are all evaluated under the write lock, so of several racing callers exactly one
  * takes the claim. Throws ClaimRequiredError (nothing written) while there are warnings `acknowledge` does not match.
+ * `admitExisting` sees an existing unit's state under the lock, before any decision; throwing there writes nothing.
  */
 export declare function claimUnit(ctx: ToolContext, unit: {
     id: string;
@@ -110,6 +111,7 @@ export declare function claimUnit(ctx: ToolContext, unit: {
 }, opts?: {
     acknowledge?: string;
     create?: NewUnit;
+    admitExisting?: (state: UnitState) => void;
 }): {
     unit: LoadedUnit;
     outcome: ClaimOutcome;

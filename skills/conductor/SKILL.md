@@ -25,7 +25,7 @@ unit brief { "id": "<id>", "stage": "conductor" }
 
 1. `unit route` tells you the next stage and the decision (proceed, retry, blocked, done).
 2. Dispatch one subagent per stage using the brief's template; the subagent calls `unit brief` with `quiet: true` and finishes with `unit report`.
-3. On blocked, put the questions to the user, record the answers, route again.
+3. On blocked, put the questions to the user, record the answers under each question's exact text, route again. With all answered it returns proceed at the same stage: dispatch that stage again with the answers.
 4. On done, render the wrap-up for the user.
 5. On `needs_confirmation`, from your call or a subagent's, follow the confirmation standing rule. On `claim_required`, claim the unit and repeat the call.
 6. The wrap_up done report releases the claim. If the user drops the unit earlier, release it yourself.

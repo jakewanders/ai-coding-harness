@@ -17,6 +17,8 @@ export interface EvidenceRecord { kind: EvidenceKind; cycle: number; recorded_at
 export interface Report {
   stage: string; cycle: number; outcome: 'done' | 'blocked' | 'failed'; summary: string; questions: string[]
   verdict?: ReviewVerdict; artifacts: Record<string, string>; at: string
+  /** Set by replay, never by an event: the questions answered after this report was recorded. */
+  answered?: string[]
 }
 
 export interface UnitState {
@@ -34,7 +36,7 @@ export interface UnitState {
   siblings?: string[]
   claim?: { id?: string; email: string; name: string; agent: string; at: string; acknowledged: string[]; takeover_of: string | null } | null
   depends?: string[]
-  /** True while the latest report is blocked with questions and nothing has answered or moved past it. */
+  /** True while the current stage's or a flow's latest report is blocked with questions not all answered. */
   awaiting_answer?: boolean
   /** Latest event per (email, agent). */
   last_activity?: { email: string; agent: string; at: string }[]

@@ -16,15 +16,17 @@ export function syntheticId(sourceText: string): string {
 
 /**
  * The id `unit start` gives a unit: the explicit id, else the ticket key, `pr-<number>`, or a synthetic id from the
- * source text (or ref). Null for a ticket with neither id nor ref. Anything predicting start must use this.
+ * source text (or ref). Null when there is nothing to derive one from: no id, and for a ticket no ref, for anything
+ * else neither text nor ref (blank counts as none). Anything predicting start must use this.
  */
 export function startUnitId(input: { source: SourceKind; ref?: string; id?: string; text?: string }): string | null {
   const { source, ref, id, text } = input;
-  if (source === 'ticket' && !ref && !id) return null;
   if (id !== undefined) return id;
-  if (source === 'ticket') return ref ?? null;
+  if (source === 'ticket') return ref?.trim() ? ref : null;
   const prNumber = source === 'pr' && ref ? /(\d+)\s*$/.exec(ref.trim())?.[1] : undefined;
-  return prNumber ? `pr-${prNumber}` : syntheticId(text ?? ref ?? '');
+  if (prNumber) return `pr-${prNumber}`;
+  const content = text?.trim() ? text : ref?.trim() ? ref : null;
+  return content === null ? null : syntheticId(content);
 }
 
 /**
