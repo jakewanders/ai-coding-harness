@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import { slugify } from './ids.js';
+import { namespaceSegments, parseRemote } from './remote.js';
 
 /** Home directory used for `~` handling: HARNESS_HOME wins, then the OS home. */
 export function defaultHome(env: NodeJS.ProcessEnv = process.env): string {
@@ -49,7 +50,7 @@ export function localDirSegment(folder: string): string {
 /**
  * `<host>/<owner>/<name>` from an origin remote url (ssh scp-style, ssh://,
  * https://, with or without `.git`), or `local/<dirName>` when there is no
- * remote or it cannot be parsed.
+ * remote or it cannot be parsed safely. Every segment is store-safe, see remote.ts (R50).
  */
 export function repoNamespace(remoteUrl: string | null, dirName: string): string {
   const fallback = `local/${dirName}`;
@@ -57,28 +58,16 @@ export function repoNamespace(remoteUrl: string | null, dirName: string): string
   const url = remoteUrl.trim();
   if (!url) return fallback;
 
-  let host: string | undefined;
-  let repoPath: string | undefined;
-
-  const scp = /^(?:[\w.-]+@)?([\w.-]+):(?!\/\/)(.+)$/.exec(url);
-  if (scp) {
-    host = scp[1];
-    repoPath = scp[2];
-  } else {
-    const full = /^[a-z][a-z0-9+.-]*:\/\/(?:[^@/]+@)?([\w.-]+)(?::\d+)?\/(.+)$/i.exec(url);
-    if (full) {
-      host = full[1];
-      repoPath = full[2];
-    }
-  }
-  if (!host || !repoPath) return fallback;
+  const remote = parseRemote(url);
+  if (!remote) return fallback;
+  const { host, repoPath } = remote;
 
   const segments = repoPath
     .replace(/\.git\/?$/, '')
     .split('/')
     .filter((s) => s.length > 0);
   if (segments.length < 2) return fallback;
-  return [host.toLowerCase(), ...segments].join('/');
+  return namespaceSegments(host.toLowerCase(), segments).join('/');
 }
 
 /** Local (never shared) data root: HARNESS_LOCAL, else `<home>/.harness/local`. */

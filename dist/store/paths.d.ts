@@ -19,7 +19,7 @@ export declare function localDirSegment(folder: string): string;
 /**
  * `<host>/<owner>/<name>` from an origin remote url (ssh scp-style, ssh://,
  * https://, with or without `.git`), or `local/<dirName>` when there is no
- * remote or it cannot be parsed.
+ * remote or it cannot be parsed safely. Every segment is store-safe, see remote.ts (R50).
  */
 export declare function repoNamespace(remoteUrl: string | null, dirName: string): string;
 /** Local (never shared) data root: HARNESS_LOCAL, else `<home>/.harness/local`. */
