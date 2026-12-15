@@ -271,6 +271,31 @@ export function pendingCount(root) {
     return pending(root, storeBranch(root));
 }
 /**
+ * The units (`<ns>/units/<id>`) that pendingCount's commits touch: those with an event file added in a local commit
+ * the team remote does not have yet. One `git log` over the same range. Empty for a solo store (or no store).
+ */
+export function pendingUnits(root) {
+    const out = new Set();
+    const store = checkStore(root);
+    if (!store.ok || store.solo)
+        return out;
+    const branch = storeBranch(root);
+    const local = revParse(root, `refs/heads/${branch}`);
+    if (!local)
+        return out;
+    const up = revParse(root, upstreamRef(branch));
+    const r = git(['--literal-pathspecs', 'log', '--no-renames', '--diff-filter=A', '--name-only', '-z', '--format=', local, ...(up ? [`^${up}`] : [])], root, storeEnv());
+    if (!r.ok)
+        return out;
+    for (const file of r.stdout.split('\0')) {
+        // Greedy: the last `/units/` is the container, as the layout puts it.
+        const m = /^(.+\/units\/[^/]+)\/events\/[^/]+\.json$/.exec(file.trim());
+        if (m)
+            out.add(m[1]);
+    }
+    return out;
+}
+/**
  * How many event files under the store folder `rel` (a unit, `<ns>/units/<id>`) the team remote does not have yet:
  * the ones added on this branch since the last upstream it accepted, or all of them before the first push. Local
  * git only; 0 for a solo store (or no store).

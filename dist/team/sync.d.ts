@@ -48,6 +48,11 @@ export declare function fetchThrottled(root: string, opts?: {
 /** How many local commits have not reached the team remote yet; 0 for a solo store (or no store). */
 export declare function pendingCount(root: string): number;
 /**
+ * The units (`<ns>/units/<id>`) that pendingCount's commits touch: those with an event file added in a local commit
+ * the team remote does not have yet. One `git log` over the same range. Empty for a solo store (or no store).
+ */
+export declare function pendingUnits(root: string): Set<string>;
+/**
  * How many event files under the store folder `rel` (a unit, `<ns>/units/<id>`) the team remote does not have yet:
  * the ones added on this branch since the last upstream it accepted, or all of them before the first push. Local
  * git only; 0 for a solo store (or no store).
