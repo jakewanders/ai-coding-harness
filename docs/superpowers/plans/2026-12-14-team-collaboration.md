@@ -531,15 +531,15 @@ export function runSyncLoop(root: string): { ok: boolean; detail: string };   //
 - `UnitState`-level `unsynced` is computed by the snapshot (Task 19) from `pendingCount` and which commits touch which units.
 - `server.ts` gets `setInterval(() => fetchThrottled(root), poll_seconds*1000).unref()`.
 
-- [ ] **Step 1: Write failing tests:**
+- [x] **Step 1: Write failing tests:**
   - `writes succeed offline and are marked unsynced` (remote path renamed away)
   - `claim offline is tentative`
   - `losing a claim race returns needs_confirmation` (two clones claim, B pushes first)
   - `background sync eventually pushes` (inline mode in test, assert remote has the commit)
-- [ ] **Step 2:** Run. Expected: FAIL.
-- [ ] **Step 3:** Implement.
-- [ ] **Step 4:** Run `npm run typecheck && npm test`. Expected: PASS.
-- [ ] **Step 5:** Build, then commit: `feat(team): push on write, foreground claims, background fetch`.
+- [x] **Step 2:** Run. Expected: FAIL.
+- [x] **Step 3:** Implement.
+- [x] **Step 4:** Run `npm run typecheck && npm test`. Expected: PASS.
+- [x] **Step 5:** Build, then commit: `feat(team): push on write, foreground claims, background fetch`.
 
 ---
 
