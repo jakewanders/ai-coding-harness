@@ -8,6 +8,12 @@ export declare const writeLockFile: (root: string) => string;
  * untouched (R76).
  */
 export declare function ensureStore(root: string): void;
+/**
+ * The top of the git work tree `root` would be created inside, or null. A new store is never made inside one (a
+ * project, or another store): a mis-set vault is refused instead of growing a nested repository (R76). A folder that
+ * work tree ignores (a dotfiles repo at home ignoring `.harness/`) is not part of it, so it is allowed.
+ */
+export declare function enclosingWorkTree(root: string): string | null;
 /** `<root>/<ns>/units/<unit>/events` */
 export declare function eventsDir(root: string, ns: string, unit: string): string;
 /** `<root>/<ns>/ledger/<entry>/events` */

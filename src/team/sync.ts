@@ -82,14 +82,14 @@ function checkStore(root: string): StoreCheck {
   return { ok: true, solo: !(url.ok && url.stdout) };
 }
 
-interface NetResult { ok: boolean; stdout: string; stderr: string; timedOut: boolean }
+export interface NetResult { ok: boolean; stdout: string; stderr: string; timedOut: boolean }
 
 /**
  * Run a network git command with a hard timeout and no prompt. Output goes to files, not pipes, and git runs in
  * its own process group, so a hung transport (or a grandchild holding the output open) is killed with it instead
  * of keeping the caller waiting.
  */
-function netGit(root: string, args: string[], timeoutMs: number): NetResult {
+export function netGit(root: string, args: string[], timeoutMs: number): NetResult {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-net-'));
   const outFile = path.join(dir, 'out');
   const errFile = path.join(dir, 'err');

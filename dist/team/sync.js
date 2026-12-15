@@ -78,7 +78,7 @@ function checkStore(root) {
  * its own process group, so a hung transport (or a grandchild holding the output open) is killed with it instead
  * of keeping the caller waiting.
  */
-function netGit(root, args, timeoutMs) {
+export function netGit(root, args, timeoutMs) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-net-'));
     const outFile = path.join(dir, 'out');
     const errFile = path.join(dir, 'err');

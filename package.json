@@ -5,6 +5,9 @@
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
+  "bin": {
+    "harness": "dist/cli.js"
+  },
   "engines": {
     "node": ">=22"
   },
@@ -12,6 +15,7 @@
     "dist",
     "skills",
     "hooks",
+    "board",
     "examples",
     ".claude-plugin",
     ".mcp.json",

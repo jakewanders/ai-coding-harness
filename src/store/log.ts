@@ -63,7 +63,7 @@ export function ensureStore(root: string): void {
  * project, or another store): a mis-set vault is refused instead of growing a nested repository (R76). A folder that
  * work tree ignores (a dotfiles repo at home ignoring `.harness/`) is not part of it, so it is allowed.
  */
-function enclosingWorkTree(root: string): string | null {
+export function enclosingWorkTree(root: string): string | null {
   let dir = path.resolve(root);
   while (!fs.existsSync(dir)) {
     const up = path.dirname(dir);

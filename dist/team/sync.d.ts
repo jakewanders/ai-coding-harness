@@ -21,6 +21,18 @@ export interface PushResult {
 }
 /** A detail safe to show: no credentials in urls, no control characters, one line, capped. */
 export declare function scrubDetail(text: string): string;
+export interface NetResult {
+    ok: boolean;
+    stdout: string;
+    stderr: string;
+    timedOut: boolean;
+}
+/**
+ * Run a network git command with a hard timeout and no prompt. Output goes to files, not pipes, and git runs in
+ * its own process group, so a hung transport (or a grandchild holding the output open) is killed with it instead
+ * of keeping the caller waiting.
+ */
+export declare function netGit(root: string, args: string[], timeoutMs: number): NetResult;
 /** When this machine last tried a fetch of the team remote (ms since the epoch), or null. Reads one small file. */
 export declare function lastFetchAt(root: string): number | null;
 /**
