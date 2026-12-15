@@ -64,8 +64,8 @@ export function parseRemote(url: string): ParsedRemote | null {
 /**
  * `raw` and each percent-decoding of it, until decoding changes nothing (R71): a value encoded twice hides its
  * credential from a single decode. Every valid `%XX` run decodes on its own, as UTF-8 bytes, so a malformed escape
- * elsewhere never switches decoding off. Null when it still changes after 8 rounds, or when a `%` is left at the
- * end: that can't be told apart from an escape hiding something.
+ * elsewhere never switches decoding off. Null when it still changes after 8 rounds, when a `%` is left at the
+ * end, or when a round decodes an escape that is not UTF-8: none can be told apart from an escape hiding something.
  */
 function decodings(raw: string): string[] | null {
   const out = [raw];
@@ -73,10 +73,14 @@ function decodings(raw: string): string[] | null {
     const last = out.at(-1)!;
     const next = decodeEscapes(last);
     if (next === last) return last.includes('%') ? null : out;
+    // An escape that is not UTF-8 (overlong, truncated, a lone byte) decodes to U+FFFD: what it meant can't be told.
+    if (replaced(next) > replaced(last)) return null;
     out.push(next);
   }
   return null;
 }
+
+const replaced = (value: string): number => value.split('\uFFFD').length - 1;
 
 /** Each run of valid `%XX` escapes decoded as UTF-8 bytes (an invalid sequence becomes U+FFFD); anything else kept. */
 function decodeEscapes(value: string): string {

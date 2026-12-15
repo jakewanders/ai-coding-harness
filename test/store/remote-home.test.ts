@@ -33,3 +33,22 @@ describe('the ssh home user is hashed, never slugged (closing review m5)', () =>
     expect(isSafeNamespace(ns)).toBe(false);
   });
 });
+
+describe('an escape that decodes to invalid UTF-8 falls back to local (P2a minor)', () => {
+  it.each([
+    'https://host.test/o/r%C0%BFtoken=fakesecret9',
+    'https://host.test/o/r%E0%80%BFtoken=fakesecret9',
+    'https://host.test/o/r%F0%80%80%BFtoken=fakesecret9',
+    'git@host.test:o/r%C0%BFtoken=fakesecret9',
+    'ssh://git@host.test/o/r%FFx',
+    'https://host.test/o/r%253C0%25BFx',
+  ])('%s', (url) => {
+    expect(repoNamespace(url, 'dir')).toBe('local/dir');
+  });
+
+  it('valid encoded names still name the repo', () => {
+    expect(repoNamespace('https://host.test/o/caf%C3%A9', 'dir')).not.toBe('local/dir');
+    expect(repoNamespace('https://host.test/o/%E6%97%A5%E6%9C%AC', 'dir')).not.toBe('local/dir');
+    expect(repoNamespace('https://host.test/My%20Project/web', 'dir')).not.toBe('local/dir');
+  });
+});

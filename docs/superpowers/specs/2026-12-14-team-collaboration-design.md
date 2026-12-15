@@ -187,7 +187,8 @@ treated like a repo with no remote when its path holds a query (`?`, raw or perc
 a `#` that only decoding produces, or anything that can end a userinfo (a `:` with a later
 `@`, an `@` inside a segment, or an `@` before a host name), checked on the raw path and on
 every percent-decoding of it down to a fixed point. Each valid `%XX` decodes on its own, and
-a path that still holds a `%` at the fixed point is treated like a repo with no remote (R71).
+a path that still holds a `%` at the fixed point, or holds an escape that is not UTF-8 (such
+as the overlong `%C0%BF`), is treated like a repo with no remote (R71, R72).
 So no query and no credential marked by
 URL syntax enters a namespace; a bare token used as a host or path segment looks like any
 other name and can't be told apart. Before any write the store also refuses a namespace or
