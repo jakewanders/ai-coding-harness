@@ -32,6 +32,8 @@ export declare function holderName(claim: NonNullable<UnitState['claim']>): stri
 export declare function list(items: string[], shown?: number): string;
 /** Warnings as a response carries them: each unit list capped. The token is computed over the full ones. */
 export declare function shownWarnings(warnings: StartWarning[]): StartWarning[];
+/** The depends_unfinished warning for `id` waiting on `deps`: every one not done, or none when all are. */
+export declare function unfinishedDependencies(id: string, deps: readonly string[], view: TeamView, now: Date, staleMinutes: number): StartWarning[];
 /**
  * Every warning that applies to starting or claiming `unitId` as `actor` (§7.5). Pure: reads only `view`.
  * The unit may be absent from the view (a new id): the checks about the actor's other units still apply.

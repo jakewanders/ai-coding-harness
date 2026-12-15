@@ -189,8 +189,10 @@ export declare const EVENT_DATA_SCHEMAS: {
     'answers.recorded': z.ZodObject<{
         answers: z.ZodRecord<z.ZodString, z.ZodString>;
     }, z.core.$strip>;
+    /** `acknowledged`: the warning codes the user accepted for unfinished new dependencies (R62). */
     'depends.set': z.ZodObject<{
         on: z.ZodArray<z.ZodString>;
+        acknowledged: z.ZodOptional<z.ZodArray<z.ZodString>>;
     }, z.core.$strip>;
     'doc.written': z.ZodObject<{
         name: z.ZodString;

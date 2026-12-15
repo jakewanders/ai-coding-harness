@@ -32,7 +32,7 @@ Unit of work bookkeeping: start, claim, status, list, brief, advance, report and
 - `link` — Record batch siblings symmetrically on every unit in the group.
 - `claim` — Claim a unit for this agent, or take it over once the user accepted the warnings; a holder just succeeds.
 - `release` — Give up this agent's claim on a unit; only the holder releases.
-- `depend` — Set the units this one waits on (replaces the list; empty clears it) and return the current warnings for information.
+- `depend` — Set the units this one waits on (replaces the list; empty clears it). Asks first (needs_confirmation) when a new dependency is unfinished; returns the current warnings for information.
 - `check` — Run the pre-start check without writing: the warnings, and the token that claim or start would accept.
 
 ## `spec`

@@ -23,9 +23,9 @@ import {
   unreadableUnit, type ClaimOutcome, type LoadedUnit, type NewUnit,
 } from '../store/units.js';
 import { readSharedDoc } from '../store/workdir.js';
-import { MAX_LISTED, ackToken, asksUser, checkStart, holderName, idText, list, safeText, shownWarnings, type StartWarning } from '../team/check.js';
+import { MAX_LISTED, ackToken, asksUser, checkStart, holderName, idText, list, safeText, shownWarnings, unfinishedDependencies, type StartWarning } from '../team/check.js';
 import { isDone, staleMinutesOf } from '../team/claims.js';
-import { decideClaim } from '../team/decide.js';
+import { ClaimRequiredError, decideClaim } from '../team/decide.js';
 import { loadTeamView } from '../team/view.js';
 import { questionText } from '../text/safe.js';
 
@@ -452,8 +452,12 @@ export const unitTool = defineTool({
     }),
 
     depend: action({
-      describe: 'Set the units this one waits on (replaces the list; empty clears it) and return the current warnings for information.',
-      schema: z.object({ id: z.string().describe('Unit id.'), on: z.array(z.string()).max(MAX_DEPENDS).describe(`Ids of the units this one waits on, at most ${MAX_DEPENDS}.`) }),
+      describe: 'Set the units this one waits on (replaces the list; empty clears it). Asks first (needs_confirmation) when a new dependency is unfinished; returns the current warnings for information.',
+      schema: z.object({
+        id: z.string().describe('Unit id.'),
+        on: z.array(z.string()).max(MAX_DEPENDS).describe(`Ids of the units this one waits on, at most ${MAX_DEPENDS}.`),
+        acknowledge: acknowledgeParam,
+      }),
       handler: async (input, ctx) => {
         const unit = loadUnit(ctx, input.id);
         if (!unit) return notFound(input.id, ctx);
@@ -462,9 +466,17 @@ export const unitTool = defineTool({
         if (unsafe.length) return invalidIds('depend', unsafe);
         if (on.includes(unit.id)) return fail(`unit depend: ${idText(unit.id)} cannot wait on itself`);
         requireClaim(ctx, unit);
-        const { state } = record(ctx, unit, [{ type: 'depends.set', data: { on } }, note(`waits on: ${on.map(idText).join(', ') || 'nothing'}`)]);
+        const actor = actorOf(ctx);
+        const stale = staleMinutesOf(ctx.config.config);
+        // Only a dependency this call adds asks (R62): one already recorded was accepted when it was added.
+        const added = on.filter((id) => !(unit.state.depends ?? []).includes(id));
+        const asks = unfinishedDependencies(unit.id, added, loadTeamView(ctx, { ns: unit.ns }), ctx.now(), stale);
+        if (asks.length && input.acknowledge !== ackToken(unit.id, actor, asks)) throw new ClaimRequiredError(unit.id, actor, asks, 'acknowledge');
+        const acknowledged = asks.map((w) => w.code);
+        const data = acknowledged.length ? { on, acknowledged } : { on };
+        const { state } = record(ctx, unit, [{ type: 'depends.set', data }, note(`waits on: ${on.map(idText).join(', ') || 'nothing'}`)]);
         const listed = list(on.map(idText)) || 'nothing';
-        const warnings = checkStart(unit.id, actorOf(ctx), loadTeamView(ctx, { ns: unit.ns }), ctx.now(), staleMinutesOf(ctx.config.config));
+        const warnings = checkStart(unit.id, actor, loadTeamView(ctx, { ns: unit.ns }), ctx.now(), stale);
         const lines = [`${idText(unit.id)} waits on ${listed}.`];
         if (warnings.length) lines.push('', 'For information:', ...warnings.map((w) => `- ${w.message}`));
         return result(lines.join('\n'), envelope(true, `waits on ${on.length} unit(s)`, { id: unit.id, depends: (state.depends ?? []).slice(0, MAX_LISTED).map(idText), warnings: shownWarnings(warnings) }));

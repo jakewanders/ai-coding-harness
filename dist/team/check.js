@@ -96,9 +96,12 @@ function claimWarnings(id, actor, view, now, staleMinutes) {
     }
 }
 function dependencyWarning(id, view, now, staleMinutes) {
-    const state = view.units.get(id);
+    return unfinishedDependencies(id, view.units.get(id)?.depends ?? [], view, now, staleMinutes);
+}
+/** The depends_unfinished warning for `id` waiting on `deps`: every one not done, or none when all are. */
+export function unfinishedDependencies(id, deps, view, now, staleMinutes) {
     const open = [];
-    for (const dep of state?.depends ?? []) {
+    for (const dep of deps) {
         const other = dep === id ? undefined : view.units.get(dep);
         const status = other ? deriveStatus(other, view.units, now, staleMinutes) : null;
         if (status === 'done')

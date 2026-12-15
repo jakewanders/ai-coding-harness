@@ -26,3 +26,15 @@ export async function startAnother(ctx: ToolContext, params: Record<string, unkn
   expect(started.text).toMatch(/For information:\n- This agent already holds /);
   return started;
 }
+
+/**
+ * Set a unit's dependencies as a user who said yes (R62): an unfinished new one asks first with depends_unfinished,
+ * then the call repeats with the token.
+ */
+export async function dependAcked(ctx: ToolContext, id: string, on: string[]): Promise<ToolResult> {
+  const asked = confirmationOf(await dispatch(unitTool, { action: 'depend', id, on }, ctx));
+  expect(asked.warnings.map((w) => w.code)).toEqual(['depends_unfinished']);
+  const set = await dispatch(unitTool, { action: 'depend', id, on, acknowledge: asked.acknowledge }, ctx);
+  expect(set.envelope.ok, set.text).toBe(true);
+  return set;
+}

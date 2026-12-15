@@ -3,7 +3,7 @@ import { dispatch, type ToolDef, type ToolResult } from '../../src/registry/tool
 import { execTool } from '../../src/tools/exec.js';
 import { unitTool } from '../../src/tools/unit.js';
 import { vcsTool } from '../../src/tools/vcs.js';
-import { confirmationOf } from '../helpers/claims.js';
+import { confirmationOf, dependAcked } from '../helpers/claims.js';
 import { stateOf } from '../helpers/units.js';
 import { ada, bob, carol, makeWorld, ok, startUnit } from '../helpers/world.js';
 
@@ -79,7 +79,7 @@ describe('responses bound what teammates wrote (I7)', () => {
     const head = w.head();
     expect((await dispatch(unitTool, { action: 'depend', id: 'CL-1', on: ids(51) }, w.as(ada, 1))).envelope.ok).toBe(false);
     expect(w.head()).toBe(head);
-    const r = await ok(unitTool, { action: 'depend', id: 'CL-1', on: ids(50) }, w.as(ada, 1));
+    const r = await dependAcked(w.as(ada, 1), 'CL-1', ids(50));
     const d = r.envelope.data as { depends: string[]; warnings: Array<{ units: string[] }> };
     expect(d.depends).toHaveLength(20);
     expect(d.warnings[0]!.units).toHaveLength(20);

@@ -106,13 +106,14 @@ describe('skills', () => {
     expect(etiquette).toMatch(/needs_confirmation.*return.*warnings.*conductor/i);
   });
 
-  it('define records blocking links and reports the warnings, without waiting (P4, R43)', () => {
+  it('define records blocking links, asks the user about unfinished ones and reports the warnings (P4, R43, R62)', () => {
     const { text } = skills.find((x) => x.name === 'define')!;
     expect(extractToolCalls(text)).toContainEqual({ tool: 'unit', action: 'depend' });
     expect(text).toMatch(/blocking links/i);
     expect(text).toMatch(/don't guess/i);
     expect(text).toMatch(/warnings.*define report's summary/i);
-    expect(text).toMatch(/doesn't block or wait/i);
+    expect(text).toMatch(/needs_confirmation[\s\S]*ask the user[\s\S]*only if they say to go ahead/i);
+    expect(text).not.toMatch(/doesn't block or wait/i);
   });
 
   it('severity defines the four levels', () => {

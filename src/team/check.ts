@@ -132,9 +132,13 @@ function claimWarnings(id: string, actor: Actor, view: TeamView, now: Date, stal
 }
 
 function dependencyWarning(id: string, view: TeamView, now: Date, staleMinutes: number): StartWarning[] {
-  const state = view.units.get(id);
+  return unfinishedDependencies(id, view.units.get(id)?.depends ?? [], view, now, staleMinutes);
+}
+
+/** The depends_unfinished warning for `id` waiting on `deps`: every one not done, or none when all are. */
+export function unfinishedDependencies(id: string, deps: readonly string[], view: TeamView, now: Date, staleMinutes: number): StartWarning[] {
   const open: Array<{ id: string; text: string }> = [];
-  for (const dep of state?.depends ?? []) {
+  for (const dep of deps) {
     const other = dep === id ? undefined : view.units.get(dep);
     const status = other ? deriveStatus(other, view.units, now, staleMinutes) : null;
     if (status === 'done') continue;

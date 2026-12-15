@@ -17,7 +17,7 @@ import { pullreqTool } from '../../src/tools/pullreq.js';
 import { specTool } from '../../src/tools/spec.js';
 import { unitTool } from '../../src/tools/unit.js';
 import { vcsTool } from '../../src/tools/vcs.js';
-import { confirmationOf, startAnother } from '../helpers/claims.js';
+import { confirmationOf, dependAcked, startAnother } from '../helpers/claims.js';
 import { makeCtx, repoRoot } from '../helpers/ctx.js';
 import { landOnRemote, makeRepo, runGit } from '../helpers/git.js';
 import { moveTo, seed, stateOf, unitDirFor } from '../helpers/units.js';
@@ -295,7 +295,7 @@ describe('claim enforcement on writes', () => {
   it('an unclaimed unit with warnings returns needs_confirmation', async () => {
     const w = world();
     await start(w.as(ada));
-    await ok(unitTool, { action: 'depend', id: 'CL-1', on: ['CL-0'] }, w.as(ada, 1));
+    await dependAcked(w.as(ada, 1), 'CL-1', ['CL-0']);
     await ok(unitTool, { action: 'release', id: 'CL-1' }, w.as(ada, 2));
     const r = await dispatch(unitTool, report, w.as(bob, 3));
     expect(codes(r)).toEqual(['depends_unfinished']);
@@ -485,7 +485,7 @@ describe('unit advance', () => {
     const w = world();
     await start(w.as(ada));
     await startAnother(w.as(ada), { source: 'ticket', ref: 'CL-2' });
-    await ok(unitTool, { action: 'depend', id: 'CL-2', on: ['CL-1'] }, w.as(ada, 1));
+    await dependAcked(w.as(ada, 1), 'CL-2', ['CL-1']);
     await ok(unitTool, { action: 'advance', id: 'CL-2' }, w.as(ada, 2));
   });
 });
@@ -564,7 +564,7 @@ describe('unit depend', () => {
   it('replaces the list and returns the current warnings as information', async () => {
     const w = world();
     await start(w.as(ada));
-    const r = await ok(unitTool, { action: 'depend', id: 'CL-1', on: ['CL-8', 'CL-9', 'CL-8'] }, w.as(ada, 1));
+    const r = await dependAcked(w.as(ada, 1), 'CL-1', ['CL-8', 'CL-9', 'CL-8']);
     expect(r.envelope.data).toMatchObject({ depends: ['CL-8', 'CL-9'], warnings: [{ code: 'depends_unfinished' }] });
     expect(stateOf(w.as(ada), 'CL-1').depends).toEqual(['CL-8', 'CL-9']);
     const cleared = await ok(unitTool, { action: 'depend', id: 'CL-1', on: [] }, w.as(ada, 2));

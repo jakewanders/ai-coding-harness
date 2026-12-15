@@ -105,7 +105,8 @@ export const EVENT_DATA_SCHEMAS = {
   'pr.recorded': z.object({ pr: PrRecordSchema }),
   'pr.threads': z.object({ threads: z.array(ThreadSchema) }),
   'answers.recorded': z.object({ answers: z.record(z.string(), z.string()) }),
-  'depends.set': z.object({ on: z.array(z.string()) }),
+  /** `acknowledged`: the warning codes the user accepted for unfinished new dependencies (R62). */
+  'depends.set': z.object({ on: z.array(z.string()), acknowledged: z.array(z.string()).optional() }),
   'doc.written': z.object({
     name: z.string().min(1),
     // Store-relative POSIX path: no traversal, no absolute paths, no odd characters.

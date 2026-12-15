@@ -15,6 +15,7 @@ import { execTool } from '../../src/tools/exec.js';
 import { pullreqTool } from '../../src/tools/pullreq.js';
 import { unitTool } from '../../src/tools/unit.js';
 import { vcsTool } from '../../src/tools/vcs.js';
+import { confirmationOf } from '../helpers/claims.js';
 import { repoRoot } from '../helpers/ctx.js';
 import { moveTo, stateOf } from '../helpers/units.js';
 import { ada, bob, makeWorld, ok, startUnit } from '../helpers/world.js';
@@ -395,15 +396,19 @@ describe('route after an answer (R44)', () => {
 });
 
 describe('define records dependencies (P4, R43)', () => {
-  it('the brief says to, and its call works without blocking or waiting', async () => {
+  it('the brief says to, and its call asks the user before recording unfinished work (R62)', async () => {
     const ctx = makeWorld().as(ada);
     await startUnit(ctx);
     const text = await brief(ctx, 'CL-1', 'define');
     expect(text).toMatch(/blocking links/i);
     expect(text).toMatch(/don't guess/i);
     expect(text).toMatch(/warnings.*define report's summary/i);
+    expect(text).toMatch(/needs_confirmation[\s\S]*ask the user[\s\S]*only if they say to go ahead/i);
+    expect(skill('define')).toMatch(/needs_confirmation[\s\S]*ask the user[\s\S]*only if they say to go ahead/i);
     const call = callsIn(text, { '<blocking unit id>': 'CL-0' }).find((c) => c.action === 'depend')!;
-    const r = await ok(unitTool, { action: 'depend', ...call.params }, ctx);
+    const asked = confirmationOf(await dispatch(unitTool, { action: 'depend', ...call.params }, ctx));
+    expect(stateOf(ctx, 'CL-1').depends ?? []).toEqual([]);
+    const r = await ok(unitTool, { action: 'depend', ...call.params, acknowledge: asked.acknowledge }, ctx);
     expect(r.envelope.data).toMatchObject({ depends: ['CL-0'], warnings: [{ code: 'depends_unfinished' }] });
     await ok(unitTool, { action: 'report', id: 'CL-1', stage: 'define', outcome: 'done', summary: 'waits on CL-0' }, ctx);
     expect(routeNext(stateOf(ctx, 'CL-1'), resolveMode('thorough', ctx.config.config))).toMatchObject({ next: 'build', decision: 'proceed' });
