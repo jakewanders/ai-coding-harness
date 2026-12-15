@@ -124,6 +124,38 @@ describe('inspect (I2)', () => {
   });
 });
 
+describe('the inspection id takes the pull number from the path', () => {
+  it.each([
+    ['https://example.test/o/n/pull/7#issuecomment-987654', '7'],
+    ['https://example.test/o/n/pull/7/files', '7'],
+    ['https://example.test/o/n/pull/7?w=1&page=3', '7'],
+    ['https://example.test/o/n/pull/7/commits/1234567', '7'],
+    ['https://example.test/o/n/pull/7/', '7'],
+    ['https://example.test/o/n/pulls/7', '7'],
+    ['https://example.test/o/n/pull-requests/7/overview', '7'],
+    ['https://example.test/o/p/_git/n/pullrequest/7?discussionId=55', '7'],
+    ['https://example.test/o/n/-/merge_requests/7#note_987654', '7'],
+    ['#7', '7'],
+    ['7', '7'],
+    ['PR #7', '7'],
+    ['acme/app#7', '7'],
+    ['https://example.test/o/n/issues/3?next=/pull/9', '<number>'],
+    ['https://example.test/o/n/tree/v2#L120', '<number>'],
+  ])('%s gives %s', async (ref, number) => {
+    const ctx = makeWorld().as(ada);
+    await ok(unitTool, { action: 'start', source: 'pr', ref, id: 'WORK-1' }, ctx);
+    const calls = callsIn(await brief(ctx, 'WORK-1', 'inspect'));
+    expect(calls.map((c) => c.params.id)).toEqual([`inspect-pr-${number}`, `inspect-pr-${number}`]);
+  });
+
+  it('a recorded PR url without a number is read the same way', async () => {
+    const ctx = makeWorld().as(ada);
+    await startUnit(ctx);
+    await ok(pullreqTool, { action: 'record', id: 'CL-1', url: 'https://example.test/o/n/pull/7/files', base: 'main', head: 'CL-1' }, ctx);
+    expect(callsIn(await brief(ctx, 'CL-1', 'inspect'))[0]!.params.id).toBe('inspect-pr-7');
+  });
+});
+
 describe('screen (I2)', () => {
   it('the skill, as written, reports and ends with no claim', async () => {
     const ctx = makeWorld().as(ada);

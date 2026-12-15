@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import type { Actor } from '../../src/team/identity.js';
 import { EVENT_SCHEMA, newEventId, type HarnessEvent } from '../../src/store/events.js';
 import { ensureStore, eventsDir, readEvents, readNamespaceEvents, storeHead } from '../../src/store/log.js';
-import { makeTmpDir } from '../helpers/tmp.js';
+import { makeTmpDir, withEnv } from '../helpers/tmp.js';
 import { appendEvents } from '../helpers/store.js';
 
 const repoRoot = path.resolve(__dirname, '../..');
@@ -103,6 +103,55 @@ describe('appendEvents', () => {
     gitOut(root, 'reset', '-q', '--', 'theirs.txt');
     fs.rmSync(path.join(root, 'theirs.txt'));
     expect(gitOut(root, 'status', '--porcelain')).toBe('');
+  });
+
+  const PATHSPEC_VARS = ['LITERAL', 'GLOB', 'NOGLOB', 'ICASE'].map((name) => `GIT_${name}_PATHSPECS`);
+  const pathspecEnvs = [...PATHSPEC_VARS.map((name) => [name]), PATHSPEC_VARS.slice(1, 3), PATHSPEC_VARS.slice(0, 2)];
+
+  it.each(pathspecEnvs.map((vars) => [vars.join(' + '), vars] as const))('a failed commit leaves the store clean with %s set', async (_name, vars) => {
+    const root = makeTmpDir('log-t');
+    ensureStore(root);
+    const hook = path.join(root, '.git', 'hooks', 'pre-commit');
+    fs.mkdirSync(path.dirname(hook), { recursive: true });
+    fs.writeFileSync(hook, '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+    await withEnv(Object.fromEntries(vars.map((name) => [name, '1'])), async () => {
+      expect(() => appendEvents(root, [ev(actor('a@x.io'), new Date())])).toThrow();
+    });
+    expect(gitOut(root, 'status', '--porcelain', '--untracked-files=all')).toBe('');
+  });
+
+  it.skipIf(!caseInsensitive())('a case-variant path is unstaged with GIT_LITERAL_PATHSPECS set', async () => {
+    const root = makeTmpDir('log-t');
+    ensureStore(root);
+    const at = (repo: string): HarnessEvent => ({ ...ev(actor('a@x.io'), new Date()), repo });
+    appendEvents(root, [at('github.com/acme/web')]);
+    await withEnv({ GIT_LITERAL_PATHSPECS: '1' }, async () => {
+      expect(() => appendEvents(root, [at('github.com/Acme/Web')])).toThrow();
+    });
+    expect(gitOut(root, 'status', '--porcelain', '--untracked-files=all')).toBe('');
+  });
+
+  it.each(['cannot be written', 'could be written', 'has staged changes'])('a failed write never deletes or unstages a file that was there and %s', (kind) => {
+    const root = makeTmpDir('log-t');
+    ensureStore(root);
+    const rel = `${NS}/units/U-1/docs/plan.md`;
+    const a = actor('a@x.io');
+    appendEvents(root, [ev(a, new Date())], [{ rel, content: 'theirs' }]);
+    const file = path.join(root, rel);
+    let theirs = 'theirs';
+    if (kind === 'cannot be written') fs.chmodSync(file, 0o444);
+    if (kind === 'has staged changes') {
+      theirs = 'theirs, staged';
+      fs.writeFileSync(file, theirs);
+      gitOut(root, 'add', '--', rel);
+    }
+    const before = gitOut(root, 'status', '--porcelain', '--untracked-files=all');
+    const hook = path.join(root, '.git', 'hooks', 'pre-commit');
+    fs.mkdirSync(path.dirname(hook), { recursive: true });
+    fs.writeFileSync(hook, '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+    expect(() => appendEvents(root, [ev(a, new Date(Date.now() + 1000))], [{ rel, content: 'mine' }])).toThrow();
+    expect(fs.readFileSync(file, 'utf8')).toBe(theirs);
+    expect(gitOut(root, 'status', '--porcelain', '--untracked-files=all')).toBe(before);
   });
 
   it('a failed first commit leaves nothing staged', () => {

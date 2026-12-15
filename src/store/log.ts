@@ -9,6 +9,11 @@ import { withLock } from './lock.js';
 const TEAM_FILE = 'harness-team.yaml';
 const TEAM_FILE_CONTENT = 'schema: 1\nname: null\n';
 const GIT_ENV = { GIT_CONFIG_NOSYSTEM: '1' };
+// For a pathspec with magic in it: whatever the caller's environment says, only the magic written there applies.
+const MAGIC_ENV = {
+  ...GIT_ENV,
+  GIT_LITERAL_PATHSPECS: '0', GIT_GLOB_PATHSPECS: '0', GIT_NOGLOB_PATHSPECS: '0', GIT_ICASE_PATHSPECS: '0',
+};
 const BOT = { name: 'harness', email: 'harness@localhost' };
 const lockFile = (root: string): string => path.join(root, '.git', 'harness-write.lock');
 
@@ -79,19 +84,25 @@ function commitBatch(
   const rels = [...events.map(eventRel), ...docs.map((d) => d.rel)];
   const contents = [...events.map((e) => JSON.stringify(e, null, 2) + '\n'), ...docs.map((d) => d.content)];
   const msg = message ?? `events: ${[...new Set(events.map((e) => e.type))].join(', ')} (${events.length})`;
-  const written: string[] = [];
+  const created: string[] = [];
   const cleanup = (): void => {
+    if (created.length === 0) return; // and a reset without paths would unstage everything
     // With core.ignorecase git records a path in the case it already knows, so match ours without case (R47). Every
     // path ends in a fresh event id, so this reaches no one else's.
-    git(['reset', '-q', '--', ...rels.map((rel) => `:(icase,literal)${rel}`)], root, GIT_ENV);
-    for (const rel of written) fs.rmSync(path.join(root, rel), { force: true });
+    git(['reset', '-q', '--', ...created.map((rel) => `:(icase,literal)${rel}`)], root, MAGIC_ENV);
+    for (const rel of created) fs.rmSync(path.join(root, rel), { force: true });
   };
   try {
     rels.forEach((rel, i) => {
       const abs = path.join(root, rel);
       fs.mkdirSync(path.dirname(abs), { recursive: true });
-      written.push(rel);
-      fs.writeFileSync(abs, contents[i]!);
+      const fd = fs.openSync(abs, 'wx'); // never over a file that is there: cleanup may only delete what this created
+      created.push(rel);
+      try {
+        fs.writeFileSync(fd, contents[i]!);
+      } finally {
+        fs.closeSync(fd);
+      }
     });
     const add = git(['add', '--', ...rels], root, GIT_ENV);
     if (!add.ok) throw new Error(add.stderr);

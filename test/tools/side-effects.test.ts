@@ -11,8 +11,8 @@ import { specTool } from '../../src/tools/spec.js';
 import { unitTool } from '../../src/tools/unit.js';
 import { vcsTool } from '../../src/tools/vcs.js';
 import { confirmationOf } from '../helpers/claims.js';
-import { repoRoot } from '../helpers/ctx.js';
-import { runGit } from '../helpers/git.js';
+import { makeCtx, repoRoot } from '../helpers/ctx.js';
+import { makeRepo, runGit } from '../helpers/git.js';
 import { moveTo, stateOf, unitDirFor } from '../helpers/units.js';
 import { T0, ada, bob, makeWorld, ok, startUnit, takeOver } from '../helpers/world.js';
 
@@ -383,6 +383,55 @@ describe('writers that record only a note', () => {
     await ok(vcsTool, { action: 'cleanup', id: 'CL-1' }, w.as(ada, 3));
     expect(stateOf(w.as(ada), 'CL-1').branch).toBe('CL-1');
   }, 60_000);
+
+  it.each([
+    ['vcs worktree set the branch again on the other clone', true, 'CL-1'],
+    ['nobody touched the branch', false, null],
+  ] as const)('a cleanup retry across two clones, where %s', async (_name, bobWorks, branch) => {
+    const origin = makeRepo({ 'README.md': 'x\n' }, { under: home() });
+    /** One machine: its own checkout, store clone and working directories. */
+    const machine = (name: string) => {
+      const dir = path.join(home(), name);
+      fs.mkdirSync(dir);
+      const repo = path.join(dir, 'web');
+      runGit(['clone', '-q', origin, repo], dir);
+      runGit(['remote', 'set-url', 'origin', 'https://example.test/acme/web.git'], repo); // one namespace; never contacted
+      const vault = path.join(dir, 'store');
+      const base = makeCtx({ cwd: repo, env: { ...process.env, HARNESS_VAULT: vault, HARNESS_LOCAL: path.join(dir, 'local') } });
+      return { repo, vault, as: (actor: Actor, min: number): ToolContext => ({ ...base, actor, now: () => new Date(T0 + min * 60_000) }) };
+    };
+    type Machine = ReturnType<typeof machine>;
+    const sync = (from: Machine, to: Machine) => runGit(['pull', '-q', '--ff-only', from.vault, 'main'], to.vault);
+    const [a, b] = [machine('ada'), machine('bob')];
+
+    await startUnit(a.as(ada, 0));
+    await ok(vcsTool, { action: 'worktree', id: 'CL-1' }, a.as(ada, 0));
+    runGit(['clone', '-q', a.vault, b.vault], home());
+    await takeOver(b.as(bob, 1));
+    let synced = false;
+    // Only tools write to either store; what moves between them is a git pull.
+    const cleaning: ToolContext = {
+      ...a.as(ada, 2),
+      now: () => {
+        // the takeover arrives between cleanup's preflight and its record
+        if (!synced) {
+          synced = true;
+          sync(b, a);
+        }
+        return new Date(T0 + 120_000);
+      },
+    };
+    confirmationOf(await dispatch(vcsTool, { action: 'cleanup', id: 'CL-1' }, cleaning));
+    expect(runGit(['branch', '--list', 'CL-1'], a.repo)).toBe('');
+
+    if (bobWorks) await ok(vcsTool, { action: 'worktree', id: 'CL-1' }, b.as(bob, 3));
+    sync(b, a);
+    await takeOver(a.as(ada, 4));
+    const retry = await ok(vcsTool, { action: 'cleanup', id: 'CL-1' }, a.as(ada, 4));
+    expect(retry.envelope.data).toMatchObject({ branch_deleted: !bobWorks });
+    expect(stateOf(a.as(ada, 5), 'CL-1').branch).toBe(branch);
+    if (bobWorks) expect(runGit(['branch', '--list', 'CL-1'], b.repo)).toContain('CL-1');
+  }, 120_000);
 
   it('vcs cleanup with nothing to do is still re-checked', async () => {
     const w = makeWorld();

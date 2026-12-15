@@ -11,8 +11,9 @@ import { resolveGates, transitionAllowed, type ResolvedGate } from '../registry/
 import { action, defineTool, fail, recordAfter, result, type ToolContext, type ToolResult } from '../registry/tools.js';
 import { parseRequirement } from '../spec/requirement.js';
 import { branchNameFor } from '../store/ids.js';
-import type { EventDraft } from '../store/events.js';
+import type { EventData, EventDraft } from '../store/events.js';
 import { writeLocal } from '../store/local.js';
+import { eventsDir, readEvents } from '../store/log.js';
 import { own } from '../store/own.js';
 import { homeRelative } from '../store/paths.js';
 import type { CommitRecord } from '../store/state.js';
@@ -73,12 +74,20 @@ const pendingFile = (unit: LoadedUnit): string => path.join(unit.dir, '.pending-
 /** The branch cleanup deleted before its record succeeded. Machine-local; never enters the store. */
 const deletedFile = (unit: LoadedUnit): string => path.join(unit.dir, '.deleted-branch');
 
-/** What identifies that deletion: a commit recorded since means the branch went on living on another machine. */
-const deletion = (unit: LoadedUnit, branch: string): string => `${unit.state.commits.length} ${branch}`;
+/**
+ * What identifies that deletion: how often the branch was set or committed to, counted from the events because
+ * setting the same name again leaves the state as it was. One more means the branch lives on elsewhere. A count,
+ * not the last event: a sync can order another clone's event before it.
+ */
+function deletion(vault: string, unit: LoadedUnit, branch: string): string {
+  const { events } = readEvents(vault, eventsDir(vault, unit.ns, unit.id));
+  const uses = events.filter((e) => e.type === 'commit.recorded' || (e.type === 'field.set' && (e.data as EventData<'field.set'>).field === 'branch'));
+  return `${uses.length} ${branch}`;
+}
 
-function deletedHere(unit: LoadedUnit, branch: string): boolean {
+function deletedHere(unit: LoadedUnit, mark: string): boolean {
   const file = deletedFile(unit);
-  return fs.existsSync(file) && fs.readFileSync(file, 'utf8') === deletion(unit, branch);
+  return fs.existsSync(file) && fs.readFileSync(file, 'utf8') === mark;
 }
 
 /**
@@ -321,6 +330,7 @@ export const vcsTool = defineTool({
       schema: z.object({ id: z.string().describe('Unit id.') }),
       handler: async (input, ctx) =>
         withUnit(ctx, input.id, (unit, root) => {
+          const mark = unit.state.branch ? deletion(ctx.vault, unit, unit.state.branch) : ''; // as of the state being cleaned up
           requireClaim(ctx, unit); // before anything is removed
           const notes: string[] = [];
           // The same notes for the store's history, without the machine-local worktree path.
@@ -343,7 +353,7 @@ export const vcsTool = defineTool({
             } else if (isMerged(root, branch, into)) {
               const d = deleteBranch(root, branch, true);
               branchDeleted = d.ok;
-              if (d.ok) fs.writeFileSync(deletedFile(unit), deletion(unit, branch));
+              if (d.ok) fs.writeFileSync(deletedFile(unit), mark);
               notes.push(d.ok ? `deleted merged branch ${branch}` : `could not delete ${branch}: ${d.error}`);
               // git's error text can name local paths; keep it out of the store.
               shared.push(d.ok ? notes.at(-1)! : `could not delete ${branch}`);
@@ -351,7 +361,7 @@ export const vcsTool = defineTool({
               notes.push(`branch ${branch} is not merged into ${into}; kept`);
               shared.push(notes.at(-1)!);
             }
-          } else if (branch && deletedHere(unit, branch)) {
+          } else if (branch && deletedHere(unit, mark)) {
             branchDeleted = true; // by this action, before its record was refused
             notes.push(`deleted merged branch ${branch}`);
             shared.push(notes.at(-1)!);

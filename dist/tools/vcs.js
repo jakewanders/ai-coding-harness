@@ -12,6 +12,7 @@ import { action, defineTool, fail, recordAfter, result } from '../registry/tools
 import { parseRequirement } from '../spec/requirement.js';
 import { branchNameFor } from '../store/ids.js';
 import { writeLocal } from '../store/local.js';
+import { eventsDir, readEvents } from '../store/log.js';
 import { own } from '../store/own.js';
 import { homeRelative } from '../store/paths.js';
 import { loadUnit, note, record, requireClaim } from '../store/units.js';
@@ -63,11 +64,19 @@ function isUnitWorktree(root, dir, branch) {
 const pendingFile = (unit) => path.join(unit.dir, '.pending-commit');
 /** The branch cleanup deleted before its record succeeded. Machine-local; never enters the store. */
 const deletedFile = (unit) => path.join(unit.dir, '.deleted-branch');
-/** What identifies that deletion: a commit recorded since means the branch went on living on another machine. */
-const deletion = (unit, branch) => `${unit.state.commits.length} ${branch}`;
-function deletedHere(unit, branch) {
+/**
+ * What identifies that deletion: how often the branch was set or committed to, counted from the events because
+ * setting the same name again leaves the state as it was. One more means the branch lives on elsewhere. A count,
+ * not the last event: a sync can order another clone's event before it.
+ */
+function deletion(vault, unit, branch) {
+    const { events } = readEvents(vault, eventsDir(vault, unit.ns, unit.id));
+    const uses = events.filter((e) => e.type === 'commit.recorded' || (e.type === 'field.set' && e.data.field === 'branch'));
+    return `${uses.length} ${branch}`;
+}
+function deletedHere(unit, mark) {
     const file = deletedFile(unit);
-    return fs.existsSync(file) && fs.readFileSync(file, 'utf8') === deletion(unit, branch);
+    return fs.existsSync(file) && fs.readFileSync(file, 'utf8') === mark;
 }
 /**
  * The unrecorded commits a retry may record: the marker's, and only while the newest is HEAD. Any other commit
@@ -314,6 +323,7 @@ export const vcsTool = defineTool({
             describe: 'Remove the unit worktree, delete its branch if merged into the base, and clear state.worktree.',
             schema: z.object({ id: z.string().describe('Unit id.') }),
             handler: async (input, ctx) => withUnit(ctx, input.id, (unit, root) => {
+                const mark = unit.state.branch ? deletion(ctx.vault, unit, unit.state.branch) : ''; // as of the state being cleaned up
                 requireClaim(ctx, unit); // before anything is removed
                 const notes = [];
                 // The same notes for the store's history, without the machine-local worktree path.
@@ -339,7 +349,7 @@ export const vcsTool = defineTool({
                         const d = deleteBranch(root, branch, true);
                         branchDeleted = d.ok;
                         if (d.ok)
-                            fs.writeFileSync(deletedFile(unit), deletion(unit, branch));
+                            fs.writeFileSync(deletedFile(unit), mark);
                         notes.push(d.ok ? `deleted merged branch ${branch}` : `could not delete ${branch}: ${d.error}`);
                         // git's error text can name local paths; keep it out of the store.
                         shared.push(d.ok ? notes.at(-1) : `could not delete ${branch}`);
@@ -349,7 +359,7 @@ export const vcsTool = defineTool({
                         shared.push(notes.at(-1));
                     }
                 }
-                else if (branch && deletedHere(unit, branch)) {
+                else if (branch && deletedHere(unit, mark)) {
                     branchDeleted = true; // by this action, before its record was refused
                     notes.push(`deleted merged branch ${branch}`);
                     shared.push(notes.at(-1));
