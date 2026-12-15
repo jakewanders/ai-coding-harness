@@ -22,8 +22,6 @@ export declare function localDirSegment(folder: string): string;
  * remote or it cannot be parsed.
  */
 export declare function repoNamespace(remoteUrl: string | null, dirName: string): string;
-/** Directory holding a unit's records inside the vault. */
-export declare function unitDir(vault: string, ns: string, id: string): string;
 /** Local (never shared) data root: HARNESS_LOCAL, else `<home>/.harness/local`. */
 export declare function localRoot(env?: NodeJS.ProcessEnv): string;
 /**

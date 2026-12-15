@@ -83,10 +83,6 @@ export function repoNamespace(remoteUrl, dirName) {
         return fallback;
     return [host.toLowerCase(), ...segments].join('/');
 }
-/** Directory holding a unit's records inside the vault. */
-export function unitDir(vault, ns, id) {
-    return path.join(vault, ns, 'units', id);
-}
 /** Local (never shared) data root: HARNESS_LOCAL, else `<home>/.harness/local`. */
 export function localRoot(env = process.env) {
     if (env.HARNESS_LOCAL)

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { cacheRoot, expandHome, homeRelative, localDirSegment, repoNamespace, unitDir, vaultRoot } from '../../src/store/paths.js';
+import { cacheRoot, expandHome, homeRelative, localDirSegment, repoNamespace, vaultRoot } from '../../src/store/paths.js';
 
 describe('homeRelative / expandHome', () => {
   it('collapses a path under home to ~/ and expands it back', () => {
@@ -63,12 +63,6 @@ describe('repoNamespace', () => {
     expect(repoNamespace(null, 'dir')).toBe('local/dir');
     expect(repoNamespace('', 'dir')).toBe('local/dir');
     expect(repoNamespace('not a url', 'dir')).toBe('local/dir');
-  });
-});
-
-describe('unitDir', () => {
-  it('joins vault, namespace, units and id', () => {
-    expect(unitDir('/v', 'example.test/o/n', 'ABC-1')).toBe('/v/example.test/o/n/units/ABC-1');
   });
 });
 

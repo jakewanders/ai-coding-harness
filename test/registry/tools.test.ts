@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { envelope } from '../../src/contracts/envelope.js';
 import { defineTool, describeTool, dispatch, toolInputSchema, result } from '../../src/registry/tools.js';
 import { systemTool } from '../../src/tools/system.js';
-import { ensureVault } from '../../src/store/vault.js';
+import { ensureStore } from '../../src/store/log.js';
 import { VERSION } from '../../src/index.js';
 import { makeCtx } from '../helpers/ctx.js';
 
@@ -96,7 +96,7 @@ describe('system tool', () => {
     const ctx = makeCtx();
     const missing = await dispatch(systemTool, { action: 'health' }, ctx);
     expect(missing.envelope.data).toEqual({ vault: 'missing', node: process.version });
-    ensureVault(ctx.vault);
+    ensureStore(ctx.vault);
     const ok = await dispatch(systemTool, { action: 'health' }, ctx);
     expect(ok.envelope.data).toEqual({ vault: 'ok', node: process.version });
   });

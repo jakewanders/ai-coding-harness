@@ -194,7 +194,7 @@ export function storeHead(root: string): string | null;
   - `readEvents returns events in commit order even when ids sort the other way` (hand-craft two events whose ids invert their commit order)
   - `readEvents reports malformed json in skipped`
 - [x] **Step 2:** Run. Expected: FAIL.
-- [ ] **Step 3:** Implement. Use `execFileSync('git', …)` with `GIT_CONFIG_NOSYSTEM=1`.
+- [x] **Step 3:** Implement. Use `execFileSync('git', …)` with `GIT_CONFIG_NOSYSTEM=1`.
 - [x] **Step 4:** Run. Expected: PASS.
 - [x] **Step 5:** Commit: `feat(store): append-only event log in git`.
 

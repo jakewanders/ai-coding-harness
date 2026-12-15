@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { HarnessConfigSchema } from '../../src/config/schema.js';
 import { VERSION } from '../../src/index.js';
 import { dispatch } from '../../src/registry/tools.js';
-import { ensureVault } from '../../src/store/vault.js';
+import { ensureStore } from '../../src/store/log.js';
 import { systemTool } from '../../src/tools/system.js';
 import { makeCtx } from '../helpers/ctx.js';
 import { makeRepo } from '../helpers/git.js';
@@ -53,7 +53,7 @@ describe('system doctor', () => {
     expect(r.text).toContain('scripts.test');
     expect(r.text).toMatch(/vault/i);
     expect(r.text).toMatch(/dist/);
-    ensureVault(ctx.vault);
+    ensureStore(ctx.vault);
     const again = (await dispatch(systemTool, { action: 'doctor' }, ctx)).envelope.data as { vault: { exists: boolean; git: boolean } };
     expect(again.vault).toMatchObject({ exists: true, git: true });
   });
