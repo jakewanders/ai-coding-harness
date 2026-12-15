@@ -30,13 +30,29 @@ export function lastActivity(state: UnitState, email: string, agent?: string): s
   return latest;
 }
 
+/**
+ * The activity time the staleness rule trusts (R23 amended), in ms and never later than now, or null when none can
+ * be trusted. A future activity time is a skewed clock, not proof of life: it is ignored for claim.at.
+ */
+function trustedMs(at: string | null, claimAt: string, now: Date): number | null {
+  const act = at === null ? NaN : Date.parse(at);
+  const t = Number.isNaN(act) || act > now.getTime() ? Date.parse(claimAt) : act;
+  return Number.isNaN(t) ? null : Math.min(t, now.getTime());
+}
+
 /** Idle milliseconds since the holder was last active, or Infinity when no timestamp can be trusted. */
 function idleMs(at: string | null, claimAt: string, now: Date): number {
-  const act = at === null ? NaN : Date.parse(at);
-  // A future activity time is a skewed clock, not proof of life: ignore it and fall back to claim.at.
-  const t = Number.isNaN(act) || act > now.getTime() ? Date.parse(claimAt) : act;
-  if (Number.isNaN(t)) return Infinity;
-  return now.getTime() - Math.min(t, now.getTime());
+  const t = trustedMs(at, claimAt, now);
+  return t === null ? Infinity : now.getTime() - t;
+}
+
+/**
+ * When the claim holder (any session) was last active, by the same rule isStale uses (ms, never later than now),
+ * or null with no claim or no time to trust. The board shows this, so "stale" never sits beside "active just now".
+ */
+export function claimActivityAt(state: UnitState, now: Date): number | null {
+  const claim = state.claim;
+  return claim ? trustedMs(lastActivity(state, claim.email), claim.at, now) : null;
 }
 
 /** True when the unit has a claim whose holder has had no event for more than `staleMinutes`. */

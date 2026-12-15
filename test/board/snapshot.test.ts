@@ -4,7 +4,9 @@ import { describe, expect, it } from 'vitest';
 import { buildSnapshot, type Card, type Snapshot } from '../../src/board/snapshot.js';
 import { newEventId, type EventType, type HarnessEvent } from '../../src/store/events.js';
 import { ensureStore } from '../../src/store/log.js';
-import { STATUS_ORDER } from '../../src/team/claims.js';
+import { STATUS_ORDER, claimActivityAt, isStale } from '../../src/team/claims.js';
+import { replayUnit } from '../../src/store/replay.js';
+import { fetchThrottled, pendingCount, pushWithRetry } from '../../src/team/sync.js';
 import type { Actor } from '../../src/team/identity.js';
 import { appendEvents } from '../helpers/store.js';
 import { makeTeam, teamGit } from '../helpers/team.js';
@@ -290,6 +292,85 @@ describe('buildSnapshot', () => {
     expect(s.people[0]!.name.length).toBeLessThanOrEqual(60);
     expect(card(s, 'N-1').owner!.name).toBe(s.people[0]!.name);
     expect(JSON.stringify(s)).not.toContain(maria.email);
+  });
+
+  it('shows the activity time the staleness rule trusts, never a skewed future one (R23)', () => {
+    const root = store();
+    const future = new Date(NOW.getTime() + 3_600_000).toISOString();
+    appendEvents(root, [ev(NS, 'F-1', 'unit.created', created(), minsAgo(300)), ev(NS, 'F-1', 'activity', {}, future)]);
+    const s = buildSnapshot(root, OPTS);
+    // Stale, and last active when the claim was taken: not "active just now".
+    expect(card(s, 'F-1')).toMatchObject({ status: 'stale', lastActivityAt: minsAgo(300) });
+    // The same helper decides staleness, so the two cannot drift.
+    appendEvents(root, [ev(NS, 'F-2', 'unit.created', created(), minsAgo(30))]);
+    expect(card(buildSnapshot(root, OPTS), 'F-2')).toMatchObject({ status: 'in_progress', lastActivityAt: minsAgo(30) });
+    const { state } = replayUnit([ev(NS, 'F-3', 'unit.created', created(), minsAgo(300)), ev(NS, 'F-3', 'activity', {}, future)]);
+    expect(claimActivityAt(state!, NOW)).toBe(Date.parse(minsAgo(300)));
+    expect(isStale(state!, NOW, 120)).toBe(true);
+  });
+
+  it('counts skipped ledger events too', () => {
+    const root = store();
+    unit(root, NS, 'L-1');
+    const bad = `${NS}/ledger/L-ABCDEF/events/20260904T115900000Z-abcdef-0001.json`;
+    fs.mkdirSync(path.dirname(path.join(root, bad)), { recursive: true });
+    fs.writeFileSync(path.join(root, bad), '{ nope');
+    // And a namespace with only a ledger.
+    const lone = 'example.test/acme/ledger-only/ledger/L-XYZ/events/20260904T115900000Z-abcdef-0002.json';
+    fs.mkdirSync(path.dirname(path.join(root, lone)), { recursive: true });
+    fs.writeFileSync(path.join(root, lone), '{ nope');
+    teamGit(root, 'add', '-f', '--', bad, lone);
+    teamGit(root, '-c', 'user.name=x', '-c', 'user.email=x@example.test', '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'hand edit');
+    const s = buildSnapshot(root, OPTS);
+    expect(s.skipped).toBe(2);
+    expect(s.projects.map((p) => p.ns)).toEqual([NS]);
+  });
+
+  it('a done card shows no question or dependency signal', () => {
+    const root = store();
+    unit(root, NS, 'D-1', { at: minsAgo(30) });
+    unit(root, NS, 'D-2', { at: minsAgo(30) });
+    appendEvents(root, [
+      ev(NS, 'D-2', 'depends.set', { on: ['D-1'] }, minsAgo(29)),
+      ev(NS, 'D-2', 'report.recorded', report('inspect', 'blocked', minsAgo(28), { questions: ['Still open?'] }), minsAgo(28)),
+    ]);
+    finish(root, NS, 'D-2', minsAgo(10));
+    add(root, NS, 'D-2', 'review.verdict', { cycle: 0, verdict: 'ship' }, minsAgo(9));
+    unit(root, NS, 'D-3', { at: minsAgo(30) });
+    appendEvents(root, [ev(NS, 'D-3', 'depends.set', { on: ['D-1'] }, minsAgo(29))]);
+    finish(root, NS, 'D-3', minsAgo(10));
+    const s = buildSnapshot(root, OPTS);
+    expect(card(s, 'D-2')).toMatchObject({ status: 'done', signal: 'Review says ship' });
+    expect(card(s, 'D-3')).toMatchObject({ status: 'done', signal: null });
+  });
+
+  it('takes the title from the first heading outside code blocks, reading only the start of the doc', () => {
+    const root = store();
+    unit(root, NS, 'C-1', { ref: 'SIT-12' });
+    doc(root, NS, 'C-1', 'requirement.md', '```\n# not a heading\n```\n~~~sh\n# nor this\n~~~\n# Real title\n');
+    unit(root, NS, 'C-2', { ref: 'SIT-13' });
+    // The heading sits past the prefix the reader looks at: the ref shows, and the big doc is never read whole.
+    doc(root, NS, 'C-2', 'requirement.md', `${'filler line\n'.repeat(20_000)}# Too far down\n`);
+    const s = buildSnapshot(root, OPTS);
+    expect(card(s, 'C-1').title).toBe('Real title');
+    expect(card(s, 'C-2').title).toBe('SIT-13');
+  });
+
+  it('maps unsynced units across two clones through sync', () => {
+    const { machines } = makeTeam(2);
+    const [a, b] = machines as [string, string];
+    unit(a, NS, 'X');
+    expect(card(buildSnapshot(a, OPTS), 'X').unsynced).toBe(true);
+    expect(pushWithRetry(a).ok).toBe(true);
+    expect(card(buildSnapshot(a, OPTS), 'X').unsynced).toBe(false);
+    unit(b, NS, 'Y', { actor: maria });
+    expect(fetchThrottled(b, { force: true }).ok).toBe(true); // rebases Y onto X
+    expect(buildSnapshot(b, OPTS).cards.map((c) => [c.id, c.unsynced])).toEqual([['X', false], ['Y', true]]);
+    expect(pendingCount(b)).toBe(1);
+    add(b, NS, 'X', 'activity', {}, minsAgo(1), maria);
+    expect(buildSnapshot(b, OPTS).cards.map((c) => [c.id, c.unsynced])).toEqual([['X', true], ['Y', true]]);
+    expect(pushWithRetry(b).ok).toBe(true);
+    expect(buildSnapshot(b, OPTS).cards.every((c) => !c.unsynced)).toBe(true);
   });
 
   it('is empty for a folder with no store', () => {

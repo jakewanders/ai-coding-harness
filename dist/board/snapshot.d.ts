@@ -44,7 +44,8 @@ export interface SnapshotOptions {
 /**
  * The board's snapshot of the whole team store (§7.6): one card per unit with its derived status (§7.4), owner,
  * title and most important signal; per-project counts; and the people who own cards. Reads the local clone only:
- * one `git ls-tree` for the namespaces, then one `git log` and one `git cat-file` per namespace (R26), plus a few
- * local ref reads for sync state. No network, nothing written. Done units older than `doneDays` count but get no card.
+ * one `git ls-tree` for the namespaces, then per namespace one `git log` and one `git cat-file` for its units (R26)
+ * and the same for its ledger (only to count skips), plus a few local ref reads for sync state. No network, nothing
+ * written. Done units older than `doneDays` count in `counts` but get no card (R86: the page says how many are hidden).
  */
 export declare function buildSnapshot(storeRoot: string, opts: SnapshotOptions): Snapshot;

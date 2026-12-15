@@ -8,6 +8,11 @@ export declare const STATUS_ORDER: readonly UnitStatus[];
 export declare function staleMinutesOf(config: HarnessConfig): number;
 /** Latest activity ISO string for a person (optionally one agent), or null. */
 export declare function lastActivity(state: UnitState, email: string, agent?: string): string | null;
+/**
+ * When the claim holder (any session) was last active, by the same rule isStale uses (ms, never later than now),
+ * or null with no claim or no time to trust. The board shows this, so "stale" never sits beside "active just now".
+ */
+export declare function claimActivityAt(state: UnitState, now: Date): number | null;
 /** True when the unit has a claim whose holder has had no event for more than `staleMinutes`. */
 export declare function isStale(state: UnitState, now: Date, staleMinutes: number): boolean;
 /**

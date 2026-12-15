@@ -36,3 +36,8 @@ export declare function staleDocs(storeRoot: string, workdir: string, state: Uni
  * file is outside the unit's own docs (R57), missing, reached through a symlink, or not a regular file. Writes nothing.
  */
 export declare function readSharedDoc(storeRoot: string, state: UnitState, name: string): string | null;
+/**
+ * Like readSharedDoc, but reads at most the first `maxBytes` of the doc, with the same checks (R57, symlinks,
+ * regular file). For callers that only need its start, so a huge doc costs no more than a small one.
+ */
+export declare function readSharedDocPrefix(storeRoot: string, state: UnitState, name: string, maxBytes: number): string | null;

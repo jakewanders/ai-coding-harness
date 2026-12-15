@@ -188,6 +188,27 @@ export function readSharedDoc(storeRoot: string, state: UnitState, name: string)
   return readPinned(storeRoot, state, name)?.toString('utf8') ?? null;
 }
 
+/**
+ * Like readSharedDoc, but reads at most the first `maxBytes` of the doc, with the same checks (R57, symlinks,
+ * regular file). For callers that only need its start, so a huge doc costs no more than a small one.
+ */
+export function readSharedDocPrefix(storeRoot: string, state: UnitState, name: string, maxBytes: number): string | null {
+  if (!isSharedDoc(name)) return null;
+  const found = ownDoc(storeRoot, state, name);
+  if (typeof found === 'string') return null;
+  let fd: number | null = null;
+  try {
+    fd = fs.openSync(found.file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
+    const buf = Buffer.alloc(maxBytes);
+    const n = fs.readSync(fd, buf, 0, maxBytes, 0);
+    return buf.subarray(0, n).toString('utf8');
+  } catch {
+    return null;
+  } finally {
+    if (fd !== null) fs.closeSync(fd);
+  }
+}
+
 function readPinned(storeRoot: string, state: UnitState, name: string): Buffer | null {
   if (!isSharedDoc(name)) return null;
   const found = ownDoc(storeRoot, state, name);

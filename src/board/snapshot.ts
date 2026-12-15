@@ -5,14 +5,14 @@ import { openQuestions } from '../conductor/questions.js';
 import { DEFAULTS } from '../config/defaults.js';
 import { git } from '../git/exec.js';
 import { isSafeId, isSafeNamespace } from '../store/local.js';
-import { TEAM_FILE, readNamespaceEvents, storeHead, trackedFiles } from '../store/log.js';
+import { TEAM_FILE, readLedgerEvents, readNamespaceEvents, storeHead, trackedFiles } from '../store/log.js';
 import { replayUnit } from '../store/replay.js';
 import { storeEnv } from '../store/repo.js';
 import { STAGE_NAMES } from '../store/schema.js';
 import type { ReviewVerdict, StageName, UnitState } from '../store/state.js';
-import { readSharedDoc } from '../store/workdir.js';
+import { readSharedDocPrefix } from '../store/workdir.js';
 import { list } from '../team/check.js';
-import { STATUS_ORDER, deriveStatus, lastActivity, type UnitStatus } from '../team/claims.js';
+import { STATUS_ORDER, claimActivityAt, deriveStatus, type UnitStatus } from '../team/claims.js';
 import { lastFetchAt, pendingUnits, syncRefusal } from '../team/sync.js';
 import { safeText } from '../text/safe.js';
 
@@ -45,6 +45,8 @@ const MAX_TEAM = 60;
 const MAX_ACK = 40;
 const MAX_ACKS = 10;
 const MAX_SYNC_ERROR = 500;
+/** How much of requirement.md the title is looked for in: its start, so a huge doc costs no more than a small one. */
+const TITLE_PREFIX_BYTES = 64 * 1024;
 /** Most dependency ids a "Waits on" signal names before "and N more". */
 const WAITS_SHOWN = 3;
 
@@ -54,8 +56,8 @@ const VERDICT_WORDS: Record<ReviewVerdict, string> = {
   not_ready: 'Review says not ready',
 };
 
-/** `<ns>/units/<id>/events/<file>.json`, matched from the right: the last `/units/` is the container. */
-const EVENT_FILE = /^(.+)\/units\/[^/]+\/events\/[^/]+\.json$/;
+/** `<ns>/units/<id>/events/<file>.json` or `<ns>/ledger/<id>/events/<file>.json`, matched from the right. */
+const EVENT_FILE = /^(.+)\/(units|ledger)\/[^/]+\/events\/[^/]+\.json$/;
 
 const byText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
@@ -71,8 +73,9 @@ function clampedMs(at: string | undefined, now: Date): number | null {
 /**
  * The board's snapshot of the whole team store (§7.6): one card per unit with its derived status (§7.4), owner,
  * title and most important signal; per-project counts; and the people who own cards. Reads the local clone only:
- * one `git ls-tree` for the namespaces, then one `git log` and one `git cat-file` per namespace (R26), plus a few
- * local ref reads for sync state. No network, nothing written. Done units older than `doneDays` count but get no card.
+ * one `git ls-tree` for the namespaces, then per namespace one `git log` and one `git cat-file` for its units (R26)
+ * and the same for its ledger (only to count skips), plus a few local ref reads for sync state. No network, nothing
+ * written. Done units older than `doneDays` count in `counts` but get no card (R86: the page says how many are hidden).
  */
 export function buildSnapshot(storeRoot: string, opts: SnapshotOptions): Snapshot {
   const { now, staleMinutes } = opts;
@@ -100,6 +103,7 @@ export function buildSnapshot(storeRoot: string, opts: SnapshotOptions): Snapsho
   const cutoff = now.getTime() - (opts.doneDays ?? DONE_DAYS) * MS_PER_DAY;
 
   for (const ns of namespaces(storeRoot, snapshot)) {
+    snapshot.skipped += readLedgerEvents(storeRoot, ns).skipped.length;
     const states = new Map<string, UnitState>();
     for (const [id, read] of readNamespaceEvents(storeRoot, ns)) {
       snapshot.skipped += read.skipped.length;
@@ -142,7 +146,7 @@ export function buildSnapshot(storeRoot: string, opts: SnapshotOptions): Snapsho
 }
 
 /**
- * Every namespace with a unit event file at the store's tip, from one `git ls-tree`. A namespace that is not safe
+ * Every namespace with a unit or ledger event file at the store's tip, from one `git ls-tree`. A namespace that is not safe
  * is left out, and its event files count as skipped.
  */
 function namespaces(storeRoot: string, snapshot: Snapshot): string[] {
@@ -216,40 +220,77 @@ function cardFor(
     // The name is filled in once every event is read; the email is capped after it is used as a key.
     owner: claim ? { email: claim.email, name: '' } : null,
     lastActivityAt: activityAt(state, now),
-    signal: signalOf(state, states, unsynced, now, staleMinutes),
+    signal: signalOf(state, status, states, unsynced, now, staleMinutes),
     acknowledged: (claim?.acknowledged ?? []).slice(0, MAX_ACKS).map((a) => safeText(a, MAX_ACK)),
     unsynced,
   };
 }
 
 /**
- * The first `# ` heading of the latest requirement.md, read through the safe doc reader (own docs only, no
- * symlinks: R57, R69), else the source ref, else the id. Cleaned and capped.
+ * The first `# ` heading outside fenced code blocks in the start of the latest requirement.md, read through the safe
+ * doc reader (own docs only, no symlinks: R57, R69), else the source ref, else the id. Cleaned and capped.
  */
 function titleOf(storeRoot: string, state: UnitState, id: string): string {
-  const requirement = readSharedDoc(storeRoot, state, 'requirement.md');
-  const heading = requirement === null ? undefined : /^# (.+)$/m.exec(requirement)?.[1];
+  const requirement = readSharedDocPrefix(storeRoot, state, 'requirement.md', TITLE_PREFIX_BYTES);
+  const heading = requirement === null ? undefined : firstHeading(requirement);
   return safeText(heading ?? '', MAX_TITLE) || safeText(state.source.ref ?? '', MAX_TITLE) || id;
 }
 
-/** The owner's latest activity, or anyone's when there is no owner; a future time shows as now (R23). */
-function activityAt(state: UnitState, now: Date): string | null {
-  const at = state.claim
-    ? lastActivity(state, state.claim.email)
-    : (state.last_activity ?? []).reduce<string | null>((latest, a) => (latest === null || Date.parse(a.at) > Date.parse(latest) ? a.at : latest), null);
-  if (at === null) return null;
-  const t = Date.parse(at);
-  if (Number.isNaN(t)) return null;
-  return t > now.getTime() ? now.toISOString() : at;
+/** The text of the first `# ` line not inside a ``` or ~~~ fence (CommonMark: a fence closes on its own kind, at least as long). */
+function firstHeading(markdown: string): string | undefined {
+  let fence: string | null = null;
+  for (const line of markdown.split(/\r?\n/)) {
+    const marker = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
+    if (fence !== null) {
+      if (marker && marker[0] === fence[0] && marker.length >= fence.length && line.trim() === marker) fence = null;
+      continue;
+    }
+    if (marker) {
+      fence = marker;
+      continue;
+    }
+    const heading = /^# (.+)$/.exec(line)?.[1];
+    if (heading !== undefined) return heading;
+  }
+  return undefined;
 }
 
-/** The one signal that matters most: open questions, then unfinished dependencies, then the latest verdict, then sync. */
-function signalOf(state: UnitState, states: Map<string, UnitState>, unsynced: boolean, now: Date, staleMinutes: number): string | null {
-  if (state.awaiting_answer) {
+/**
+ * When the owner was last active, by the rule staleness uses (claimActivityAt, R23 amended): a skewed future time
+ * is not trusted, so a stale card never reads "active just now". Without an owner, anyone's latest trusted time.
+ */
+function activityAt(state: UnitState, now: Date): string | null {
+  let t: number | null;
+  if (state.claim) {
+    t = claimActivityAt(state, now);
+  } else {
+    t = null;
+    for (const a of state.last_activity ?? []) {
+      const at = Date.parse(a.at);
+      if (!Number.isNaN(at) && at <= now.getTime() && (t === null || at > t)) t = at;
+    }
+  }
+  return t === null ? null : new Date(t).toISOString();
+}
+
+/**
+ * The one signal that matters most: open questions, then unfinished dependencies, then the latest verdict, then
+ * sync. A done unit waits on nothing, so it never shows a question or dependency signal.
+ */
+function signalOf(
+  state: UnitState,
+  status: UnitStatus,
+  states: Map<string, UnitState>,
+  unsynced: boolean,
+  now: Date,
+  staleMinutes: number,
+): string | null {
+  const done = status === 'done';
+  if (!done && state.awaiting_answer) {
     const n = Math.max(1, openQuestions(state).length);
     return `${n} question${n === 1 ? '' : 's'}`;
   }
-  const waits = (state.depends ?? []).filter((dep) => {
+  const waits = done ? [] : (state.depends ?? []).filter((dep) => {
     const other = dep === state.id ? undefined : states.get(dep);
     return !other || deriveStatus(other, states, now, staleMinutes) !== 'done';
   });
