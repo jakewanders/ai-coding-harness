@@ -39,7 +39,7 @@ config_errors:
 | `unit` | string | Unit id, usually the ticket key. |
 | `mode` | string | Resolved run mode name (`thorough`, `express`, `sketch`, or a kit-defined mode). |
 | `stage` | string | Stage or flow this brief was rendered for. |
-| `repo` | string | Repo namespace derived from the remote, or the directory name when there is none. |
+| `repo` | string | Repo namespace in lower case, derived from the remote, or from the directory name when there is none. |
 | `worktree` | string or null | Home-relative path of the unit's worktree, `null` when working in place. |
 | `base_branch` | string | Branch the unit will merge into. |
 | `root` | string | Absolute plugin install root. Prose refers to it as `@root/`. |

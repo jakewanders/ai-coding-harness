@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { envelope } from '../contracts/envelope.js';
 import { action, defineTool, result } from '../registry/tools.js';
 import { readIndex, rebuildIndex, searchIndex } from '../store/index.js';
+import { canonicalNamespace } from '../store/paths.js';
 export const recallTool = defineTool({
     name: 'recall',
     description: 'Cross-unit search over digests by keyword, and rebuilding of the digest index.',
@@ -14,7 +15,8 @@ export const recallTool = defineTool({
                 limit: z.number().int().positive().max(100).optional().describe('Maximum hits (default 10).'),
             }),
             handler: async (input, ctx) => {
-                const hits = searchIndex(readIndex(ctx.vault, ctx.env), input.query, { repo: input.repo, limit: input.limit });
+                const repo = input.repo === undefined ? undefined : canonicalNamespace(input.repo);
+                const hits = searchIndex(readIndex(ctx.vault, ctx.env), input.query, { repo, limit: input.limit });
                 const text = hits.length
                     ? hits.map((h) => `- ${h.id} (${h.repo}, score ${h.score}, matched ${h.matched.join(' ')}): ${h.summary}`).join('\n')
                     : `No matches for "${input.query}".`;

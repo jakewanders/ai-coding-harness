@@ -65,12 +65,21 @@ export function repoNamespace(remoteUrl, dirName) {
         return fallback;
     const { host, repoPath } = remote;
     const segments = repoPath
-        .replace(/\.git\/?$/, '')
+        .replace(/\.git\/?$/i, '')
         .split('/')
         .filter((s) => s.length > 0);
     if (segments.length < 2)
         return fallback;
-    return namespaceSegments(host.toLowerCase(), segments).join('/');
+    return canonicalNamespace(namespaceSegments(host.toLowerCase(), segments).join('/'));
+}
+/**
+ * The one spelling of a namespace (R51): lower case. Namespaces derived from a
+ * remote, `repos:` keys and typed namespaces all go through it, so letter case
+ * never splits a repo. The accepted cost: on a case-sensitive host, two repos
+ * whose paths differ only in case share a namespace.
+ */
+export function canonicalNamespace(ns) {
+    return ns.toLowerCase();
 }
 /** Local (never shared) data root: HARNESS_LOCAL, else `<home>/.harness/local`. */
 export function localRoot(env = process.env) {

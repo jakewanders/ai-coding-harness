@@ -22,6 +22,13 @@ export declare function localDirSegment(folder: string): string;
  * remote or it cannot be parsed safely. Every segment is store-safe, see remote.ts (R50).
  */
 export declare function repoNamespace(remoteUrl: string | null, dirName: string): string;
+/**
+ * The one spelling of a namespace (R51): lower case. Namespaces derived from a
+ * remote, `repos:` keys and typed namespaces all go through it, so letter case
+ * never splits a repo. The accepted cost: on a case-sensitive host, two repos
+ * whose paths differ only in case share a namespace.
+ */
+export declare function canonicalNamespace(ns: string): string;
 /** Local (never shared) data root: HARNESS_LOCAL, else `<home>/.harness/local`. */
 export declare function localRoot(env?: NodeJS.ProcessEnv): string;
 /**

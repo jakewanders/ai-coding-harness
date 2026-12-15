@@ -1,5 +1,6 @@
 import type { z } from 'zod';
 import type { ConfigError } from '../contracts/header.js';
+import { canonicalNamespace } from '../store/paths.js';
 import { REMOVED_KEYS, upgradeLegacyConfig } from './legacy.js';
 import { HarnessConfigSchema, type HarnessConfig } from './schema.js';
 import { lineOfPath, type LocatedDocument } from './yaml.js';
@@ -50,6 +51,33 @@ export function validKeysAt(root: z.ZodTypeAny, segments: Array<string | number>
   return d.type === 'object' && d.shape ? Object.keys(d.shape) : undefined;
 }
 
+// ---- namespaces (R51) ---------------------------------------------------------
+
+/**
+ * One layer with every namespace it names canonicalized, so layers merge on one key.
+ * An error when two of its `repos:` keys differ only in letter case.
+ */
+function canonicalizeLayer(config: HarnessConfig, file: string, located: LocatedDocument | null): { config: HarnessConfig } | { error: ConfigError } {
+  const out = { ...config };
+  if (config.repos) {
+    const typed = new Map<string, string>();
+    for (const key of Object.keys(config.repos)) {
+      const ns = canonicalNamespace(key);
+      const first = typed.get(ns);
+      if (first !== undefined) {
+        const message = `repos keys "${first}" and "${key}" differ only in letter case, which namespaces ignore; keep one`;
+        return { error: { file, path: `repos.${key}`, line: located ? lineOfPath(located, ['repos', key]) : null, message } };
+      }
+      typed.set(ns, key);
+    }
+    out.repos = Object.fromEntries(Object.entries(config.repos).map(([key, profile]) => [canonicalNamespace(key), profile]));
+  }
+  if (config.tickets) {
+    out.tickets = config.tickets.map((rule) => (rule.repo ? { ...rule, repo: canonicalNamespace(rule.repo) } : rule));
+  }
+  return { config: out };
+}
+
 // ---- layer validation ---------------------------------------------------------
 
 function issueToError(issue: z.core.$ZodIssue, file: string, located: LocatedDocument | null): ConfigError {
@@ -73,7 +101,7 @@ function issueToError(issue: z.core.$ZodIssue, file: string, located: LocatedDoc
   };
 }
 
-/** Validate one layer's raw value. Returns the typed config or a single ConfigError. */
+/** Validate one layer's raw value. Returns the typed config, its namespaces canonical, or a single ConfigError. */
 export function validateLayer(raw: unknown, file: string, located: LocatedDocument | null): { config: HarnessConfig; deprecations?: string[] } | { error: ConfigError } {
   if (!isPlainObject(raw)) {
     return { error: { file, path: '', line: located ? lineOfPath(located, []) : null, message: 'config must be a mapping' } };
@@ -106,6 +134,8 @@ export function validateLayer(raw: unknown, file: string, located: LocatedDocume
     const issue = result.error.issues[0]!;
     return { error: issueToError(issue, file, located) };
   }
-  return upgraded.notes.length ? { config: result.data, deprecations: upgraded.notes.map((n) => `${file}: ${n}`) } : { config: result.data };
+  const canonical = canonicalizeLayer(result.data, file, located);
+  if ('error' in canonical) return canonical;
+  return upgraded.notes.length ? { ...canonical, deprecations: upgraded.notes.map((n) => `${file}: ${n}`) } : canonical;
 }
 

@@ -3,9 +3,10 @@ import { envelope } from '../contracts/envelope.js';
 import '../gates/index.js';
 import { action, defineTool, fail, result } from '../registry/tools.js';
 import { addLedgerEntry, readLedger, readLedgerEntry, updateLedgerEntry } from '../store/ledger.js';
+import { canonicalNamespace } from '../store/paths.js';
 import { toolNamespace } from '../store/units.js';
 function repoOf(ctx, repo) {
-    return repo ?? toolNamespace(ctx);
+    return repo === undefined ? toolNamespace(ctx) : canonicalNamespace(repo);
 }
 function line(e) {
     return `- ${e.id} [${e.kind}, ${e.status}] ${e.text}${e.origin_unit ? ` (from ${e.origin_unit})` : ''}${e.last_checked_unit ? ` — last checked by ${e.last_checked_unit}` : ''}`;

@@ -175,3 +175,58 @@ describe('team config', () => {
     expect(repo.errors.map((e) => [e.path, e.message])).toContainEqual(['store', '"store" was replaced by "team" (see README "Team setup")']);
   });
 });
+
+describe('repos keys ignore letter case (R51)', () => {
+  const TYPED = 'Example.TEST/Acme/Web';
+  const NS = 'example.test/acme/web';
+
+  it('merges kit, user and repo keys that differ only in case with the normal precedence', () => {
+    userFile(`schema: 1\nrepos:\n  ${TYPED}:\n    base_branch: develop\n    commands: { test: user-test, lint: user-lint }\n`);
+    const { cwd } = fakeRepo(`schema: 1\nrepos:\n  ${NS}:\n    commands: { test: repo-test }\n`);
+    const kit = { repos: { 'example.test/ACME/web': { base_branch: 'kit', tags: ['kit-tag'] } } };
+    const loaded = loadConfig({ cwd, env: process.env, kitFragments: [kit] });
+    expect(loaded.errors).toEqual([]);
+    expect(loaded.config.repos).toEqual({
+      [NS]: { base_branch: 'develop', tags: ['kit-tag'], commands: { test: 'repo-test', lint: 'user-lint' } },
+    });
+  });
+
+  it('canonicalizes the repo of a ticket rule', () => {
+    userFile(`schema: 1\ntickets:\n  - { pattern: '^ABC-', repo: ${TYPED} }\n`);
+    const loaded = loadConfig({ cwd: makeTmpDir('harness-nogit'), env: process.env });
+    expect(loaded.config.tickets?.[0]?.repo).toBe(NS);
+  });
+
+  const duplicate = `repos:\n  ${NS}:\n    base_branch: main\n  ${TYPED}:\n    base_branch: trunk\n`;
+  const bothKeys = new RegExp(`"${NS}".*"${TYPED}"`);
+
+  it.each(['user', 'repo'] as const)('two such keys in the %s layer are an error for that layer', (layer) => {
+    const text = `schema: 1\n${duplicate}`;
+    const user = userFile(layer === 'user' ? text : 'schema: 1\nprotected_branches: [kept]\n');
+    const { root, cwd } = fakeRepo(layer === 'repo' ? text : 'schema: 1\nprotected_branches: [kept]\n');
+    const file = layer === 'user' ? user : path.join(root, '.harness.yaml');
+    const loaded = loadConfig({ cwd, env: process.env });
+    expect(loaded.errors).toEqual([expect.objectContaining({ file, path: `repos.${TYPED}`, line: 5, message: expect.stringMatching(bothKeys) })]);
+    expect(loaded.layers.find((l) => l.name === layer)).toMatchObject({ ok: false, file });
+    expect(loaded.config.repos).toEqual({});
+    expect(loaded.config.protected_branches).toEqual(['kept']);
+  });
+
+  it('two such keys in a kit fragment are an error for that fragment', () => {
+    const kit = { repos: { [NS]: {}, [TYPED]: {} } };
+    const loaded = loadConfig({ cwd: makeTmpDir('harness-nogit'), env: process.env, kitFragments: [kit] });
+    expect(loaded.errors).toEqual([expect.objectContaining({ file: 'kit-fragment-1', message: expect.stringMatching(bothKeys) })]);
+    expect(loaded.layers.find((l) => l.name === 'kit')).toMatchObject({ ok: false });
+  });
+
+  it('two such keys in a kit on disk name the kit file and line, not a missing kit', () => {
+    const kits = makeTmpDir('harness-kits-case');
+    fs.mkdirSync(path.join(kits, 'dup'));
+    const file = path.join(kits, 'dup', 'kit.yaml');
+    fs.writeFileSync(file, duplicate);
+    userFile('schema: 1\nkits: [dup]\n');
+    const loaded = loadConfig({ cwd: makeTmpDir('harness-nogit'), env: { ...process.env, HARNESS_KIT_PATHS: kits } });
+    expect(loaded.errors).toEqual([expect.objectContaining({ file, line: 4, message: expect.stringMatching(bothKeys) })]);
+    expect(loaded.config.repos).toEqual({});
+  });
+});

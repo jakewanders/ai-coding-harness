@@ -70,12 +70,12 @@ describe('repoNamespace: canonical forms', () => {
   });
 
   it.each([
-    ['https://github.com/Acme/Web.git', 'github.com/Acme/Web'], // harness-lint: allow
+    ['https://github.com/Acme/Web.git', 'github.com/acme/web'], // harness-lint: allow
     ['git@github.com:acme/my_repo.js.git', 'github.com/acme/my_repo.js'], // harness-lint: allow
-    ['https://gitlab.com/Group/Sub/app-2.git', 'gitlab.com/Group/Sub/app-2'], // harness-lint: allow
+    ['https://gitlab.com/Group/Sub/app-2.git', 'gitlab.com/group/sub/app-2'], // harness-lint: allow
     ['https://example.test/o/x--y-', 'example.test/o/x--y-'],
     ['https://example.test/o/%77eb', 'example.test/o/web'],
-    ['https://tfs.example.test/tfs/Default/app/_git/web', 'tfs.example.test/tfs/Default/app/_git/web'],
+    ['https://tfs.example.test/tfs/Default/app/_git/web', 'tfs.example.test/tfs/default/app/_git/web'],
     ['https://dev.azure.com/org/project/_git/repo/extra', 'dev.azure.com/org/project/_git/repo/extra'],
     ['git@ssh.dev.azure.com:v3/org/repo', 'ssh.dev.azure.com/v3/org/repo'],
     ['org@vs-ssh.visualstudio.com:project/_git/repo', 'vs-ssh.visualstudio.com/project/_git/repo'],

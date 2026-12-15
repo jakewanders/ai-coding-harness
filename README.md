@@ -357,8 +357,10 @@ build instructions and lets everything else pass with a warning.
 
 Layers, rising precedence: built-in defaults, kit fragments, `~/.harness/config.yaml` (or
 `HARNESS_CONFIG`), then `.harness.yaml` at the git root. Mappings merge; lists and scalars
-replace. A broken layer is skipped and reported in every brief and in `system doctor`. The
-record store defaults to `~/.harness/vault`; `HARNESS_VAULT` overrides it and `HARNESS_HOME`
+replace. A broken layer is skipped and reported in every brief and in `system doctor`.
+Repo namespaces are lower case, so `repos:` keys match whatever their letter case, and two
+keys in one layer that differ only in case are an error for that layer.
+The record store defaults to `~/.harness/vault`; `HARNESS_VAULT` overrides it and `HARNESS_HOME`
 replaces the home directory (the test suite sets both to temp dirs). `system config` shows the merged result with provenance, proposes a repo file, and writes it
 on request.
 
