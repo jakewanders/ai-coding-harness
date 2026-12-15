@@ -36,6 +36,11 @@ export declare function fetchThrottled(root: string, opts?: {
 /** How many local commits have not reached the team remote yet; 0 for a solo store (or no store). */
 export declare function pendingCount(root: string): number;
 /**
+ * Whether the store file at `rel` is on the team remote, as far as this machine knows: the last upstream it
+ * accepted has it. Local only (no network); false for a solo store or before the first push.
+ */
+export declare function onRemote(root: string, rel: string): boolean;
+/**
  * Whether push output says another push got there first, so fetch, check, rebase and retry: a plain `[rejected]`
  * (fetch first, non-fast-forward), or a `[remote rejected]` whose reason is a ref-update race (two pushes passed the
  * remote's checks at once). Any other `[remote rejected]` (a hook, a protected branch) is the remote saying no,

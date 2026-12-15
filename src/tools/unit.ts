@@ -20,7 +20,7 @@ import { own } from '../store/own.js';
 import type { Report, SourceKind, StageName, UnitState } from '../store/state.js';
 import { applyTransition } from '../store/transition.js';
 import {
-  actorOf, canWrite, claimUnit, listUnitIds, loadUnit, note, record, requireClaim, resolveUnit, toolNamespace,
+  actorOf, canWrite, claimUnit, listUnitIds, loadUnit, note, record, refreshIfTentative, requireClaim, resolveUnit, toolNamespace,
   unreadableUnit, type ClaimOutcome, type LoadedUnit, type NewUnit,
 } from '../store/units.js';
 import { readSharedDoc } from '../store/workdir.js';
@@ -295,6 +295,7 @@ export const unitTool = defineTool({
         fetchBefore(ctx);
         let unit = loadUnit(ctx, input.id);
         if (!unit) return notFound(input.id, ctx);
+        unit = refreshIfTentative(ctx, unit); // a tentative claim may have lost: decide on the team's state (R80)
         if (input.to !== undefined && !isCoreStage(input.to)) return fail(`unit advance: unknown target stage "${input.to}"; core stages: ${CORE_ORDER.join(', ')}`);
         if (unit.state.stage === 'wrap_up') return fail(`unit ${unit.id} is already closed`);
         // A holder is never asked again. Anyone else claims before the gates run, and advances from the claimed state.
@@ -461,8 +462,9 @@ export const unitTool = defineTool({
       describe: "Give up this agent's claim on a unit; only the holder releases.",
       schema: z.object({ id: z.string().describe('Unit id.') }),
       handler: async (input, ctx) => {
-        const unit = loadUnit(ctx, input.id);
-        if (!unit) return notFound(input.id, ctx);
+        const found = loadUnit(ctx, input.id);
+        if (!found) return notFound(input.id, ctx);
+        const unit = refreshIfTentative(ctx, found); // a claim that lost a race is not ours to release (R80)
         if (!canWrite(ctx, unit)) return releaseRefused(unit, ctx);
         record(ctx, unit, [{ type: 'claim.released', data: { reason: 'manual' } }]);
         const summary = `unit ${idText(unit.id)} released`;

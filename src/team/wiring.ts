@@ -3,10 +3,12 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DEFAULTS } from '../config/defaults.js';
 import type { HarnessConfig } from '../config/schema.js';
+import { git } from '../git/exec.js';
 import { lockHeld } from '../store/lock.js';
+import { storeEnv } from '../store/repo.js';
 import {
-  FETCH_THROTTLE_MS, PUSH_LOCK_STALE_MS, fetchThrottled, kickBackgroundSync, lastFetchAt, pushLockFile, pushWithRetry, runSyncLoop,
-  startSyncProcess, type FetchResult,
+  FETCH_THROTTLE_MS, PUSH_LOCK_STALE_MS, dirtyFile, fetchThrottled, kickBackgroundSync, lastFetchAt, onRemote, pendingCount, pushLockFile,
+  pushWithRetry, runSyncLoop, startSyncProcess, type FetchResult,
 } from './sync.js';
 
 /**
@@ -26,6 +28,8 @@ export interface SyncContext {
   vault: string;
   config: { config: HarnessConfig };
   syncMode?: SyncMode;
+  /** How long a claim's push waits for a push already running on this machine; tests shorten it. */
+  syncLockWaitMs?: number;
 }
 
 const modeOf = (ctx: SyncContext): SyncMode => ctx.syncMode ?? 'background';
@@ -36,15 +40,22 @@ export function syncCliPath(): string {
 }
 
 /**
- * Whether the store has a team remote. Reads `.git/config` and spawns nothing, so a solo store pays one file read
- * per write and the server's timer never blocks on git. Sync itself still checks the store properly.
+ * Whether the store has a team remote: git's own answer for `remote.origin.url`, includes and all. One local git
+ * call, never the network. Nothing that is not a git repository has one.
  */
 export function hasOrigin(root: string): boolean {
-  try {
-    return /^\s*\[remote\s+"origin"\]/m.test(fs.readFileSync(path.join(root, '.git', 'config'), 'utf8'));
-  } catch {
-    return false;
-  }
+  if (!fs.existsSync(path.join(root, '.git'))) return false;
+  const r = git(['config', '--get', 'remote.origin.url'], root, storeEnv());
+  return r.ok && r.stdout.trim() !== '';
+}
+
+/**
+ * Whether the claim with event id `claimId` on unit `id` is still only on this machine (tentative): the store has
+ * a team remote, and the last upstream it accepted lacks the claim's event file (R80). Local git only.
+ */
+export function claimUnpushed(ctx: SyncContext, ns: string, id: string, claimId: string): boolean {
+  if (!hasOrigin(ctx.vault)) return false;
+  return !onRemote(ctx.vault, path.posix.join(ns, 'units', id, 'events', `${claimId}.json`));
 }
 
 /**
@@ -102,7 +113,7 @@ export function pushClaim(ctx: SyncContext): ClaimSync {
     : { state: 'solo', tentative: false, detail: 'solo' };
   if (!hasOrigin(ctx.vault)) return solo();
   if (modeOf(ctx) === 'off') return { state: 'off', tentative: true, detail: 'sync is off' };
-  const p = pushWithRetry(ctx.vault);
+  const p = pushWithRetry(ctx.vault, ctx.syncLockWaitMs === undefined ? {} : { lockWaitMs: ctx.syncLockWaitMs });
   if (p.ok && p.detail === 'solo') return solo();
   // `up to date`: nothing of ours is missing from the remote, so a push already running took it there.
   if (p.ok && (p.pushed || p.detail === 'up to date')) return { state: 'confirmed', tentative: false, detail: p.detail };
@@ -127,15 +138,19 @@ export function pollMs(config: HarnessConfig): number {
 export type TickResult = 'solo' | 'busy' | 'throttled' | 'started';
 
 /**
- * One tick of the server's periodic sync. Reads two files and at most starts a detached `team sync`: no git runs in
- * the server process, so its event loop never waits on the network. The started run fetches (throttled) and pushes
+ * One tick of the server's periodic sync. Runs only local git (never the network) and at most starts a detached
+ * `team sync`, so the server's event loop never waits on a remote. The started run fetches (throttled) and pushes
  * whatever is pending, even after an offline failure cleared the dirty flag, because a run is itself a request.
- * Skipped while a push runs on this machine, or while a fetch was tried within the throttle window (that run, or
- * the next tick, covers it).
+ * Skipped while a push runs on this machine. A pending push or a set dirty flag always starts a run (M2); with
+ * nothing to push, a fetch tried within the throttle window skips the tick.
  */
 export function periodicTick(root: string, cliPath: string, now: Date = new Date()): TickResult {
   if (!hasOrigin(root)) return 'solo';
   if (lockHeld(pushLockFile(root), PUSH_LOCK_STALE_MS)) return 'busy';
+  if (fs.existsSync(dirtyFile(root)) || pendingCount(root) > 0) {
+    startSyncProcess(root, cliPath);
+    return 'started';
+  }
   const last = lastFetchAt(root);
   const age = last === null ? Infinity : now.getTime() - last;
   if (age >= 0 && age < FETCH_THROTTLE_MS) return 'throttled';

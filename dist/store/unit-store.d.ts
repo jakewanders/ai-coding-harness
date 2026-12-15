@@ -45,6 +45,12 @@ export interface LoadOptions {
  */
 export declare function loadUnit(ctx: NamespaceContext & Pick<ToolContext, 'vault'>, id: string, opts?: LoadOptions): LoadedUnit | null;
 /**
+ * Before writing on a tentative claim, fetch (forced) so the write is judged on what the team has (R80). Returns
+ * the unit reloaded when anything was fetched. Offline, the fetch fails and the unit is returned as it was: the
+ * claim stays tentative and the write goes ahead as before. A confirmed claim costs one local git call, no fetch.
+ */
+export declare function refreshIfTentative(ctx: ToolContext, unit: LoadedUnit): LoadedUnit;
+/**
  * Record events for one ledger entry (`<ns>/ledger/<id>/events`) in one
  * commit, through the same redaction and screen as unit writes. Throws
  * ScreenError (nothing written) on a screen hit.

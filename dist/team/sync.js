@@ -269,6 +269,14 @@ export function pendingCount(root) {
         return 0;
     return pending(root, storeBranch(root));
 }
+/**
+ * Whether the store file at `rel` is on the team remote, as far as this machine knows: the last upstream it
+ * accepted has it. Local only (no network); false for a solo store or before the first push.
+ */
+export function onRemote(root, rel) {
+    const up = revParse(root, upstreamRef(storeBranch(root)));
+    return up !== null && git(['cat-file', '-e', `${up}:${rel}`], root, storeEnv()).ok;
+}
 /** Why a `[remote rejected]` push lost a race for the ref on the remote, not a refusal (R78). */
 const REF_RACE = /incorrect old value|cannot lock ref|failed to update ref|stale info/i;
 /**

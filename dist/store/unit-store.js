@@ -6,7 +6,7 @@ import { holdsClaim, staleMinutesOf } from '../team/claims.js';
 import { ClaimRequiredError, NotOwnerError, decideClaim, decideWrite, needsClaim } from '../team/decide.js';
 import { resolveActor } from '../team/identity.js';
 import { loadTeamView } from '../team/view.js';
-import { pushClaim, syncAfterWrite } from '../team/wiring.js';
+import { claimUnpushed, fetchBefore, pushClaim, syncAfterWrite } from '../team/wiring.js';
 import { EventSchema, newEventId } from './events.js';
 import { ID_RULE, MAX_ID, isSafeId, isSafeNamespace, readLocal, workdirFor, workdirPath } from './local.js';
 import { ensureStore, eventsDir, ledgerEventsDir, readEvents, withWriteLock } from './log.js';
@@ -80,18 +80,42 @@ function orderedIds(at, actor, count, taken) {
 function underLock(ctx, fn, opts = {}) {
     const actor = actorOf(ctx); // resolving can spawn git: not under the lock
     let committed = false;
-    const out = withWriteLock(ctx.vault, (append) => fn({
-        root: ctx.vault,
-        actor,
-        at: ctx.now(),
-        append: (...args) => {
-            append(...args);
-            committed = true;
-        },
-    }));
-    if (committed && opts.push !== 'claim')
-        syncAfterWrite(ctx);
-    return out;
+    try {
+        return withWriteLock(ctx.vault, (append) => fn({
+            root: ctx.vault,
+            actor,
+            at: ctx.now(),
+            append: (...args) => {
+                append(...args);
+                committed = true;
+            },
+        }));
+    }
+    finally {
+        // A commit asks for a push even when something after it failed: it is in the store either way (M3).
+        if (committed && opts.push !== 'claim')
+            syncAfterWrite(ctx);
+    }
+}
+/**
+ * Whether the actor holds the unit's claim and that claim is still only on this machine (tentative): it was made
+ * offline, or its push has not landed. Such a claim may have lost a race the remote already decided (R80).
+ */
+function holdsTentative(ctx, unit, state, actor) {
+    return holdsClaim(state, actor) && Boolean(state.claim.id) && claimUnpushed(ctx, unit.ns, unit.id, state.claim.id);
+}
+/**
+ * Before writing on a tentative claim, fetch (forced) so the write is judged on what the team has (R80). Returns
+ * the unit reloaded when anything was fetched. Offline, the fetch fails and the unit is returned as it was: the
+ * claim stays tentative and the write goes ahead as before. A confirmed claim costs one local git call, no fetch.
+ */
+export function refreshIfTentative(ctx, unit) {
+    if (!holdsTentative(ctx, unit, unit.state, actorOf(ctx)))
+        return unit;
+    const f = fetchBefore(ctx, true);
+    if (!f?.fetched)
+        return unit;
+    return loadUnit(ctx, unit.id, { ns: unit.ns, materialize: false }) ?? unit;
 }
 /**
  * Build, validate, screen and commit events for one stream (a unit, or a
@@ -235,10 +259,19 @@ export function record(ctx, unit, drafts, opts = {}) {
     const notFound = () => new Error(`unit "${unit.id}" not found in ${unit.ns}`);
     if (!hasStore(ctx.vault))
         throw notFound();
+    // On a tentative claim, see what the team decided first (R80): a claim that lost a race writes nothing more.
+    const before = 'state' in unit ? unit.state : replayed(ctx.vault, unit.ns, unit.id).state;
+    const actor = actorOf(ctx);
+    const tentative = before !== null && holdsTentative(ctx, unit, before, actor);
+    if (tentative)
+        fetchBefore(ctx, true);
     underLock(ctx, (w) => {
         const { state } = replayed(ctx.vault, unit.ns, unit.id);
         if (!state)
             throw notFound();
+        // Every write, notes included: the loser's events would otherwise land on the winner's unit.
+        if (tentative && !holdsClaim(state, w.actor))
+            throw refusal(ctx, unit.ns, unit.id, w.actor, w.at);
         const docs = opts.captureDocs === false ? [] : captureDocs(unit.dir);
         const lead = admit(ctx, w, unit, state, drafts, docs.length > 0 || opts.needsClaim === true);
         refuseStale(ctx, unit, state, docs);

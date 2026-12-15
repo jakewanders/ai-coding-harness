@@ -18,6 +18,7 @@ export {
   loadUnit,
   namespaceFor,
   record,
+  refreshIfTentative,
   requireClaim,
   toolNamespace,
   unreadableUnit,

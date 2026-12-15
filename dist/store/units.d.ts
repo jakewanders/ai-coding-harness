@@ -2,7 +2,7 @@ import type { ToolContext } from '../registry/tools.js';
 import type { EventDraft } from './events.js';
 import type { NamespaceContext } from './unit-store.js';
 import { type LoadOptions, type LoadedUnit } from './unit-store.js';
-export { actorOf, canWrite, claimUnit, createUnit, listUnitIds, loadUnit, namespaceFor, record, requireClaim, toolNamespace, unreadableUnit, type ClaimOutcome, type LoadedUnit, type LoadOptions, type NamespaceContext, type NewUnit, } from './unit-store.js';
+export { actorOf, canWrite, claimUnit, createUnit, listUnitIds, loadUnit, namespaceFor, record, refreshIfTentative, requireClaim, toolNamespace, unreadableUnit, type ClaimOutcome, type LoadedUnit, type LoadOptions, type NamespaceContext, type NewUnit, } from './unit-store.js';
 /** Unit id implied by the checked-out branch, or null. */
 export declare function unitFromCwd(ctx: NamespaceContext & Pick<ToolContext, 'vault'>): string | null;
 /** Resolve `id` when given, else the branch-implied unit. */

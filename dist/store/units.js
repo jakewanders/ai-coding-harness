@@ -5,7 +5,7 @@ import { unitFromBranch } from './ids.js';
 import { listUnitIds, loadUnit, toolNamespace } from './unit-store.js';
 // Unit lookups for tools. Everything reads and writes through the event-backed
 // facade in unit-store.ts; this module only adds branch-based resolution.
-export { actorOf, canWrite, claimUnit, createUnit, listUnitIds, loadUnit, namespaceFor, record, requireClaim, toolNamespace, unreadableUnit, } from './unit-store.js';
+export { actorOf, canWrite, claimUnit, createUnit, listUnitIds, loadUnit, namespaceFor, record, refreshIfTentative, requireClaim, toolNamespace, unreadableUnit, } from './unit-store.js';
 /** Unit id implied by the checked-out branch, or null. */
 export function unitFromCwd(ctx) {
     const branch = currentBranch(ctx.cwd);

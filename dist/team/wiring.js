@@ -2,24 +2,33 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DEFAULTS } from '../config/defaults.js';
+import { git } from '../git/exec.js';
 import { lockHeld } from '../store/lock.js';
-import { FETCH_THROTTLE_MS, PUSH_LOCK_STALE_MS, fetchThrottled, kickBackgroundSync, lastFetchAt, pushLockFile, pushWithRetry, runSyncLoop, startSyncProcess, } from './sync.js';
+import { storeEnv } from '../store/repo.js';
+import { FETCH_THROTTLE_MS, PUSH_LOCK_STALE_MS, dirtyFile, fetchThrottled, kickBackgroundSync, lastFetchAt, onRemote, pendingCount, pushLockFile, pushWithRetry, runSyncLoop, startSyncProcess, } from './sync.js';
 const modeOf = (ctx) => ctx.syncMode ?? 'background';
 /** The `team sync` entry point next to this build: dist/cli.js when running from dist. */
 export function syncCliPath() {
     return fileURLToPath(new URL('../cli.js', import.meta.url));
 }
 /**
- * Whether the store has a team remote. Reads `.git/config` and spawns nothing, so a solo store pays one file read
- * per write and the server's timer never blocks on git. Sync itself still checks the store properly.
+ * Whether the store has a team remote: git's own answer for `remote.origin.url`, includes and all. One local git
+ * call, never the network. Nothing that is not a git repository has one.
  */
 export function hasOrigin(root) {
-    try {
-        return /^\s*\[remote\s+"origin"\]/m.test(fs.readFileSync(path.join(root, '.git', 'config'), 'utf8'));
-    }
-    catch {
+    if (!fs.existsSync(path.join(root, '.git')))
         return false;
-    }
+    const r = git(['config', '--get', 'remote.origin.url'], root, storeEnv());
+    return r.ok && r.stdout.trim() !== '';
+}
+/**
+ * Whether the claim with event id `claimId` on unit `id` is still only on this machine (tentative): the store has
+ * a team remote, and the last upstream it accepted lacks the claim's event file (R80). Local git only.
+ */
+export function claimUnpushed(ctx, ns, id, claimId) {
+    if (!hasOrigin(ctx.vault))
+        return false;
+    return !onRemote(ctx.vault, path.posix.join(ns, 'units', id, 'events', `${claimId}.json`));
 }
 /**
  * After a local commit: ask for a push. Background starts (or wakes) the detached sync and returns at once. Any
@@ -67,7 +76,7 @@ export function pushClaim(ctx) {
         return solo();
     if (modeOf(ctx) === 'off')
         return { state: 'off', tentative: true, detail: 'sync is off' };
-    const p = pushWithRetry(ctx.vault);
+    const p = pushWithRetry(ctx.vault, ctx.syncLockWaitMs === undefined ? {} : { lockWaitMs: ctx.syncLockWaitMs });
     if (p.ok && p.detail === 'solo')
         return solo();
     // `up to date`: nothing of ours is missing from the remote, so a push already running took it there.
@@ -90,17 +99,21 @@ export function pollMs(config) {
     return (config.team?.poll_seconds ?? DEFAULTS.team.poll_seconds) * 1000;
 }
 /**
- * One tick of the server's periodic sync. Reads two files and at most starts a detached `team sync`: no git runs in
- * the server process, so its event loop never waits on the network. The started run fetches (throttled) and pushes
+ * One tick of the server's periodic sync. Runs only local git (never the network) and at most starts a detached
+ * `team sync`, so the server's event loop never waits on a remote. The started run fetches (throttled) and pushes
  * whatever is pending, even after an offline failure cleared the dirty flag, because a run is itself a request.
- * Skipped while a push runs on this machine, or while a fetch was tried within the throttle window (that run, or
- * the next tick, covers it).
+ * Skipped while a push runs on this machine. A pending push or a set dirty flag always starts a run (M2); with
+ * nothing to push, a fetch tried within the throttle window skips the tick.
  */
 export function periodicTick(root, cliPath, now = new Date()) {
     if (!hasOrigin(root))
         return 'solo';
     if (lockHeld(pushLockFile(root), PUSH_LOCK_STALE_MS))
         return 'busy';
+    if (fs.existsSync(dirtyFile(root)) || pendingCount(root) > 0) {
+        startSyncProcess(root, cliPath);
+        return 'started';
+    }
     const last = lastFetchAt(root);
     const age = last === null ? Infinity : now.getTime() - last;
     if (age >= 0 && age < FETCH_THROTTLE_MS)

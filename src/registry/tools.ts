@@ -18,6 +18,8 @@ export interface ToolContext {
   actor?: Actor;
   /** How writes sync with the team remote; `background` when absent. Tests use `inline`. */
   syncMode?: SyncMode;
+  /** How long a claim's push waits for one already running on this machine; tests shorten it. */
+  syncLockWaitMs?: number;
 }
 
 export interface ToolResult {

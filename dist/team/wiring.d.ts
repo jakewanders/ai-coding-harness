@@ -17,14 +17,21 @@ export interface SyncContext {
         config: HarnessConfig;
     };
     syncMode?: SyncMode;
+    /** How long a claim's push waits for a push already running on this machine; tests shorten it. */
+    syncLockWaitMs?: number;
 }
 /** The `team sync` entry point next to this build: dist/cli.js when running from dist. */
 export declare function syncCliPath(): string;
 /**
- * Whether the store has a team remote. Reads `.git/config` and spawns nothing, so a solo store pays one file read
- * per write and the server's timer never blocks on git. Sync itself still checks the store properly.
+ * Whether the store has a team remote: git's own answer for `remote.origin.url`, includes and all. One local git
+ * call, never the network. Nothing that is not a git repository has one.
  */
 export declare function hasOrigin(root: string): boolean;
+/**
+ * Whether the claim with event id `claimId` on unit `id` is still only on this machine (tentative): the store has
+ * a team remote, and the last upstream it accepted lacks the claim's event file (R80). Local git only.
+ */
+export declare function claimUnpushed(ctx: SyncContext, ns: string, id: string, claimId: string): boolean;
 /**
  * After a local commit: ask for a push. Background starts (or wakes) the detached sync and returns at once. Any
  * failure is swallowed: the commit is safe locally, counted as pending, and the next write, hook or timer retries.
@@ -56,11 +63,11 @@ export declare function tentativeLines(sync: ClaimSync): string[];
 export declare function pollMs(config: HarnessConfig): number;
 export type TickResult = 'solo' | 'busy' | 'throttled' | 'started';
 /**
- * One tick of the server's periodic sync. Reads two files and at most starts a detached `team sync`: no git runs in
- * the server process, so its event loop never waits on the network. The started run fetches (throttled) and pushes
+ * One tick of the server's periodic sync. Runs only local git (never the network) and at most starts a detached
+ * `team sync`, so the server's event loop never waits on a remote. The started run fetches (throttled) and pushes
  * whatever is pending, even after an offline failure cleared the dirty flag, because a run is itself a request.
- * Skipped while a push runs on this machine, or while a fetch was tried within the throttle window (that run, or
- * the next tick, covers it).
+ * Skipped while a push runs on this machine. A pending push or a set dirty flag always starts a run (M2); with
+ * nothing to push, a fetch tried within the throttle window skips the tick.
  */
 export declare function periodicTick(root: string, cliPath: string, now?: Date): TickResult;
 /** Start the server's periodic sync. The timer never keeps the process alive. */

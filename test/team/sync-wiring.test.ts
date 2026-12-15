@@ -172,6 +172,36 @@ describe('ordinary writes push in the background', () => {
   });
 });
 
+describe('sync plumbing', () => {
+  it('a write that fails after its commit still asks for a push (M3)', async () => {
+    const t = team();
+    await start(t.a.as(ada));
+    const ctx = t.a.as(ada, 1);
+    const { record, loadUnit } = await import('../../src/store/units.js');
+    const unit = loadUnit(ctx, 'W-1')!;
+    const manifest = path.join(unit.dir, '.materialized.json');
+    fs.rmSync(manifest, { force: true });
+    fs.mkdirSync(manifest); // the bookkeeping after the commit fails
+    fs.writeFileSync(path.join(unit.dir, 'plan.md'), '# Plan\n');
+    expect(() => record(ctx, unit, [{ type: 'history.note', data: { text: 'with a doc' } }])).toThrow();
+    expect(t.events(t.a.vault, 'W-1').some((e) => e.type === 'doc.written')).toBe(true);
+    expect(t.remoteHead()).toBe(storeHead(t.a.vault));
+  });
+
+  it('an origin set through an included config file counts (M5)', async () => {
+    const { hasOrigin } = await import('../../src/team/wiring.js');
+    const t = team();
+    const inc = path.join(makeTmpDir('inc'), 'remote.inc');
+    const url = teamGit(t.a.vault, 'remote', 'get-url', 'origin');
+    teamGit(t.a.vault, 'remote', 'remove', 'origin');
+    expect(hasOrigin(t.a.vault)).toBe(false);
+    fs.writeFileSync(inc, `[remote "origin"]\n\turl = ${url}\n`);
+    teamGit(t.a.vault, 'config', 'include.path', inc);
+    expect(hasOrigin(t.a.vault)).toBe(true);
+    expect(hasOrigin(makeTmpDir('not-a-repo'))).toBe(false);
+  });
+});
+
 describe('claims push in the foreground', () => {
   it('claim offline is tentative', async () => {
     const t = team();
@@ -208,7 +238,9 @@ describe('claims push in the foreground', () => {
     const holder = spawn('sleep', ['30'], { stdio: 'ignore' });
     try {
       fs.writeFileSync(pushLockFile(t.a.vault), JSON.stringify({ pid: holder.pid, at: Date.now() }));
-      const r = await ok(t.a.as(ada, 2), { action: 'claim', id: 'W-1' }); // waits the bounded 15 s, then pending
+      const t0 = Date.now();
+      const r = await ok(t.a.as(ada, 2, { syncLockWaitMs: 500 }), { action: 'claim', id: 'W-1' });
+      expect(Date.now() - t0).toBeLessThan(5000);
       expect(r.text).toContain(TENTATIVE);
       expect(dataOf(r)).toMatchObject({ tentative: true });
     } finally {
@@ -281,21 +313,75 @@ describe('claims push in the foreground', () => {
     expect(stateOf(t.a.as(carol), 'W-1')).toMatchObject({ stage: 'define', claim: { email: bob.email } });
   });
 
-  it('a tentative claim that loses on reconnect gets needs_confirmation on its next write', async () => {
+  /** Ada claims W-1 offline (tentative), Bob claims it online (confirmed), and Ada comes back: nothing has synced. */
+  async function lostWhileOffline() {
     const t = team();
     await start(t.a.as(ada));
     await ok(t.a.as(ada, 1), { action: 'release', id: 'W-1' });
-    for (const m of [t.a, t.b]) runSyncLoop(m.vault);
+    runSyncLoop(t.b.vault);
     t.a.offline();
     expect(dataOf(await ok(t.a.as(ada, 2), { action: 'claim', id: 'W-1' }))).toMatchObject({ tentative: true });
     expect(dataOf(await ok(t.b.as(bob, 3), { action: 'claim', id: 'W-1' }))).toMatchObject({ tentative: false });
     t.a.online();
-    runSyncLoop(t.a.vault); // the server's periodic sync, or a hook
-    const refused = confirmationOf(await report(t.a.as(ada, 4)));
+    return t;
+  }
+
+  it('a tentative claim that loses on reconnect gets needs_confirmation on its next write (R80)', async () => {
+    const t = await lostWhileOffline();
+    const before = storeHead(t.a.vault);
+    const refused = confirmationOf(await report(t.a.as(ada, 4), 'W-1', 'ADA-STRAY'));
     expect(refused.warnings.map((w) => w.code)).toEqual(['claimed_by_other']);
+    expect(t.events(t.a.vault, 'W-1').some((e) => e.type === 'report.recorded')).toBe(false);
+    expect(storeHead(t.a.vault)).not.toBe(before); // the forced fetch brought Bob's claim in, and nothing of Ada's was added on top
+    expect(t.events(t.a.vault, 'W-1').at(-1)!.actor.email).toBe(ada.email); // still her losing claim.taken, rebased last
     // and a claim says the same at once: its forced fetch sees the remote first
     const again = confirmationOf(await call(t.a.as(ada, 5), { action: 'claim', id: 'W-1' }));
     expect(again.warnings.map((w) => w.code)).toEqual(['claimed_by_other']);
+  });
+
+  it('release by a tentative claim that lost says so instead of ok (R80)', async () => {
+    const t = await lostWhileOffline();
+    const r = await call(t.a.as(ada, 4), { action: 'release', id: 'W-1' });
+    expect(r.envelope.ok, r.text).toBe(false);
+    expect(r.text).toMatch(/held by Bob/);
+    expect(t.events(t.a.vault, 'W-1').some((e) => e.type === 'claim.released' && e.actor.email === ada.email && e.at > new Date(T0 + 3 * 60_000).toISOString())).toBe(false);
+    expect(stateOf(t.a.as(ada), 'W-1').claim).toMatchObject({ email: bob.email });
+  });
+
+  it('advance by a tentative claim that lost asks first, even inside the fetch throttle (R80)', async () => {
+    const t = await lostWhileOffline();
+    const asked = confirmationOf(await call(t.a.as(ada, 4), { action: 'advance', id: 'W-1' }));
+    expect(asked.warnings.map((w) => w.code)).toEqual(['claimed_by_other']);
+    expect(t.events(t.a.vault, 'W-1').filter((e) => e.type === 'stage.advanced')).toHaveLength(0);
+  });
+
+  it('a note from a tentative claim that lost is refused too: every write to the unit (R80)', async () => {
+    const t = await lostWhileOffline();
+    const { record, loadUnit } = await import('../../src/store/units.js');
+    const ctx = t.a.as(ada, 4);
+    const unit = loadUnit(ctx, 'W-1', { materialize: false })!;
+    expect(() => record(ctx, unit, [{ type: 'history.note', data: { text: 'stray' } }])).toThrow(/needs a claim/);
+    expect(t.events(t.a.vault, 'W-1').some((e) => e.type === 'history.note' && (e.data as { text: string }).text === 'stray')).toBe(false);
+  });
+
+  it('while still offline, writes on a tentative claim go on as before (R80)', async () => {
+    const t = team();
+    await start(t.a.as(ada));
+    await ok(t.a.as(ada, 1), { action: 'release', id: 'W-1' });
+    t.a.offline();
+    await ok(t.a.as(ada, 2), { action: 'claim', id: 'W-1' });
+    const r = await report(t.a.as(ada, 3));
+    expect(r.envelope.ok, r.text).toBe(true);
+  });
+
+  it('a confirmed claim fetches nothing before its writes (R80 costs nothing on the normal path)', async () => {
+    const t = team();
+    await start(t.a.as(ada));
+    t.a.offline(); // a fetch would fail loudly in the stamp; none must run
+    const stamp = fs.readFileSync(fetchStampFile(t.a.vault), 'utf8');
+    await new Promise((r) => setTimeout(r, 5));
+    expect((await report(t.a.as(ada, 1))).envelope.ok).toBe(true);
+    expect(fs.readFileSync(fetchStampFile(t.a.vault), 'utf8')).toBe(stamp);
   });
 
   it('claim fetches first, so a claim made elsewhere is seen before deciding', async () => {
@@ -376,13 +462,19 @@ describe('the server and the background process', () => {
     await report(t.a.as(ada, 1));
     expect(pendingCount(t.a.vault)).toBe(1);
     teamGit(t.a.vault, 'config', '--unset', 'remote.origin.pushurl');
-    expect(periodicTick(t.a.vault, DIST_CLI)).toBe('throttled'); // a fetch just ran on this machine
-    const later = new Date(Date.now() + 60_000);
-    expect(periodicTick(t.a.vault, DIST_CLI, later)).toBe('started');
+    // A fetch just ran on this machine, but a pending push is never held back by the fetch throttle (M2).
+    expect(periodicTick(t.a.vault, DIST_CLI)).toBe('started');
     expect(await until(() => pendingCount(t.a.vault) === 0, 20_000)).toBe(true);
     expect(t.remoteHead()).toBe(storeHead(t.a.vault));
     await settled(t.a.vault);
   }, 60_000);
+
+  it('the periodic tick waits out the fetch throttle only when nothing is pending', async () => {
+    const t = team();
+    await start(t.a.as(ada));
+    expect(pendingCount(t.a.vault)).toBe(0);
+    expect(periodicTick(t.a.vault, '/nonexistent/cli.js')).toBe('throttled');
+  });
 
   it('the periodic tick does nothing for a solo store, and while a push runs', () => {
     const root = makeTmpDir('wiring-solo');

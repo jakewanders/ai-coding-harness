@@ -17,7 +17,7 @@ import { foreignPullRepo } from '../store/pull-repo.js';
 import { ID_RULE, MAX_ID, isSafeId } from '../store/local.js';
 import { own } from '../store/own.js';
 import { applyTransition } from '../store/transition.js';
-import { actorOf, canWrite, claimUnit, listUnitIds, loadUnit, note, record, requireClaim, resolveUnit, toolNamespace, unreadableUnit, } from '../store/units.js';
+import { actorOf, canWrite, claimUnit, listUnitIds, loadUnit, note, record, refreshIfTentative, requireClaim, resolveUnit, toolNamespace, unreadableUnit, } from '../store/units.js';
 import { readSharedDoc } from '../store/workdir.js';
 import { MAX_LISTED, ackToken, asksUser, checkStart, holderName, idText, list, safeText, shownWarnings, unfinishedDependencies } from '../team/check.js';
 import { isDone, staleMinutesOf } from '../team/claims.js';
@@ -288,6 +288,7 @@ export const unitTool = defineTool({
                 let unit = loadUnit(ctx, input.id);
                 if (!unit)
                     return notFound(input.id, ctx);
+                unit = refreshIfTentative(ctx, unit); // a tentative claim may have lost: decide on the team's state (R80)
                 if (input.to !== undefined && !isCoreStage(input.to))
                     return fail(`unit advance: unknown target stage "${input.to}"; core stages: ${CORE_ORDER.join(', ')}`);
                 if (unit.state.stage === 'wrap_up')
@@ -457,9 +458,10 @@ export const unitTool = defineTool({
             describe: "Give up this agent's claim on a unit; only the holder releases.",
             schema: z.object({ id: z.string().describe('Unit id.') }),
             handler: async (input, ctx) => {
-                const unit = loadUnit(ctx, input.id);
-                if (!unit)
+                const found = loadUnit(ctx, input.id);
+                if (!found)
                     return notFound(input.id, ctx);
+                const unit = refreshIfTentative(ctx, found); // a claim that lost a race is not ours to release (R80)
                 if (!canWrite(ctx, unit))
                     return releaseRefused(unit, ctx);
                 record(ctx, unit, [{ type: 'claim.released', data: { reason: 'manual' } }]);
