@@ -45,6 +45,22 @@ export declare function fetchThrottled(root: string, opts?: {
     now?: () => Date;
     timeoutMs?: number;
 }): FetchResult;
+/**
+ * netGit without blocking the caller's event loop: git runs in its own process group, and on the timeout, an
+ * abort or its own exit the whole group is killed, so a hung transport (or a grandchild holding the output open)
+ * never outlives the call.
+ */
+export declare function netGitAsync(root: string, args: string[], timeoutMs: number, signal?: AbortSignal): Promise<NetResult>;
+/**
+ * fetchThrottled({ force: true }) for a caller whose event loop must stay free (the board server): the fetch runs
+ * in a git child process, awaited; only the local integration (under the write lock, never across a network call)
+ * runs in this process. Stamps the attempt like fetchThrottled.
+ */
+export declare function fetchNow(root: string, opts?: {
+    timeoutMs?: number;
+    signal?: AbortSignal;
+    now?: () => Date;
+}): Promise<FetchResult>;
 /** How many local commits have not reached the team remote yet; 0 for a solo store (or no store). */
 export declare function pendingCount(root: string): number;
 /**

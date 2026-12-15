@@ -148,10 +148,14 @@ const upstreamRef = (branch: string): string => `refs/remotes/${REMOTE}/${branch
 const INCOMING = 'refs/harness/incoming';
 const incomingRef = (branch: string): string => `${INCOMING}/${branch}`;
 
+// `--refmap=` stops git from also moving the remote-tracking refs on its own.
+const FETCH_ARGS = ['fetch', '-q', '--no-tags', '--prune', '--refmap=', REMOTE, `+refs/heads/*:${INCOMING}/*`];
+
+const fetchDetail = (r: NetResult): { ok: boolean; detail: string } =>
+  r.ok ? { ok: true, detail: 'fetched' } : { ok: false, detail: scrubDetail(`fetch failed: ${r.stderr || 'no output'}`) };
+
 function fetchRemote(root: string, timeoutMs: number): { ok: boolean; detail: string } {
-  // `--refmap=` stops git from also moving the remote-tracking refs on its own.
-  const r = netGit(root, ['fetch', '-q', '--no-tags', '--prune', '--refmap=', REMOTE, `+refs/heads/*:${INCOMING}/*`], timeoutMs);
-  return r.ok ? { ok: true, detail: 'fetched' } : { ok: false, detail: scrubDetail(`fetch failed: ${r.stderr || 'no output'}`) };
+  return fetchDetail(netGit(root, FETCH_ARGS, timeoutMs));
 }
 
 /** The refusal of an upstream that no longer holds what this store last accepted from it (R75). */
@@ -259,6 +263,88 @@ export function fetchThrottled(
   writeStamp(root, now);
   const f = fetchRemote(root, opts.timeoutMs ?? NET_TIMEOUT_MS);
   if (!f.ok) return { fetched: false, ok: false, detail: f.detail };
+  const i = integrate(root);
+  return { fetched: true, ok: i.ok, detail: i.detail };
+}
+
+/** Most output kept from an async network git call; the rest is dropped. */
+const NET_OUTPUT_MAX = 64 * 1024;
+
+/**
+ * netGit without blocking the caller's event loop: git runs in its own process group, and on the timeout, an
+ * abort or its own exit the whole group is killed, so a hung transport (or a grandchild holding the output open)
+ * never outlives the call.
+ */
+export function netGitAsync(root: string, args: string[], timeoutMs: number, signal?: AbortSignal): Promise<NetResult> {
+  return new Promise((resolve) => {
+    if (signal?.aborted) {
+      resolve({ ok: false, stdout: '', stderr: 'stopped', timedOut: false });
+      return;
+    }
+    const child = spawn('git', args, {
+      cwd: root,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      detached: true,
+      env: { ...process.env, ...storeEnv(), GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', GCM_INTERACTIVE: 'never' },
+    });
+    let stdout = '';
+    let stderr = '';
+    const keep = (prev: string, chunk: Buffer): string => (prev.length >= NET_OUTPUT_MAX ? prev : prev + chunk.toString('utf8'));
+    child.stdout.on('data', (c: Buffer) => (stdout = keep(stdout, c)));
+    child.stderr.on('data', (c: Buffer) => (stderr = keep(stderr, c)));
+    let why: 'timeout' | 'stopped' | null = null;
+    let settled = false;
+    const killGroup = (): void => {
+      if (!child.pid) return;
+      try {
+        process.kill(-child.pid, 'SIGKILL');
+      } catch {
+        // the group is gone
+      }
+    };
+    const stop = (reason: 'timeout' | 'stopped'): void => {
+      why ??= reason;
+      killGroup();
+    };
+    const timer = setTimeout(() => stop('timeout'), timeoutMs);
+    const onAbort = (): void => stop('stopped');
+    signal?.addEventListener('abort', onAbort, { once: true });
+    const finish = (code: number | null, error?: Error): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+      killGroup(); // whatever git left running in its group
+      child.stdout.destroy();
+      child.stderr.destroy();
+      const err = why === 'timeout' ? `timed out after ${Math.round(timeoutMs / 1000)} s` : why === 'stopped' ? 'stopped' : error ? error.message : stderr.trim();
+      resolve({ ok: !error && why === null && code === 0, stdout: stdout.trim(), stderr: err, timedOut: why === 'timeout' });
+    };
+    child.on('error', (e) => finish(null, e));
+    // `exit`, not `close`: a grandchild may hold the pipes open. Its output is read for a moment, then it is killed.
+    child.on('exit', (code) => {
+      child.once('close', () => finish(code));
+      setTimeout(() => finish(code), 200).unref();
+    });
+  });
+}
+
+/**
+ * fetchThrottled({ force: true }) for a caller whose event loop must stay free (the board server): the fetch runs
+ * in a git child process, awaited; only the local integration (under the write lock, never across a network call)
+ * runs in this process. Stamps the attempt like fetchThrottled.
+ */
+export async function fetchNow(
+  root: string,
+  opts: { timeoutMs?: number; signal?: AbortSignal; now?: () => Date } = {},
+): Promise<FetchResult> {
+  const store = checkStore(root);
+  if (!store.ok) return { fetched: false, ok: false, detail: store.detail };
+  if (store.solo) return { fetched: false, ok: true, detail: 'solo' };
+  writeStamp(root, (opts.now ?? (() => new Date()))());
+  const f = fetchDetail(await netGitAsync(root, FETCH_ARGS, opts.timeoutMs ?? NET_TIMEOUT_MS, opts.signal));
+  if (!f.ok) return { fetched: false, ok: false, detail: f.detail };
+  if (opts.signal?.aborted) return { fetched: false, ok: false, detail: 'stopped' };
   const i = integrate(root);
   return { fetched: true, ok: i.ok, detail: i.detail };
 }
