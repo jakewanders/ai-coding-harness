@@ -5,6 +5,10 @@ import { MAX_ID } from '../store/local.js';
 import { idText, safeText } from '../text/safe.js';
 import { claimIdleMinutes, claimRelation, deriveStatus, isStale } from './claims.js';
 export { idText, safeText };
+/** Codes that only inform (R63): shown with a success, never asked about, never in a token. */
+const INFORMATIONAL = ['multiple_claims'];
+/** Whether a warning is one to ask the user about before going on. */
+export const asksUser = (w) => !INFORMATIONAL.includes(w.code);
 /** Most items one list in a message shows. */
 const MAX_ITEMS = 5;
 const MAX_MESSAGE = 500;
@@ -202,11 +206,12 @@ export function editTimeWarnings(unitId, actor, view, now, staleMinutes) {
 }
 /**
  * A short token for "I saw these warnings and want to go on": sha256 over the unit, the actor's email and agent,
- * and the sorted code:unit and code:claim pairs of the full warnings. Stable across warning order and idle time;
- * it stops matching for another actor, another warning set, or when a different holder takes the claim.
+ * and the sorted code:unit and code:claim pairs of the full warnings that ask (informational ones are left out,
+ * R63). Stable across warning order and idle time; it stops matching for another actor, another warning set, or
+ * when a different holder takes the claim.
  */
 export function ackToken(unitId, actor, warnings) {
-    const pairs = warnings.flatMap((w) => [
+    const pairs = warnings.filter(asksUser).flatMap((w) => [
         [w.code],
         ...w.units.map((unit) => [w.code, 'unit', unit]),
         ...(w.claim ? [[w.code, 'claim', w.claim]] : []),

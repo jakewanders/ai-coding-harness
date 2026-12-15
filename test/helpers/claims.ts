@@ -16,13 +16,13 @@ export function confirmationOf(r: ToolResult): Confirmation {
 }
 
 /**
- * Start one more unit as an agent that already holds one: expect exactly the
- * multiple_claims warning, then repeat with its token as a user who said yes.
+ * Start one more unit as an agent that already holds one: it starts at once and names the other claims for
+ * information only (R63: multiple_claims never asks).
  */
 export async function startAnother(ctx: ToolContext, params: Record<string, unknown>): Promise<ToolResult> {
-  const asked = confirmationOf(await dispatch(unitTool, { action: 'start', ...params }, ctx));
-  expect(asked.warnings.map((w) => w.code)).toEqual(['multiple_claims']);
-  const started = await dispatch(unitTool, { action: 'start', ...params, acknowledge: asked.acknowledge }, ctx);
+  const started = await dispatch(unitTool, { action: 'start', ...params }, ctx);
   expect(started.envelope.ok, started.text).toBe(true);
+  expect((started.envelope.data as { warnings: Array<{ code: string }> }).warnings.map((w) => w.code)).toEqual(['multiple_claims']);
+  expect(started.text).toMatch(/For information:\n- This agent already holds /);
   return started;
 }

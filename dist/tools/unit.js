@@ -18,7 +18,7 @@ import { own } from '../store/own.js';
 import { applyTransition } from '../store/transition.js';
 import { actorOf, canWrite, claimUnit, listUnitIds, loadUnit, note, record, requireClaim, resolveUnit, toolNamespace, unreadableUnit, } from '../store/units.js';
 import { readSharedDoc } from '../store/workdir.js';
-import { MAX_LISTED, ackToken, checkStart, holderName, idText, list, safeText, shownWarnings } from '../team/check.js';
+import { MAX_LISTED, ackToken, asksUser, checkStart, holderName, idText, list, safeText, shownWarnings } from '../team/check.js';
 import { isDone, staleMinutesOf } from '../team/claims.js';
 import { decideClaim } from '../team/decide.js';
 import { loadTeamView } from '../team/view.js';
@@ -101,6 +101,10 @@ function refuseStart(id, why) {
     const text = `${summary}. To work on that unit, call \`unit claim\` with id ${unit}. For new work, start again with an explicit id.`;
     const next = [{ tool: 'unit', action: 'claim', why: `claim ${unit} to work on that unit, or start again with an explicit id for new work` }];
     return result(text, envelope(false, summary, { id, existing: true }, next));
+}
+/** Warnings that only inform (R63), as lines under a success; none when there are none. */
+function infoLines(info) {
+    return info.length ? ['', 'For information:', ...info.map((w) => `- ${w.message}`)] : [];
 }
 const acknowledgeParam = z.string().optional().describe('Token from needs_confirmation; pass it only after the user said to go ahead.');
 const OUTCOME_WORDS = {
@@ -193,15 +197,15 @@ export const unitTool = defineTool({
                         return refuseStart(id, e.message);
                     throw e;
                 }
-                const { unit, outcome } = started;
+                const { unit, outcome, info } = started;
                 const { state } = unit;
                 const existing = outcome !== 'created';
-                const data = { id, repo: ns, tracked: state.tracked, stage: state.stage, mode: safeText(state.mode), pinned: state.source.pinned, dir: unit.dir, existing };
+                const data = { id, repo: ns, tracked: state.tracked, stage: state.stage, mode: safeText(state.mode), pinned: state.source.pinned, dir: unit.dir, existing, warnings: shownWarnings(info) };
                 if (existing) {
                     const summary = `unit ${idText(id)} already exists; ${OUTCOME_WORDS[outcome]}`;
-                    return result(`${summary}. Its source and mode are unchanged.`, envelope(true, summary, data, briefNext(id, `existing unit at ${state.stage}`)));
+                    return result([`${summary}. Its source and mode are unchanged.`, ...infoLines(info)].join('\n'), envelope(true, summary, data, briefNext(id, `existing unit at ${state.stage}`)));
                 }
-                return result(`Started ${statusLine(state)}.`, envelope(true, `unit ${id} started`, data, briefNext(id, 'unit created at define')));
+                return result([`Started ${statusLine(state)}.`, ...infoLines(info)].join('\n'), envelope(true, `unit ${id} started`, data, briefNext(id, 'unit created at define')));
             },
         }),
         status: action({
@@ -275,8 +279,9 @@ export const unitTool = defineTool({
                 if (unit.state.stage === 'wrap_up')
                     return fail(`unit ${unit.id} is already closed`);
                 // A holder is never asked again. Anyone else claims before the gates run, and advances from the claimed state.
+                let info = [];
                 if (!canWrite(ctx, unit))
-                    unit = claimUnit(ctx, unit, { acknowledge: input.acknowledge }).unit;
+                    ({ unit, info } = claimUnit(ctx, unit, { acknowledge: input.acknowledge }));
                 const { state } = unit;
                 const mode = modeOf(state, ctx);
                 const to = input.to ?? nextStageFor(state.stage, routing(state, ctx, mode));
@@ -297,7 +302,7 @@ export const unitTool = defineTool({
                     note(`advance: ${from} -> ${to}${afterRevise ? ` (cycle ${planned.cycle})` : ''}`),
                 ]).state;
                 const warn = verdict.warnings.length ? ` Warnings: ${verdict.warnings.map((g) => g.id).join(', ')}.` : '';
-                return result(`${state.id}: ${from} -> ${to}.${warn}`, envelope(true, `advanced ${from} -> ${to}`, { id: state.id, from, to, cycle: next.cycle, warnings: verdict.warnings }, briefNext(state.id, `now at ${to}`)));
+                return result([`${state.id}: ${from} -> ${to}.${warn}`, ...infoLines(info)].join('\n'), envelope(true, `advanced ${from} -> ${to}`, { id: state.id, from, to, cycle: next.cycle, warnings: verdict.warnings }, briefNext(state.id, `now at ${to}`)));
             },
         }),
         report: action({
@@ -424,10 +429,10 @@ export const unitTool = defineTool({
                 const found = loadUnit(ctx, input.id, { materialize: false });
                 if (!found)
                     return notFound(input.id, ctx);
-                const { unit, outcome } = claimUnit(ctx, found, { acknowledge: input.acknowledge });
+                const { unit, outcome, info } = claimUnit(ctx, found, { acknowledge: input.acknowledge });
                 const summary = `unit ${idText(unit.id)} ${OUTCOME_WORDS[outcome]}`;
                 const acknowledged = (unit.state.claim?.acknowledged ?? []).slice(0, MAX_LISTED).map((code) => safeText(code));
-                return result(`${summary}.`, envelope(true, summary, { id: unit.id, outcome, acknowledged, stage: unit.state.stage }, briefNext(unit.id, summary)));
+                return result([`${summary}.`, ...infoLines(info)].join('\n'), envelope(true, summary, { id: unit.id, outcome, acknowledged, stage: unit.state.stage, warnings: shownWarnings(info) }, briefNext(unit.id, summary)));
             },
         }),
         release: action({
@@ -483,8 +488,8 @@ export const unitTool = defineTool({
                 const acknowledge = asks ? ackToken(input.id, actorOf(ctx), warnings) : null;
                 const exists = view.units.has(input.id);
                 const lines = asks
-                    ? [...askUserLines(warnings), '', `Only if the user says to go ahead, pass acknowledge "${acknowledge}" to unit ${exists ? 'claim' : 'start'}.`]
-                    : warnings.length ? ['For information:', ...warnings.map((w) => `- ${w.message}`)] : [`No warnings for ${idText(input.id)}.`];
+                    ? [...askUserLines(warnings.filter(asksUser)), ...infoLines(warnings.filter((w) => !asksUser(w))), '', `Only if the user says to go ahead, pass acknowledge "${acknowledge}" to unit ${exists ? 'claim' : 'start'}.`]
+                    : warnings.length ? infoLines(warnings).slice(1) : [`No warnings for ${idText(input.id)}.`];
                 return result(lines.join('\n'), envelope(true, `${warnings.length} warning(s)`, { id: input.id, exists, warnings: shownWarnings(warnings), acknowledge }));
             },
         }),

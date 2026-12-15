@@ -1,6 +1,6 @@
 import type { EventData, EventDraft, EventType } from '../store/events.js';
 import type { UnitState } from '../store/state.js';
-import { ackToken, checkStart, holderName, idText, type StartWarning, type TeamView } from './check.js';
+import { ackToken, asksUser, checkStart, holderName, idText, type StartWarning, type TeamView } from './check.js';
 import { claimRelation } from './claims.js';
 import type { Actor } from './identity.js';
 
@@ -13,7 +13,9 @@ export type WriteDecision = { kind: 'held' } | { kind: 'resume'; claim: ClaimDat
 
 export type ClaimDecision =
   | { kind: 'held' }
-  | { kind: 'resume' | 'take'; claim: ClaimData }
+  | { kind: 'resume'; claim: ClaimData }
+  /** `info`: the warnings that only inform (R63), to show with the success. */
+  | { kind: 'take'; claim: ClaimData; info: StartWarning[] }
   | { kind: 'confirm'; warnings: StartWarning[] };
 
 /** May `actor` record work on this unit? The holder may; the same person's later session may, by moving the claim. */
@@ -27,7 +29,8 @@ export function decideWrite(state: UnitState, actor: Actor, now: Date, staleMinu
 
 /**
  * What claiming `unitId` (or starting it, when the view has no such unit) does. Someone who may already write is
- * never asked. Anyone else is asked about the warnings until `acknowledge` matches the token for those warnings.
+ * never asked. Anyone else is asked about the warnings that ask until `acknowledge` matches their token; the
+ * informational ones (multiple_claims, R63) never ask and are not acknowledged.
  */
 export function decideClaim(
   unitId: string,
@@ -43,8 +46,10 @@ export function decideClaim(
     if (write.kind !== 'refused') return write;
   }
   const warnings = checkStart(unitId, actor, view, now, staleMinutes);
-  if (warnings.length && acknowledge !== ackToken(unitId, actor, warnings)) return { kind: 'confirm', warnings };
-  return { kind: 'take', claim: { takeover_of: state?.claim?.id ?? null, acknowledged: warnings.map((w) => w.code) } };
+  const asks = warnings.filter(asksUser);
+  if (asks.length && acknowledge !== ackToken(unitId, actor, asks)) return { kind: 'confirm', warnings: asks };
+  const info = warnings.filter((w) => !asksUser(w));
+  return { kind: 'take', claim: { takeover_of: state?.claim?.id ?? null, acknowledged: asks.map((w) => w.code) }, info };
 }
 
 const CLAIM_FREE: readonly EventType[] = ['answers.recorded', 'history.note', 'activity'];

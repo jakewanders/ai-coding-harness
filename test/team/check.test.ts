@@ -202,6 +202,12 @@ describe('ackToken is the proof of one consent (R45)', () => {
     expect(ackToken('U', { ...ada, name: 'Renamed', machine: 'm9' }, w)).toBe(token);
   });
 
+  it('leaves multiple_claims out of the token (R63)', () => {
+    const asked = [warning('depends_unfinished', 'A')];
+    expect(ackToken('U', ada, [...asked, warning('multiple_claims', 'B')])).toBe(ackToken('U', ada, asked));
+    expect(ackToken('U', ada, [warning('multiple_claims', 'B')])).toBe(ackToken('U', ada, []));
+  });
+
   it('binds each code to its units', () => {
     expect(ackToken('U', ada, [warning('depends_unfinished', 'A'), warning('file_overlap', 'B')]))
       .not.toBe(ackToken('U', ada, [warning('depends_unfinished', 'B'), warning('file_overlap', 'A')]));

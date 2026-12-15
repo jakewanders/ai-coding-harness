@@ -1,4 +1,5 @@
 import type { ToolContext } from '../registry/tools.js';
+import { type StartWarning } from '../team/check.js';
 import { type Actor } from '../team/identity.js';
 import { type EventData, type EventDraft } from './events.js';
 import { namespaceFor, toolNamespace, type NamespaceContext } from './namespace.js';
@@ -103,6 +104,7 @@ export type ClaimOutcome = 'created' | 'claimed' | 'resumed' | 'held';
  * target and the exists check are all evaluated under the write lock, so of several racing callers exactly one
  * takes the claim. Throws ClaimRequiredError (nothing written) while there are warnings `acknowledge` does not match.
  * `admitExisting` sees an existing unit's state under the lock, before any decision; throwing there writes nothing.
+ * `info` holds the warnings that only inform (R63), for the caller to show with its success.
  */
 export declare function claimUnit(ctx: ToolContext, unit: {
     id: string;
@@ -114,4 +116,5 @@ export declare function claimUnit(ctx: ToolContext, unit: {
 }): {
     unit: LoadedUnit;
     outcome: ClaimOutcome;
+    info: StartWarning[];
 };

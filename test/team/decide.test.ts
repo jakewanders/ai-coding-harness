@@ -43,7 +43,7 @@ describe('decideWrite', () => {
 
 describe('decideClaim', () => {
   it('takes an unclaimed or unknown unit without warnings', () => {
-    const take = { kind: 'take', claim: { takeover_of: null, acknowledged: [] } };
+    const take = { kind: 'take', claim: { takeover_of: null, acknowledged: [] }, info: [] };
     expect(decideClaim('U-1', ada, view(unit(null)), NOW, 120)).toEqual(take);
     expect(decideClaim('U-9', ada, view(), NOW, 120)).toEqual(take);
   });
@@ -54,7 +54,28 @@ describe('decideClaim', () => {
     expect(decideClaim('U-1', bob, v, NOW, 120)).toEqual({ kind: 'confirm', warnings });
     expect(decideClaim('U-1', bob, v, NOW, 120, 'nope')).toEqual({ kind: 'confirm', warnings });
     expect(decideClaim('U-1', bob, v, NOW, 120, ackToken('U-1', bob, warnings))).toEqual({
-      kind: 'take', claim: { takeover_of: 'claim-1', acknowledged: ['claimed_by_other'] },
+      kind: 'take', claim: { takeover_of: 'claim-1', acknowledged: ['claimed_by_other'] }, info: [],
+    });
+  });
+
+  it('takes without asking when the only warning is multiple_claims, and passes it on as info (R63)', () => {
+    const held = { ...unit(ada), id: 'U-2' };
+    const v = view(unit(null), held);
+    const info = checkStart('U-1', ada, v, NOW, 120);
+    expect(info.map((w) => w.code)).toEqual(['multiple_claims']);
+    expect(decideClaim('U-1', ada, v, NOW, 120)).toEqual({ kind: 'take', claim: { takeover_of: null, acknowledged: [] }, info });
+  });
+
+  it('asks only about the warnings that ask, and acknowledges only those (R63)', () => {
+    const held = { ...unit(ada), id: 'U-2' };
+    const taken = unit(bob);
+    const v = view(taken, held);
+    const all = checkStart('U-1', ada, v, NOW, 120);
+    expect(all.map((w) => w.code)).toEqual(['claimed_by_other', 'multiple_claims']);
+    const asked = decideClaim('U-1', ada, v, NOW, 120);
+    expect(asked).toEqual({ kind: 'confirm', warnings: [all[0]] });
+    expect(decideClaim('U-1', ada, v, NOW, 120, ackToken('U-1', ada, [all[0]!]))).toEqual({
+      kind: 'take', claim: { takeover_of: 'claim-1', acknowledged: ['claimed_by_other'] }, info: [all[1]],
     });
   });
 

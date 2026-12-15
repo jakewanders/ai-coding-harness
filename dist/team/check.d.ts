@@ -22,6 +22,8 @@ export interface TeamView {
     /** Units with committed events but no state to replay from them. Never free and never creatable. */
     unreadable?: Set<string>;
 }
+/** Whether a warning is one to ask the user about before going on. */
+export declare const asksUser: (w: StartWarning) => boolean;
 /** Most unit ids one response lists. */
 export declare const MAX_LISTED = 20;
 /** The holder's name, safe to show in messages. */
@@ -43,7 +45,8 @@ export declare function checkStart(unitId: string, actor: Actor, view: TeamView,
 export declare function editTimeWarnings(unitId: string, actor: Actor, view: TeamView, now: Date, staleMinutes: number): StartWarning[];
 /**
  * A short token for "I saw these warnings and want to go on": sha256 over the unit, the actor's email and agent,
- * and the sorted code:unit and code:claim pairs of the full warnings. Stable across warning order and idle time;
- * it stops matching for another actor, another warning set, or when a different holder takes the claim.
+ * and the sorted code:unit and code:claim pairs of the full warnings that ask (informational ones are left out,
+ * R63). Stable across warning order and idle time; it stops matching for another actor, another warning set, or
+ * when a different holder takes the claim.
  */
 export declare function ackToken(unitId: string, actor: Pick<Actor, 'email' | 'agent'>, warnings: StartWarning[]): string;

@@ -14,8 +14,14 @@ export type WriteDecision = {
 export type ClaimDecision = {
     kind: 'held';
 } | {
-    kind: 'resume' | 'take';
+    kind: 'resume';
     claim: ClaimData;
+}
+/** `info`: the warnings that only inform (R63), to show with the success. */
+ | {
+    kind: 'take';
+    claim: ClaimData;
+    info: StartWarning[];
 } | {
     kind: 'confirm';
     warnings: StartWarning[];
@@ -24,7 +30,8 @@ export type ClaimDecision = {
 export declare function decideWrite(state: UnitState, actor: Actor, now: Date, staleMinutes: number): WriteDecision;
 /**
  * What claiming `unitId` (or starting it, when the view has no such unit) does. Someone who may already write is
- * never asked. Anyone else is asked about the warnings until `acknowledge` matches the token for those warnings.
+ * never asked. Anyone else is asked about the warnings that ask until `acknowledge` matches their token; the
+ * informational ones (multiple_claims, R63) never ask and are not acknowledged.
  */
 export declare function decideClaim(unitId: string, actor: Actor, view: TeamView, now: Date, staleMinutes: number, acknowledge?: string): ClaimDecision;
 /**

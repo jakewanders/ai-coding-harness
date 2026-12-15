@@ -69,19 +69,47 @@ describe('unit start', () => {
   it('start of a new id with accepted warnings records the codes on its claim', async () => {
     const w = world();
     await start(w.as(ada));
+    await ok(unitTool, { action: 'report', id: 'CL-1', stage: 'define', outcome: 'blocked', summary: 's', questions: ['Which port?'] }, w.as(ada));
     const head = w.head();
     const params = { source: 'ticket', ref: 'CL-2' };
     const asked = await dispatch(unitTool, { action: 'start', ...params }, w.as(ada, 1));
-    expect(codes(asked)).toEqual(['multiple_claims']);
+    expect(codes(asked)).toEqual(['waiting_on_you']);
     expect(asked.text).toContain('repeat unit start');
     expect(asked.envelope.next[0]).toMatchObject({ tool: 'unit', action: 'start' });
     expect(w.head()).toBe(head);
     expect(fs.existsSync(unitDirFor(w.as(ada), 'CL-2'))).toBe(false);
 
-    await startAnother(w.as(ada, 1), params);
+    await ok(unitTool, { action: 'start', ...params, acknowledge: confirmationOf(asked).acknowledge }, w.as(ada, 1));
     const created = w.events('CL-2').find((e) => e.type === 'unit.created')!;
-    expect(stateOf(w.as(ada), 'CL-2').claim).toMatchObject({ id: created.id, acknowledged: ['multiple_claims'] });
-    expect(w.events('CL-2').find((e) => e.type === 'claim.taken')!.data).toEqual({ takeover_of: null, acknowledged: ['multiple_claims'] });
+    expect(stateOf(w.as(ada), 'CL-2').claim).toMatchObject({ id: created.id, acknowledged: ['waiting_on_you'] });
+    expect(w.events('CL-2').find((e) => e.type === 'claim.taken')!.data).toEqual({ takeover_of: null, acknowledged: ['waiting_on_you'] });
+  });
+
+  it('holding other units never asks (R63): it starts, names them for information and acknowledges nothing', async () => {
+    const w = world();
+    await start(w.as(ada));
+    const params = { source: 'ticket', ref: 'CL-2' };
+    const r = await startAnother(w.as(ada, 1), params);
+    expect(r.text).toContain('already holds CL-1');
+    expect(r.envelope.summary).toBe('unit CL-2 started');
+    const created = w.events('CL-2').find((e) => e.type === 'unit.created')!;
+    expect(stateOf(w.as(ada), 'CL-2').claim).toMatchObject({ id: created.id, acknowledged: [] });
+    expect(w.events('CL-2').some((e) => e.type === 'claim.taken')).toBe(false);
+    const claimed = await ok(unitTool, { action: 'claim', id: 'CL-2' }, w.as(ada, 2));
+    expect(claimed.envelope.data).toMatchObject({ outcome: 'held' });
+  });
+
+  it('multiple_claims stays out of the token and does not add to a confirmation (R63)', async () => {
+    const w = world();
+    await start(w.as(ada));
+    await start(w.as(bob), 'CL-2');
+    const asked = confirmationOf(await dispatch(unitTool, { action: 'claim', id: 'CL-2' }, w.as(ada, 1)));
+    expect(asked.warnings.map((x) => x.code)).toEqual(['claimed_by_other']);
+    await ok(unitTool, { action: 'release', id: 'CL-1' }, w.as(ada, 1));
+    const again = confirmationOf(await dispatch(unitTool, { action: 'claim', id: 'CL-2' }, w.as(ada, 1)));
+    expect(again.acknowledge).toBe(asked.acknowledge);
+    const taken = await ok(unitTool, { action: 'claim', id: 'CL-2', acknowledge: asked.acknowledge }, w.as(ada, 1));
+    expect(taken.envelope.data).toMatchObject({ acknowledged: ['claimed_by_other'] });
   });
 
   it('duplicate start of the same id becomes a claim attempt', async () => {
@@ -235,10 +263,10 @@ describe('claim enforcement on writes', () => {
     const old = stateOf(w.as(ada), 'CL-2').claim!;
     await ok(unitTool, { ...report, id: 'CL-2' }, w.as(adaTwo, 16));
 
-    expect(stateOf(w.as(ada), 'CL-2').claim).toMatchObject({ agent: adaTwo.agent, takeover_of: old.id, acknowledged: ['multiple_claims'] });
+    expect(stateOf(w.as(ada), 'CL-2').claim).toMatchObject({ agent: adaTwo.agent, takeover_of: old.id, acknowledged: [] });
     const events = w.events('CL-2').slice(-3);
     expect(events.map((e) => e.type)).toEqual(['claim.taken', 'report.recorded', 'history.note']);
-    expect(events[0]!.data).toEqual({ takeover_of: old.id, acknowledged: ['multiple_claims'] });
+    expect(events[0]!.data).toEqual({ takeover_of: old.id, acknowledged: [] });
     const shas = events.map((e) => runGit(['log', '--format=%H', '--', `:(glob)**/${e.id}.json`], w.base.vault));
     expect(new Set(shas).size).toBe(1);
   });
@@ -575,7 +603,9 @@ describe('unit check', () => {
     await start(w.as(ada));
     expect((await ok(unitTool, { action: 'check', id: 'CL-1' }, w.as(ada, 1))).envelope.data).toMatchObject({ warnings: [], acknowledge: null });
     const unknown = await ok(unitTool, { action: 'check', id: 'CL-2' }, w.as(ada, 1));
-    expect(unknown.envelope.data).toMatchObject({ exists: false, warnings: [{ code: 'multiple_claims' }] });
+    expect(unknown.envelope.data).toMatchObject({ exists: false, warnings: [{ code: 'multiple_claims' }], acknowledge: null });
+    expect(unknown.text).toMatch(/^For information:\n- This agent already holds CL-1/);
+    expect(unknown.text).not.toContain('Ask the user');
   });
 });
 

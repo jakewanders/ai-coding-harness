@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { checkStart, idText, safeText } from '../team/check.js';
+import { asksUser, checkStart, idText, safeText } from '../team/check.js';
 import { staleMinutesOf } from '../team/claims.js';
 import { ClaimRequiredError, NotOwnerError, decideClaim, decideWrite, needsClaim } from '../team/decide.js';
 import { resolveActor } from '../team/identity.js';
@@ -159,7 +159,7 @@ export function recordLedger(ctx, ns, ledgerId, drafts, opts = {}) {
 const taken = (claim) => ({ type: 'claim.taken', data: claim });
 /** The error for a write the actor may not make: the warnings to ask about, or none when the unit only has to be claimed. */
 function refusal(ctx, ns, id, actor, now) {
-    const warnings = checkStart(id, actor, loadTeamView(ctx, { ns }), now, staleMinutesOf(ctx.config.config));
+    const warnings = checkStart(id, actor, loadTeamView(ctx, { ns }), now, staleMinutesOf(ctx.config.config)).filter(asksUser);
     return new ClaimRequiredError(id, actor, warnings, 'claim');
 }
 /** Whether the actor may record work on the unit as loaded: holds it, or would resume it. Writes nothing. */
@@ -281,6 +281,7 @@ export function createUnit(ctx, ns, id, created, source, more = []) {
  * target and the exists check are all evaluated under the write lock, so of several racing callers exactly one
  * takes the claim. Throws ClaimRequiredError (nothing written) while there are warnings `acknowledge` does not match.
  * `admitExisting` sees an existing unit's state under the lock, before any decision; throwing there writes nothing.
+ * `info` holds the warnings that only inform (R63), for the caller to show with its success.
  */
 export function claimUnit(ctx, unit, opts = {}) {
     const { id, ns } = unit;
@@ -289,6 +290,7 @@ export function claimUnit(ctx, unit, opts = {}) {
         throw invalidId(id);
     if (create)
         ensureStore(ctx.vault);
+    let info = [];
     const outcome = underLock(ctx, (w) => {
         const view = loadTeamView(ctx, { ns });
         if (view.unreadable?.has(id))
@@ -305,6 +307,8 @@ export function claimUnit(ctx, unit, opts = {}) {
             throw new ClaimRequiredError(id, w.actor, decision.warnings, 'acknowledge');
         if (decision.kind === 'held')
             return 'held';
+        if (decision.kind === 'take')
+            info = decision.info;
         if (!exists) {
             commitNew(w, ns, id, create, decision.claim.acknowledged);
             return 'created';
@@ -312,5 +316,5 @@ export function claimUnit(ctx, unit, opts = {}) {
         commitStream(w, ns, { unit: id }, [taken(decision.claim)], [], `unit: claim ${id}`);
         return decision.kind === 'resume' ? 'resumed' : 'claimed';
     });
-    return { unit: reload(ctx, ns, id), outcome };
+    return { unit: reload(ctx, ns, id), outcome, info };
 }

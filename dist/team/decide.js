@@ -1,4 +1,4 @@
-import { ackToken, checkStart, holderName, idText } from './check.js';
+import { ackToken, asksUser, checkStart, holderName, idText } from './check.js';
 import { claimRelation } from './claims.js';
 /** May `actor` record work on this unit? The holder may; the same person's later session may, by moving the claim. */
 export function decideWrite(state, actor, now, staleMinutes) {
@@ -12,7 +12,8 @@ export function decideWrite(state, actor, now, staleMinutes) {
 }
 /**
  * What claiming `unitId` (or starting it, when the view has no such unit) does. Someone who may already write is
- * never asked. Anyone else is asked about the warnings until `acknowledge` matches the token for those warnings.
+ * never asked. Anyone else is asked about the warnings that ask until `acknowledge` matches their token; the
+ * informational ones (multiple_claims, R63) never ask and are not acknowledged.
  */
 export function decideClaim(unitId, actor, view, now, staleMinutes, acknowledge) {
     const state = view.units.get(unitId);
@@ -22,9 +23,11 @@ export function decideClaim(unitId, actor, view, now, staleMinutes, acknowledge)
             return write;
     }
     const warnings = checkStart(unitId, actor, view, now, staleMinutes);
-    if (warnings.length && acknowledge !== ackToken(unitId, actor, warnings))
-        return { kind: 'confirm', warnings };
-    return { kind: 'take', claim: { takeover_of: state?.claim?.id ?? null, acknowledged: warnings.map((w) => w.code) } };
+    const asks = warnings.filter(asksUser);
+    if (asks.length && acknowledge !== ackToken(unitId, actor, asks))
+        return { kind: 'confirm', warnings: asks };
+    const info = warnings.filter((w) => !asksUser(w));
+    return { kind: 'take', claim: { takeover_of: state?.claim?.id ?? null, acknowledged: asks.map((w) => w.code) }, info };
 }
 const CLAIM_FREE = ['answers.recorded', 'history.note', 'activity'];
 /**
