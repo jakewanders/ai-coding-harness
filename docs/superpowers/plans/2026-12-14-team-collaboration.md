@@ -585,17 +585,17 @@ export function runSyncLoop(root: string): { ok: boolean; detail: string };   //
 - Heartbeat: any guard run for a unit the actor holds records `activity` when its last event from this agent is more than 15 min old.
 - Stop line: `SIT-42 · review · cycle 1 · thorough · branch · held by you · 2 unsynced`.
 
-- [ ] **Step 1: Write failing tests:**
+- [x] **Step 1: Write failing tests:**
   - `edit in a unit held by someone else asks`
   - `edit in own unit is silent`
   - `edit with only acknowledged deps is silent`
   - `unit start with warnings and no token asks`
   - `heartbeat records activity after 16 min and not after 5`
   - `guards never run git fetch` (spy)
-- [ ] **Step 2:** Run. Expected: FAIL.
-- [ ] **Step 3:** Implement.
-- [ ] **Step 4:** Run `npm run typecheck && npm test`. Expected: PASS.
-- [ ] **Step 5:** Build, then commit: `feat(hooks): ask on conflicting work, heartbeats`.
+- [x] **Step 2:** Run. Expected: FAIL.
+- [x] **Step 3:** Implement.
+- [x] **Step 4:** Run `npm run typecheck && npm test`. Expected: PASS.
+- [x] **Step 5:** Build, then commit: `feat(hooks): ask on conflicting work, heartbeats`.
 
 ---
 
