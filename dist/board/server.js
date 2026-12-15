@@ -111,6 +111,8 @@ export async function startBoard(opts) {
         }
         if (closed)
             return;
+        if (r.deferred)
+            return; // the store was busy: the next pull merges; neither synced nor an error
         if (r.ok) {
             syncedAt = new Date().toISOString();
             pullError = null;

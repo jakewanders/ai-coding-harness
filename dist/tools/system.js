@@ -52,8 +52,14 @@ export const systemTool = defineTool({
             schema: z.object({}),
             handler: async (_input, ctx) => {
                 const report = runDoctor(ctx);
-                const healthy = report.errors.length === 0 && report.build.matches;
-                return result(renderDoctor(report), envelope(healthy, healthy ? 'healthy' : `${report.errors.length} config error(s)${report.build.matches ? '' : ', build stale'}`, report));
+                const problems = [
+                    ...(report.errors.length ? [`${report.errors.length} config error(s)`] : []),
+                    ...(report.build.matches ? [] : ['build stale']),
+                    ...(report.team.syncRefusal ? ['team sync is stuck'] : []),
+                    ...(report.team.notJoined ? ['team remote set but not joined'] : []),
+                ];
+                const healthy = problems.length === 0;
+                return result(renderDoctor(report), envelope(healthy, healthy ? 'healthy' : problems.join(', '), report));
             },
         }),
         config: action({

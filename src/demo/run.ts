@@ -334,7 +334,7 @@ export async function runDemo(opts: DemoOptions): Promise<DemoResult> {
         staleMinutes: config.team?.stale_after_minutes ?? DEFAULTS.team!.stale_after_minutes!,
       });
       url = `${board.url}${projectHash(toolNamespace(ctx))}`;
-      io.out(`The board for Ada's machine is serving at ${url}.`);
+      io.out(`The board for Ada's machine is serving at ${url}`);
       if (opts.open) (opts.opener ?? openUrl)(url);
     }
     if (opts.keep) await as(ada, () => io.out(`The demo kept the practice team in ${base}.`));

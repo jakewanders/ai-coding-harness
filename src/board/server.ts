@@ -157,6 +157,7 @@ export async function startBoard(opts: BoardOptions): Promise<BoardServer> {
       r = { fetched: false, ok: false, detail: scrubDetail((e as Error).message) };
     }
     if (closed) return;
+    if (r.deferred) return; // the store was busy: the next pull merges; neither synced nor an error
     if (r.ok) {
       syncedAt = new Date().toISOString();
       pullError = null;

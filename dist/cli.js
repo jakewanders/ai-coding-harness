@@ -124,7 +124,9 @@ function boardHash(args, root, loaded, env, cwd) {
         return '#/';
     }
 }
-/** `board`: serve until stopped (SIGINT or SIGTERM). Resolves to the exit code. */
+/** The signals that stop a served board or the demo: Ctrl+C, a kill, and the terminal closing. */
+const STOP_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'];
+/** `board`: serve until stopped (SIGINT, SIGTERM or SIGHUP). Resolves to the exit code. */
 async function serveBoard(args, env, io, cwd) {
     const { root, loaded, intervalSeconds, staleMinutes } = boardSetup(cwd, env, args);
     let board;
@@ -144,12 +146,13 @@ async function serveBoard(args, env, io, cwd) {
         openUrl(url);
     return new Promise((resolve) => {
         const stop = () => {
-            process.off('SIGINT', stop);
-            process.off('SIGTERM', stop);
+            for (const sig of STOP_SIGNALS)
+                process.off(sig, stop);
             void board.close().then(() => resolve(0));
         };
-        process.once('SIGINT', stop);
-        process.once('SIGTERM', stop);
+        // SIGHUP too: closing the terminal must stop the board and kill a hung fetch's git group, not orphan it.
+        for (const sig of STOP_SIGNALS)
+            process.once(sig, stop);
     });
 }
 /** `demo` flags, or null for a usage error. */
@@ -167,8 +170,8 @@ function parseDemo(args) {
 }
 /**
  * `demo`: tell the two-machine story, then serve the board on Ada's machine until stopped; `--no-open` only skips
- * the browser, as for `board` (R89). The temp folder goes when the demo ends, unless --keep. Ctrl+C is handled from
- * the start: mid-story it stops at the next step, cleans up and exits 130. A failed step prints one sentence, never a
+ * the browser, as for `board` (R89). The temp folder goes when the demo ends, unless --keep. Ctrl+C (and a closing
+ * terminal) is handled from the start: mid-story it stops at the next step, cleans up and exits 130. A failed step prints one sentence, never a
  * stack.
  */
 async function demo(args, io) {
@@ -178,8 +181,8 @@ async function demo(args, io) {
         stopper.abort();
         wake();
     };
-    process.on('SIGINT', stop);
-    process.on('SIGTERM', stop);
+    for (const sig of STOP_SIGNALS)
+        process.on(sig, stop);
     try {
         let run;
         try {
@@ -211,8 +214,8 @@ async function demo(args, io) {
         }
     }
     finally {
-        process.off('SIGINT', stop);
-        process.off('SIGTERM', stop);
+        for (const sig of STOP_SIGNALS)
+            process.off(sig, stop);
     }
 }
 /** Run one command; never throws. A `board` that serves or a `demo` comes back as its arguments, for main to run. */

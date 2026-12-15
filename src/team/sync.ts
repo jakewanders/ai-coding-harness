@@ -23,6 +23,8 @@ export const NET_TIMEOUT_MS = 10_000;
 export const PUSH_RETRIES = 3;
 /** How long a waiter takes the write lock to be busy before giving up. */
 const WRITE_LOCK_WAIT_MS = 10_000;
+/** The board's merge waits this long at most for the write lock, on its event loop; then it merges on the next pull. */
+export const BOARD_LOCK_WAIT_MS = 250;
 /** The longest one push pass may take: each try is a push, a fetch and an integration that waits for the write lock. */
 const PUSH_PASS_MS = (PUSH_RETRIES + 1) * (2 * NET_TIMEOUT_MS + WRITE_LOCK_WAIT_MS);
 /** The push lock is stale only well past the longest legal pass (a dead holder is broken at once). */
@@ -37,17 +39,35 @@ const GC_LOCK_STALE_MS = 30 * 60_000;
 export const pushLockFile = (root: string): string => path.join(root, '.git', 'harness-push.lock');
 export const dirtyFile = (root: string): string => path.join(root, '.git', 'harness-push.dirty');
 export const fetchStampFile = (root: string): string => path.join(root, '.git', 'harness-fetch.stamp');
+/** When this machine last fetched and integrated the team remote successfully (the board's "synced"). */
+export const pullStampFile = (root: string): string => path.join(root, '.git', 'harness-pull.stamp');
 const gcLockFile = (root: string): string => path.join(root, '.git', 'harness-gc.lock');
 
-export interface FetchResult { fetched: boolean; ok: boolean; detail: string }
+export interface FetchResult {
+  fetched: boolean;
+  ok: boolean;
+  detail: string;
+  /** fetchNow only: fetched, but the write lock was busy, so the merge waits for the next pull (not an error). */
+  deferred?: boolean;
+}
 export interface PushResult { ok: boolean; pushed: boolean; detail: string }
 
 const UNSAFE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Cs}]/gu;
 
-/** A detail safe to show: no credentials in urls, no control characters, one line, capped. */
+/** A query, fragment or matrix parameter whose name says it holds a credential (token=, api_key=, sig=, ...). */
+const SECRET_PARAM = /([?&#;][^\s=&#;?'"]*(?:token|key|sig|secret|passw|auth|credential)[^\s=&#;?'"]*=)[^\s&#;'"]*/gi;
+/** `user:pass@` with no scheme in front (an scp-like remote, or a url git printed without its scheme). */
+const BARE_USERINFO = /(^|[\s'"(<[,=])[^\s/@:'"]+:[^\s/@'"]+@/g;
+
+/**
+ * A detail safe to show: no credentials in urls (userinfo, with or without a scheme, and credential-named query,
+ * fragment or matrix parameters), no control characters, one line, capped.
+ */
 export function scrubDetail(text: string): string {
   const out = text
     .replace(/([a-z][a-z0-9+.-]*:\/\/)[^\s/@]*@/gi, '$1')
+    .replace(BARE_USERINFO, '$1')
+    .replace(SECRET_PARAM, '$1***')
     .replace(UNSAFE, ' ')
     .replace(/\s+/g, ' ')
     .trim();
@@ -169,7 +189,7 @@ function rewrittenDetail(branch: string, accepted: string): string {
  * unstage leftovers, check the incoming range (R73), then fast-forward, or rebase the local commits onto it.
  * Never makes a merge commit: readers see only files a commit adds against its first parent.
  */
-function integrate(root: string): { ok: boolean; detail: string } {
+function integrate(root: string, waitMs = WRITE_LOCK_WAIT_MS): { ok: boolean; detail: string; busy?: boolean } {
   try {
     return withLock(writeLockFile(root), () => {
       repairStore(root);
@@ -211,8 +231,9 @@ function integrate(root: string): { ok: boolean; detail: string } {
       fs.rmSync(rebaseMarkerFile(root), { force: true });
       accept();
       return { ok: true, detail: `took ${verdict.commits} new commit${verdict.commits === 1 ? '' : 's'} and rebased local ones on them` };
-    }, { waitMs: WRITE_LOCK_WAIT_MS });
+    }, { waitMs });
   } catch (e) {
+    if (e instanceof LockTimeoutError) return { ok: false, busy: true, detail: 'the team store is busy; it takes the fetched commits next time' };
     return { ok: false, detail: scrubDetail((e as Error).message) };
   }
 }
@@ -222,17 +243,22 @@ export function lastFetchAt(root: string): number | null {
   return readStamp(root);
 }
 
-function readStamp(root: string): number | null {
+/** When this machine last fetched and integrated the team remote successfully (ms since the epoch), or null. */
+export function lastPullAt(root: string): number | null {
+  return readStamp(root, pullStampFile(root));
+}
+
+function readStamp(root: string, file = fetchStampFile(root)): number | null {
   try {
-    const n = Number(fs.readFileSync(fetchStampFile(root), 'utf8').trim());
-    return Number.isFinite(n) ? n : null;
+    const raw = fs.readFileSync(file, 'utf8').trim();
+    const n = Number(raw);
+    return raw !== '' && Number.isFinite(n) ? n : null;
   } catch {
     return null;
   }
 }
 
-function writeStamp(root: string, at: Date): void {
-  const file = fetchStampFile(root);
+function writeStamp(root: string, at: Date, file = fetchStampFile(root)): void {
   const tmp = `${file}.${process.pid}.tmp`;
   try {
     fs.writeFileSync(tmp, String(at.getTime()));
@@ -264,6 +290,7 @@ export function fetchThrottled(
   const f = fetchRemote(root, opts.timeoutMs ?? NET_TIMEOUT_MS);
   if (!f.ok) return { fetched: false, ok: false, detail: f.detail };
   const i = integrate(root);
+  if (i.ok) writeStamp(root, now, pullStampFile(root));
   return { fetched: true, ok: i.ok, detail: i.detail };
 }
 
@@ -332,20 +359,25 @@ export function netGitAsync(root: string, args: string[], timeoutMs: number, sig
 /**
  * fetchThrottled({ force: true }) for a caller whose event loop must stay free (the board server): the fetch runs
  * in a git child process, awaited; only the local integration (under the write lock, never across a network call)
- * runs in this process. Stamps the attempt like fetchThrottled.
+ * runs in this process, and it waits for that lock briefly (BOARD_LOCK_WAIT_MS): when the lock stays busy the result
+ * is `deferred` and the next pull merges. Stamps the attempt like fetchThrottled.
  */
 export async function fetchNow(
   root: string,
-  opts: { timeoutMs?: number; signal?: AbortSignal; now?: () => Date } = {},
+  opts: { timeoutMs?: number; signal?: AbortSignal; now?: () => Date; lockWaitMs?: number } = {},
 ): Promise<FetchResult> {
   const store = checkStore(root);
   if (!store.ok) return { fetched: false, ok: false, detail: store.detail };
   if (store.solo) return { fetched: false, ok: true, detail: 'solo' };
-  writeStamp(root, (opts.now ?? (() => new Date()))());
+  const now = opts.now ?? (() => new Date());
+  writeStamp(root, now());
   const f = fetchDetail(await netGitAsync(root, FETCH_ARGS, opts.timeoutMs ?? NET_TIMEOUT_MS, opts.signal));
   if (!f.ok) return { fetched: false, ok: false, detail: f.detail };
   if (opts.signal?.aborted) return { fetched: false, ok: false, detail: 'stopped' };
-  const i = integrate(root);
+  // A short wait only: the caller's event loop waits with it. A busy lock (a local commit, milliseconds) defers.
+  const i = integrate(root, opts.lockWaitMs ?? BOARD_LOCK_WAIT_MS);
+  if (i.busy) return { fetched: true, ok: false, deferred: true, detail: i.detail };
+  if (i.ok) writeStamp(root, now(), pullStampFile(root));
   return { fetched: true, ok: i.ok, detail: i.detail };
 }
 
@@ -414,7 +446,9 @@ export function pendingEvents(root: string, rel: string): number {
  * upstream in its incoming ref and never moves the accepted one, so a refusal stays visible here until it is fixed:
  * - the upstream was rewritten (R75): the accepted upstream is not in what was fetched;
  * - the fetched range was refused (R73): it is not in the local branch and the incoming check says no.
- * A range that is merely not applied yet (another process between its fetch and its integration) is not stuck.
+ * A range that is merely not applied yet (another process between its fetch and its integration) is not stuck, nor
+ * is an incoming ref at or behind the accepted one: a push moves the accepted ref, and only the next fetch can say
+ * more. A rewind to an older commit is still refused by the fetch that brings it in (integrate).
  */
 export function syncRefusal(root: string): string | null {
   const store = checkStore(root);
@@ -423,6 +457,9 @@ export function syncRefusal(root: string): string | null {
   const up = revParse(root, incomingRef(branch));
   const accepted = revParse(root, upstreamRef(branch));
   if (!up) return null; // never fetched, or the branch is gone upstream (not told apart from a failed fetch here)
+  // Incoming at or behind what was accepted: our own push moved the accepted ref since the last fetch (or a fetch
+  // that started before that push landed after it). Nothing new came in, so there is nothing to refuse.
+  if (accepted && isAncestor(root, up, accepted)) return null;
   if (accepted && !isAncestor(root, accepted, up)) {
     return rewrittenDetail(branch, accepted);
   }
@@ -464,7 +501,13 @@ function pushUnlocked(root: string, retries: number, timeoutMs: number, refresh:
     // The branch ref, never HEAD: a rebase elsewhere may have HEAD detached. A plain refspec: never a forced update.
     refresh(); // a live holder never looks stale (R77)
     const p = netGit(root, ['push', '--porcelain', '--set-upstream', REMOTE, `${ref}:${ref}`], timeoutMs);
-    if (p.ok) return { ok: true, pushed: true, detail: `pushed ${count} commit${count === 1 ? '' : 's'}` };
+    if (p.ok) {
+      // The remote now holds what we pushed (git moved the accepted ref to it): keep the incoming ref in step, so
+      // nothing reading the refs at rest mistakes our own push for a rewrite before the next fetch.
+      const pushed = revParse(root, upstreamRef(branch));
+      if (pushed) git(['update-ref', incomingRef(branch), pushed], root, storeEnv());
+      return { ok: true, pushed: true, detail: `pushed ${count} commit${count === 1 ? '' : 's'}` };
+    }
     const rejected = !p.timedOut && isPushRace(`${p.stdout}\n${p.stderr}`);
     if (!rejected) {
       return { ok: false, pushed: false, detail: scrubDetail(`push failed: ${[p.stdout, p.stderr].filter(Boolean).join(' ') || 'no output'}`) };
@@ -477,6 +520,7 @@ function pushUnlocked(root: string, retries: number, timeoutMs: number, refresh:
     writeStamp(root, new Date());
     const i = integrate(root);
     if (!i.ok) return { ok: false, pushed: false, detail: i.detail };
+    writeStamp(root, new Date(), pullStampFile(root));
   }
 }
 
@@ -548,7 +592,10 @@ export function startSyncProcess(root: string, cliPath: string): void {
   }
 }
 
-/** Run git's own housekeeping attached, under the write lock, so it never races a rebase (Task 13 carry). */
+/**
+ * Run git's own housekeeping attached, under its own gc lock (never the write lock: a long repack must not hold up
+ * writers), skipped when another gc runs (Task 13 carry).
+ */
 function maintain(root: string): void {
   try {
     withLock(gcLockFile(root), () => {

@@ -276,7 +276,7 @@ export async function runDemo(opts) {
                 staleMinutes: config.team?.stale_after_minutes ?? DEFAULTS.team.stale_after_minutes,
             });
             url = `${board.url}${projectHash(toolNamespace(ctx))}`;
-            io.out(`The board for Ada's machine is serving at ${url}.`);
+            io.out(`The board for Ada's machine is serving at ${url}`);
             if (opts.open)
                 (opts.opener ?? openUrl)(url);
         }

@@ -313,6 +313,25 @@ describe('claim compare-and-swap', () => {
     }
   });
 
+  it('a duplicate create never re-pins the source: its source.md is ignored, a later pin is not (final wave B7)', () => {
+    const doc = (actor: Actor, at: string, id: string) =>
+      ev('doc.written', { name: 'source.md', file: `${NS}/units/U-1/docs/source.md/${id}.md` }, { actor, at });
+    const a = created();
+    const aDoc = doc(ada, a.at, a.id);
+    const b = created({ actor: bob });
+    const bDoc = doc(bob, b.at, b.id);
+    const { state, skipped } = replayUnit([a, aDoc, b, bDoc]);
+    expect(state?.docs?.['source.md']).toBe(`${NS}/units/U-1/docs/source.md/${a.id}.md`);
+    expect(skipped).toEqual([]); // valid history that lost, not a bad event
+    // also when the duplicate create takes a released unit's claim
+    const released = replayUnit([a, aDoc, ev('claim.released', { reason: 'manual' }), b, bDoc]).state;
+    expect(released?.claim?.email).toBe(bob.email);
+    expect(released?.docs?.['source.md']).toBe(`${NS}/units/U-1/docs/source.md/${a.id}.md`);
+    // a pin in a later batch (spec pin) still replaces it
+    const pin = doc(ada, new Date(Date.UTC(2026, 11, 14, 12)).toISOString(), 'pin');
+    expect(replayUnit([a, aDoc, b, bDoc, pin]).state?.docs?.['source.md']).toBe(`${NS}/units/U-1/docs/source.md/pin.md`);
+  });
+
   it('the acknowledgement of a losing create does not move or touch the claim', () => {
     const a = created();
     const { state } = replayUnit([a, created({ actor: bob }), take(bob, null, ['multiple_claims'])]);

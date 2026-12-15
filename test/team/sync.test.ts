@@ -186,6 +186,29 @@ describe('safety', () => {
     expect(scrubDetail('ssh://tok3n@host.test/x')).toBe('ssh://host.test/x');
   });
 
+  it('strips credentials from query strings, fragments and bare userinfo too (final wave A4)', () => {
+    const cases: Array<[string, string]> = [
+      ["fatal: unable to access 'https://git.example.test/t.git?token=s3cretA&x=1/'", "fatal: unable to access 'https://git.example.test/t.git?token=***&x=1/'"],
+      ['https://h.test/t.git?access_token=s3cretB', 'https://h.test/t.git?access_token=***'],
+      ['https://h.test/t.git?a=1&private_token=s3cretC', 'https://h.test/t.git?a=1&private_token=***'],
+      ['https://h.test/t.git?KEY=s3cretD', 'https://h.test/t.git?KEY=***'],
+      ['https://h.test/t.git?sv=1&sig=s3cretE%3D', 'https://h.test/t.git?sv=1&sig=***'],
+      ['https://h.test/t.git#token=s3cretF', 'https://h.test/t.git#token=***'],
+      ['https://h.test/t.git?api_key=s3cretG', 'https://h.test/t.git?api_key=***'],
+      ['https://h.test/t.git;password=s3cretH', 'https://h.test/t.git;password=***'],
+      ["could not read from 'ada:s3cretI@h.test:acme/t.git'", "could not read from 'h.test:acme/t.git'"],
+      ['remote ada:s3cretJ@h.test', 'remote h.test'],
+    ];
+    for (const [raw, shown] of cases) {
+      expect(scrubDetail(raw), raw).toBe(shown);
+      expect(scrubDetail(raw), raw).not.toMatch(/s3cret/);
+    }
+    // left alone: scp remotes, plain text, and query values that are not credentials
+    for (const text of ['git@example.test:acme/team.git', 'refused: x is not a team store', 'https://h.test/t.git?ref=main', 'took 3 new commits: a=1']) {
+      expect(scrubDetail(text), text).toBe(text);
+    }
+  });
+
   it('a remote that hangs returns within the timeout, even with a grandchild holding the pipes', () => {
     const { machines: [a] } = makeTeam(1);
     const hang = path.join(makeTmpDir('hang'), 'hang.sh');

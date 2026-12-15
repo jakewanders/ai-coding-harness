@@ -20,6 +20,7 @@ const T0 = Date.parse('2026-12-15T10:00:00.000Z');
 const ada: Actor = { email: 'ada@example.com', name: 'Ada', agent: 'ada-1', machine: 'm1' };
 const bob: Actor = { email: 'bob@example.com', name: 'Bob', agent: 'bob-1', machine: 'm2' };
 const TENTATIVE = "Claimed offline. Others can't see this claim until it syncs.";
+const PENDING = 'Claim saved; it will sync shortly. Another sync on this machine is pushing it now.';
 const DIST = path.join(repoRoot, 'dist');
 const DIST_CLI = path.join(DIST, 'cli.js');
 
@@ -241,8 +242,10 @@ describe('claims push in the foreground', () => {
       const t0 = Date.now();
       const r = await ok(t.a.as(ada, 2, { syncLockWaitMs: 500 }), { action: 'claim', id: 'W-1' });
       expect(Date.now() - t0).toBeLessThan(5000);
-      expect(r.text).toContain(TENTATIVE);
-      expect(dataOf(r)).toMatchObject({ tentative: true });
+      // final wave B11: queued behind another push on this machine is not offline
+      expect(r.text).toContain(PENDING);
+      expect(r.text).not.toContain('Claimed offline');
+      expect(dataOf(r)).toMatchObject({ tentative: true, sync: 'pending' });
     } finally {
       holder.kill('SIGKILL');
       fs.rmSync(pushLockFile(t.a.vault), { force: true });

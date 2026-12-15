@@ -42,8 +42,10 @@ export declare function preEdit(payload: HookPayload, deps: TeamDeps): string | 
  * Where a shell command's git commit runs, if it has one (m1, m6). Walks the simple commands in order: a `cd <dir>`
  * (inside a `( … )` subshell too) moves the directory; a `git [options] commit` is a commit when `commit` is git's
  * subcommand (not `commit-tree`, not an option's value), and that command's own `-C <dir>` moves it further.
- * `-c <value>` pairs are skipped. `dir` is where the commit runs, or where the last `cd` left the command.
- * pushd, `env -C` and --git-dir are not followed.
+ * `-c <value>` pairs are skipped. Leading `NAME=value` words and wrappers (`sudo`, `env`, `time`, `command`, `!`,
+ * `then` and the like) are skipped, git is also found by path (`/usr/bin/git`), and `&` separates commands.
+ * `dir` is where the commit runs, or where the last `cd` left the command. pushd, `env -C` and --git-dir are not
+ * followed.
  */
 export declare function commandTarget(command: string, cwd: string): {
     dir: string;

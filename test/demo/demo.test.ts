@@ -178,7 +178,8 @@ describe('harness demo', { timeout: 120_000 }, () => {
     try {
       expect(r.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/#\/project\/example\.test\/demo\/shop$/);
       expect(opened).toEqual([r.url]);
-      expect(lines.join('\n')).toContain(`The board for Ada's machine is serving at ${r.url}.`);
+      // The url ends the line: a trailing period would become part of the link in a terminal (final review M10).
+      expect(lines).toContain(`The board for Ada's machine is serving at ${r.url}`);
       const res = await fetch(new URL('/api/snapshot', r.url!), { headers: { 'X-Harness-Board': '1' } });
       expect(res.status).toBe(200);
       const snap = (await res.json()) as { cards: Array<{ id: string; status: string }> };
@@ -216,6 +217,22 @@ describe('harness demo', { timeout: 120_000 }, () => {
     expect(process.env).toEqual(envBefore);
     expect(process.listenerCount('SIGINT')).toBe(listeners);
   });
+
+  it('closing the terminal (SIGHUP) stops the served demo board and cleans up, like Ctrl+C (final wave B12)', async () => {
+    const listeners = ['SIGHUP', 'SIGINT', 'SIGTERM'].map((sig) => process.listenerCount(sig));
+    let base: string | null = null;
+    const err: string[] = [];
+    const code = await main(['demo', '--no-open'], process.env, {
+      out: (s) => {
+        base ??= baseOf();
+        if (/Press Ctrl\+C/.test(s)) setImmediate(() => process.emit('SIGHUP'));
+      },
+      err: (s) => err.push(s),
+    });
+    expect(code, err.join('\n')).toBe(0);
+    expect(fs.existsSync(base!)).toBe(false);
+    expect(['SIGHUP', 'SIGINT', 'SIGTERM'].map((sig) => process.listenerCount(sig))).toEqual(listeners);
+  }, 60_000);
 
   it('Ctrl+C in the middle of the story stops it, removes the folder and restores the environment', async () => {
     const envBefore = { ...process.env };

@@ -11,6 +11,16 @@ export function safeText(raw, max = MAX_TEXT) {
     // Never cut through a surrogate pair: the half left would be cleaned away when the text is read again.
     return `${clean.slice(0, max - 1).replace(/\p{Cs}$/u, '')}…`;
 }
+/** The longest teammate-set mode and branch a status line shows. */
+export const MAX_MODE_SHOWN = 100;
+export const MAX_BRANCH_SHOWN = 200;
+/**
+ * A unit's mode and branch as status lines and their data show them: both come from events a teammate may have
+ * written, so they are cleaned and capped like names.
+ */
+export function shownFields(s) {
+    return { mode: safeText(s.mode, MAX_MODE_SHOWN), branch: s.branch === null ? null : safeText(s.branch, MAX_BRANCH_SHOWN) };
+}
 /** An id for an instruction or a response: unsafe characters replaced, never shortened or respaced (ids are bounded). */
 export function idText(id) {
     return id.replace(UNSAFE_ALL, ' ');

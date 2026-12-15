@@ -34,8 +34,8 @@ export async function runSessionStart(payload: HookPayload, deps: Pick<GuardDeps
   const joined = vault !== null && soft(false, () => hasOrigin(vault));
   if (joined) soft(null, () => fetchThrottled(vault));
 
-  const sessionOpts = sessionId ? { sessionId, ppid } : { ppid };
-  const actor = soft<Actor | null>(null, () => resolveActor(payload.cwd, env, sessionOpts));
+  // As the server and the other hooks derive it: from the session file just written, else the same pid fallback.
+  const actor = soft<Actor | null>(null, () => resolveActor(payload.cwd, env, { ppid }));
   const inRepo = soft(false, () => gitRoot(payload.cwd) !== null);
   const hasStore = vault !== null && fs.existsSync(path.join(vault, '.git'));
   const view = actor && inRepo && hasStore && config

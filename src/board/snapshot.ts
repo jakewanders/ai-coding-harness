@@ -14,7 +14,7 @@ import type { ReviewVerdict, StageName, UnitState } from '../store/state.js';
 import { readSharedDocPrefix } from '../store/workdir.js';
 import { list } from '../team/check.js';
 import { STATUS_ORDER, claimActivityAt, deriveStatus, type UnitStatus } from '../team/claims.js';
-import { lastFetchAt, pendingUnits, syncRefusal } from '../team/sync.js';
+import { lastPullAt, pendingUnits, syncRefusal } from '../team/sync.js';
 import { safeText } from '../text/safe.js';
 
 export interface Card {
@@ -98,8 +98,8 @@ export function buildSnapshot(storeRoot: string, opts: SnapshotOptions): Snapsho
   if (!fs.existsSync(path.join(storeRoot, '.git'))) return snapshot;
   const tip = storeHead(storeRoot);
   snapshot.team = teamName(storeRoot, tip);
-  const fetched = lastFetchAt(storeRoot);
-  snapshot.syncedAt = fetched === null ? null : new Date(fetched).toISOString();
+  const pulled = lastPullAt(storeRoot); // the last successful pull, as the server reports it; never a failed attempt
+  snapshot.syncedAt = pulled === null ? null : new Date(pulled).toISOString();
   const refusal = syncRefusal(storeRoot);
   snapshot.syncError = refusal ? safeText(`Sync stopped: ${refusal}`, MAX_SYNC_ERROR) : null;
   if (tip === null) return snapshot;

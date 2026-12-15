@@ -166,9 +166,17 @@ function applyEvent(state: UnitState | null, raw: HarnessEvent): UnitState | str
 export function replayUnit(events: HarnessEvent[], stream?: { repo: string; unit: string }): ReplayResult {
   const skipped: Skipped[] = [];
   let state: UnitState | null = null;
+  // The batches (one actor and session, one instant: one commit) of duplicate creates. Their source.md never re-pins
+  // the source: it is pinned at creation, by the first create (§7.2). A later pin, in a batch of its own, still does.
+  const duplicateCreates = new Set<string>();
+  const batch = (ev: HarnessEvent): string => JSON.stringify([ev.at, ev.actor?.email, ev.actor?.agent]);
   for (const raw of events) {
     let next: UnitState | string;
     try {
+      if (state !== null && raw.type === 'unit.created') duplicateCreates.add(batch(raw));
+      if (state !== null && raw.type === 'doc.written' && duplicateCreates.has(batch(raw)) && (raw.data as { name?: unknown } | null)?.name === 'source.md') {
+        continue; // valid history that lost, like the duplicate create itself: no change, not a skip
+      }
       next = stream && (raw.repo !== stream.repo || raw.unit !== stream.unit)
         ? 'names another namespace or unit than the stream it was read from'
         : applyEvent(state, raw);

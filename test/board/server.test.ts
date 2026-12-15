@@ -1,14 +1,14 @@
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { runCli } from '../../src/cli.js';
+import { main, runCli } from '../../src/cli.js';
 import { openerCommand, projectHash, startBoard, type BoardOptions } from '../../src/board/server.js';
 import type { Snapshot } from '../../src/board/snapshot.js';
 import { newEventId, type EventType, type HarnessEvent } from '../../src/store/events.js';
-import { ensureStore } from '../../src/store/log.js';
+import { ensureStore, writeLockFile } from '../../src/store/log.js';
 import type { FetchResult } from '../../src/team/sync.js';
 import { pushWithRetry } from '../../src/team/sync.js';
 import type { Actor } from '../../src/team/identity.js';
@@ -193,6 +193,34 @@ describe('startBoard', () => {
     const stamp = Number(fs.readFileSync(path.join(t.boardRoot, '.git', 'harness-fetch.stamp'), 'utf8'));
     expect(stamp).toBeGreaterThan(Date.parse(first.syncedAt!));
   });
+
+  it('a busy write lock defers the merge to the next pull instead of stalling the server (final wave B12)', async () => {
+    const t = team();
+    const b = await board({ storeRoot: t.boardRoot });
+    const first = await refresh(b.url);
+    expect(first.syncedAt).not.toBeNull();
+    addUnit(t.writer, 'SIT-7');
+    expect(pushWithRetry(t.writer).pushed).toBe(true);
+    // Another live process holds the store's write lock (a commit in progress).
+    const holder = spawn('sleep', ['30'], { stdio: 'ignore' });
+    const lock = writeLockFile(t.boardRoot);
+    try {
+      fs.writeFileSync(lock, JSON.stringify({ pid: holder.pid, at: Date.now() }));
+      await new Promise((r) => setTimeout(r, 20));
+      const t0 = Date.now();
+      const busy = await refresh(b.url);
+      expect(Date.now() - t0).toBeLessThan(3000); // was up to 10 s on the event loop
+      expect(busy.syncError).toBeNull(); // not an error: it merges on the next pull
+      expect(busy.syncedAt).toBe(first.syncedAt);
+      expect(busy.cards.map((c) => c.id)).toEqual([]);
+    } finally {
+      holder.kill('SIGKILL');
+      fs.rmSync(lock, { force: true });
+    }
+    const next = await refresh(b.url);
+    expect(next.cards.map((c) => c.id)).toEqual(['SIT-7']);
+    expect(Date.parse(next.syncedAt!)).toBeGreaterThan(Date.parse(first.syncedAt!));
+  }, 30_000);
 
   it('answers the snapshot promptly while a fetch hangs', async () => {
     const t = team();
@@ -410,6 +438,24 @@ describe('GET /api/unit/<ns>/<id>', () => {
 });
 
 describe('harness board', () => {
+  it('closing the terminal (SIGHUP) stops a served board like Ctrl+C (final wave B12)', async () => {
+    const root = soloStore();
+    const home = makeTmpDir('board-home');
+    const env = { ...process.env, HARNESS_HOME: home, HOME: home, HARNESS_VAULT: root, HARNESS_CONFIG: path.join(home, 'config.yaml') };
+    const listeners = ['SIGHUP', 'SIGINT', 'SIGTERM'].map((sig) => process.listenerCount(sig));
+    let url = '';
+    const code = await main(['board', '--no-open'], env, {
+      out: (s) => {
+        url ||= /http:\/\/\S+/.exec(s)?.[0] ?? '';
+        if (/Press Ctrl\+C/.test(s)) setImmediate(() => process.emit('SIGHUP'));
+      },
+      err: () => {},
+    }, makeTmpDir('board-cwd'));
+    expect(code).toBe(0);
+    expect(['SIGHUP', 'SIGINT', 'SIGTERM'].map((sig) => process.listenerCount(sig))).toEqual(listeners);
+    await expect(fetch(new URL('/api/snapshot', url), { headers: { 'X-Harness-Board': '1' } })).rejects.toThrow();
+  }, 15_000);
+
   it('--json prints a snapshot', () => {
     const root = soloStore();
     addUnit(root, 'SIT-1');

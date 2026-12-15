@@ -6,11 +6,10 @@ import { stageEntry } from '../registry/stages.js';
 import { own } from '../store/own.js';
 import { homeRelative } from '../store/paths.js';
 import { readSource } from '../store/units.js';
-import { idText, safeText } from '../text/safe.js';
+import { MAX_MODE_SHOWN, idText, safeText } from '../text/safe.js';
 import { buildRoleBlock, roleWiring } from './roles.js';
 export const STOP_BANNER = 'Stop after this stage and report to the user.';
 export const NO_UNIT = '(none)';
-const MAX_MODE_SHOWN = 100;
 const MAX_REF_SHOWN = 255;
 const MAX_REPO_SHOWN = 500;
 export function buildHeader(h) {

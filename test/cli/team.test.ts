@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { parse } from 'yaml';
 import { main } from '../../src/cli.js';
 import { ensureStore, storeHead } from '../../src/store/log.js';
+import { shownUrl } from '../../src/team/setup.js';
 import { pendingCount } from '../../src/team/sync.js';
 import { makeTeam, teamGit, teammatePushes } from '../helpers/team.js';
 import { makeTmpDir } from '../helpers/tmp.js';
@@ -200,12 +201,32 @@ describe('harness team join', () => {
     expect(again.out).toMatch(/already/i);
   });
 
-  it('prints remote urls without credentials', async () => {
+  it('shows remote urls without credentials', () => {
+    expect(shownUrl('https://ada:s3cret@example.test/team.git')).toBe('https://example.test/team.git');
+    expect(shownUrl('ssh://git:tok@example.test:2222/acme/team.git')).toBe('ssh://example.test:2222/acme/team.git');
+    expect(shownUrl('git@example.test:acme/team.git')).toBe('git@example.test:acme/team.git');
+  });
+
+  it('prints remote urls without credentials, with no network (final wave A3)', async () => {
     const m = machine();
-    const r = await run(['team', 'join', 'http://ada:s3cret@127.0.0.1:9/team.git'], m.env);
+    // git rewrites the credentialed url to a local path that does not exist, so nothing leaves this machine.
+    const gitconfig = path.join(makeTmpDir('cli-gitconfig'), 'gitconfig');
+    const missing = path.join(makeTmpDir('cli-missing'), 'nowhere');
+    fs.writeFileSync(gitconfig, `[url "${missing}/"]\n\tinsteadOf = https://ada:s3cret@example.test/\n`);
+    // Network git runs with the process env (as the real CLI does), so the rewrite goes there for this call only.
+    const saved = process.env.GIT_CONFIG_GLOBAL;
+    process.env.GIT_CONFIG_GLOBAL = gitconfig;
+    let r: Awaited<ReturnType<typeof run>>;
+    try {
+      r = await run(['team', 'join', 'https://ada:s3cret@example.test/team.git'], { ...m.env, GIT_CONFIG_GLOBAL: gitconfig });
+    } finally {
+      if (saved === undefined) delete process.env.GIT_CONFIG_GLOBAL;
+      else process.env.GIT_CONFIG_GLOBAL = saved;
+    }
     expect(r.code).toBe(1);
     expect(`${r.out}\n${r.err}`).not.toContain('s3cret');
-    expect(r.err).toContain('http://127.0.0.1:9/team.git');
+    expect(r.err).toContain('https://example.test/team.git');
+    expect(r.err).toContain('nowhere'); // git tried the rewritten local path, not the host
     noStack(r.err);
   });
 });

@@ -14,6 +14,7 @@ import { vaultRoot } from '../store/paths.js';
 import type { StageName } from '../store/state.js';
 import type { SyncMode } from '../team/wiring.js';
 import { readSharedDoc } from '../store/workdir.js';
+import { shownFields } from '../text/safe.js';
 import type { HookPayload } from './adapter.js';
 import { KEY_ASSIGNMENT, KEY_WORDS, LONG_TOKEN, PEM } from './credentials.js';
 import { resolveUnitRecord, type ResolvedUnit } from './resolve-unit.js';
@@ -212,5 +213,6 @@ export async function runStop(payload: HookPayload, deps: GuardDeps): Promise<{ 
   if (!ctx.unit) return { message: '' };
   const s = ctx.unit.state;
   const team = stopTeamParts(payload.cwd, payload, ctx.unit, { vault: ctx.vault, config: ctx.config }, deps);
-  return { message: [s.id, s.stage, `cycle ${s.cycle}`, s.mode, s.branch ?? 'no branch', ...team].join(' · ') };
+  const { mode, branch } = shownFields(s); // teammate-set: cleaned and capped
+  return { message: [s.id, s.stage, `cycle ${s.cycle}`, mode, branch ?? 'no branch', ...team].join(' · ') };
 }

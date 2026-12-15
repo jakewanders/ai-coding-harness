@@ -12,7 +12,7 @@ import { STAGE_NAMES } from '../store/schema.js';
 import { readSharedDocPrefix } from '../store/workdir.js';
 import { list } from '../team/check.js';
 import { STATUS_ORDER, claimActivityAt, deriveStatus } from '../team/claims.js';
-import { lastFetchAt, pendingUnits, syncRefusal } from '../team/sync.js';
+import { lastPullAt, pendingUnits, syncRefusal } from '../team/sync.js';
 import { safeText } from '../text/safe.js';
 const DONE_DAYS = 14;
 const MS_PER_DAY = 86_400_000;
@@ -66,8 +66,8 @@ export function buildSnapshot(storeRoot, opts) {
         return snapshot;
     const tip = storeHead(storeRoot);
     snapshot.team = teamName(storeRoot, tip);
-    const fetched = lastFetchAt(storeRoot);
-    snapshot.syncedAt = fetched === null ? null : new Date(fetched).toISOString();
+    const pulled = lastPullAt(storeRoot); // the last successful pull, as the server reports it; never a failed attempt
+    snapshot.syncedAt = pulled === null ? null : new Date(pulled).toISOString();
     const refusal = syncRefusal(storeRoot);
     snapshot.syncError = refusal ? safeText(`Sync stopped: ${refusal}`, MAX_SYNC_ERROR) : null;
     if (tip === null)

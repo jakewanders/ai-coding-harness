@@ -127,6 +127,10 @@ export function tentativeLines(sync: ClaimSync): string[] {
   if (sync.state === 'not_joined') {
     return ["Claimed offline. The team store is not joined on this machine, so others can't see this claim until it is."];
   }
+  if (sync.state === 'pending') {
+    // Online, but queued behind a push already running on this machine (R77): that push takes it there.
+    return ['Claim saved; it will sync shortly. Another sync on this machine is pushing it now.'];
+  }
   return ["Claimed offline. Others can't see this claim until it syncs."];
 }
 

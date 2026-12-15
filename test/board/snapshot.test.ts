@@ -297,6 +297,18 @@ describe('buildSnapshot', () => {
     expect(card(buildSnapshot(root, OPTS), 'S-1')).toMatchObject({ unsynced: false, signal: null });
   });
 
+  it('syncedAt is the last successful pull, not the last attempt, as the server reports it (final wave B10)', () => {
+    const { machines } = makeTeam(1);
+    const root = machines[0]!;
+    expect(buildSnapshot(root, OPTS).syncedAt).toBeNull(); // cloned, never pulled
+    const good = new Date('2026-12-15T09:00:00.000Z');
+    expect(fetchThrottled(root, { force: true, now: () => good }).ok).toBe(true);
+    expect(buildSnapshot(root, OPTS).syncedAt).toBe(good.toISOString());
+    teamGit(root, 'remote', 'set-url', 'origin', path.join(makeTmpDir('gone'), 'missing.git'));
+    expect(fetchThrottled(root, { force: true, now: () => new Date('2026-12-15T09:30:00.000Z') }).ok).toBe(false);
+    expect(buildSnapshot(root, OPTS).syncedAt).toBe(good.toISOString());
+  });
+
   it('reports a sync refusal as syncError', () => {
     const { machines } = makeTeam(1);
     const root = machines[0]!;

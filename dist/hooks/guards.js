@@ -12,6 +12,7 @@ import { nextStageFor } from '../registry/stages.js';
 import { own } from '../store/own.js';
 import { vaultRoot } from '../store/paths.js';
 import { readSharedDoc } from '../store/workdir.js';
+import { shownFields } from '../text/safe.js';
 import { KEY_ASSIGNMENT, KEY_WORDS, LONG_TOKEN, PEM } from './credentials.js';
 import { resolveUnitRecord } from './resolve-unit.js';
 import { preBashTeam, preEdit, preUnit, stopTeamParts } from './team.js';
@@ -176,5 +177,6 @@ export async function runStop(payload, deps) {
         return { message: '' };
     const s = ctx.unit.state;
     const team = stopTeamParts(payload.cwd, payload, ctx.unit, { vault: ctx.vault, config: ctx.config }, deps);
-    return { message: [s.id, s.stage, `cycle ${s.cycle}`, s.mode, s.branch ?? 'no branch', ...team].join(' · ') };
+    const { mode, branch } = shownFields(s); // teammate-set: cleaned and capped
+    return { message: [s.id, s.stage, `cycle ${s.cycle}`, mode, branch ?? 'no branch', ...team].join(' · ') };
 }

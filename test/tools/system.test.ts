@@ -131,6 +131,9 @@ describe('system doctor: team', () => {
     expect(runDoctor(ctx).team.syncRefusal).toMatch(/history was rewritten upstream/);
     const r = await dispatch(systemTool, { action: 'doctor' }, ctx);
     expect(r.text).toMatch(/sync is stuck: refused: the team repo's history was rewritten upstream/);
+    // final wave A5: a stuck sync is not healthy
+    expect(r.envelope.ok).toBe(false);
+    expect(r.envelope.summary).toMatch(/sync is stuck/);
   });
 
   it('says a configured team remote with no origin here is not joined, and proposes the key the tools use', async () => {
@@ -146,6 +149,9 @@ describe('system doctor: team', () => {
     const r = await dispatch(systemTool, { action: 'doctor' }, ctx);
     expect(r.text).toMatch(/not joined/);
     expect(r.text).toContain('harness team join git@example.test:acme/harness-team.git');
+    // final wave A5: a configured team remote this machine has not joined is not healthy
+    expect(r.envelope.ok).toBe(false);
+    expect(r.envelope.summary).toMatch(/not joined/);
   });
 });
 

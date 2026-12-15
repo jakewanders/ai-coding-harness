@@ -10,7 +10,7 @@ import { heartbeatDue, loadUnit, recordHeartbeat, toolNamespace } from '../store
 import { addedDependencies, asksUser, checkStart, editTimeWarnings, holderName, idText, unfinishedDependencies, } from '../team/check.js';
 import { claimRelation, isStale, staleMinutesOf } from '../team/claims.js';
 import { resolveActor } from '../team/identity.js';
-import { hookParentPid } from '../team/session.js';
+import { hookParentPid, readSessionId, writeSessionId } from '../team/session.js';
 import { pendingEvents } from '../team/sync.js';
 import { loadTeamView } from '../team/view.js';
 import { shouldAsk } from './ask.js';
@@ -22,10 +22,25 @@ const MAX_REASON = 2000;
 const TOKEN_CALLS = ['start', 'claim', 'advance', 'depend'];
 /** The reason shown when a token call cannot be checked (R85): the person decides, never the agent alone. */
 export const CANNOT_CHECK = 'harness: Confirm before continuing: the harness could not check this call.';
-/** The acting person and session, as the hook sees them: the payload's session id, else the session file (R36). */
+/**
+ * The acting person and session, derived exactly as the MCP server derives them (HARNESS_SESSION_ID, else the session
+ * file of the Claude Code process, else `pid-<that pid>`), so a hook never takes its own session for another one.
+ * A payload session id is recorded in the session file first when the file is missing or differs (SessionStart did
+ * not write it): the server then reads the same id on its next call. When the file cannot be written, both fall
+ * back to the same pid.
+ */
 function hookActor(cwd, payload, env) {
     const ppid = hookParentPid(env);
-    return resolveActor(cwd, env, payload.sessionId ? { sessionId: payload.sessionId, ppid } : { ppid });
+    recordPayloadSession(env, ppid, payload.sessionId);
+    return resolveActor(cwd, env, { ppid });
+}
+function recordPayloadSession(env, ppid, sessionId) {
+    if (!sessionId || env.HARNESS_SESSION_ID?.trim())
+        return;
+    soft(undefined, () => {
+        if (readSessionId(env, ppid) !== sessionId)
+            writeSessionId(env, ppid, sessionId);
+    });
 }
 /** The config and store a hook reads, or null when there is no store. */
 function storeOf(cwd, deps) {
@@ -101,10 +116,13 @@ export function preEdit(payload, deps) {
         return claimAsk(t, 'edit', deps);
     });
 }
-/** Shell words: quotes kept together (and removed), and `&&`, `||`, `;`, `|`, `(`, `)` and newlines as words of their own. */
+/**
+ * Shell words: quotes kept together (and removed), and `&&`, `||`, `;`, `|`, `&`, `(`, `)` and newlines as words of
+ * their own.
+ */
 function shellWords(command) {
     const words = [];
-    const re = /(&&|\|\||[;|()\n])|[^\S\n]+|"([^"]*)"|'([^']*)'|([^\s;&|()"']+)/g;
+    const re = /(&&|\|\||[;|&()\n])|[^\S\n]+|"([^"]*)"|'([^']*)'|([^\s;&|()"']+)/g;
     let word = null;
     for (let m = re.exec(command); m; m = re.exec(command)) {
         if (m[1] !== undefined) {
@@ -126,15 +144,52 @@ function shellWords(command) {
         words.push(word);
     return words;
 }
-const SEPARATORS = new Set(['&&', '||', ';', '|', '\n', '(', ')']);
+const SEPARATORS = new Set(['&&', '||', ';', '|', '&', '\n', '(', ')']);
+/**
+ * Words that run the command after them (shell keywords and wrappers), each with its options that take a value as
+ * the next word: `sudo -u x git commit` is a git commit.
+ */
+const WRAPPERS = new Map([
+    ['sudo', new Set(['-u', '-g', '-h', '-p', '-C', '-D', '-r', '-t', '-U', '-T'])],
+    ['doas', new Set(['-u', '-C'])],
+    ['env', new Set(['-u', '-C', '-S'])],
+    ['nice', new Set(['-n'])],
+    ['xargs', new Set(['-I', '-L', '-P', '-d', '-E', '-s', '-a', '-n'])],
+    ['time', new Set(['-f', '-o'])],
+    ['exec', new Set(['-a'])],
+    ...['command', 'builtin', 'nohup', '!', '{', 'if', 'then', 'else', 'elif', 'do', 'while', 'until'].map((w) => [w, new Set()]),
+]);
+const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/;
+/**
+ * Where a simple command's own command word is: past `NAME=value` assignments, and past wrappers (with their options
+ * and assignments), so `FOO=1 sudo -u x git commit` finds `git`.
+ */
+function commandWord(words) {
+    let k = 0;
+    for (;;) {
+        while (k < words.length && ASSIGNMENT.test(words[k]))
+            k++;
+        const takesValue = k < words.length ? WRAPPERS.get(words[k]) : undefined;
+        if (!takesValue)
+            return k;
+        k++;
+        while (k < words.length && (words[k].startsWith('-') || ASSIGNMENT.test(words[k]))) {
+            k += takesValue.has(words[k]) ? 2 : 1;
+        }
+    }
+}
+/** git, however it is named: `git` or a path ending in `/git`. */
+const isGit = (word) => word === 'git' || (word !== undefined && word.endsWith('/git'));
 /** git's own options that take a value as the next word. */
 const GIT_VALUE_OPTIONS = new Set(['-c', '-C', '--git-dir', '--work-tree', '--namespace', '--exec-path', '--config-env']);
 /**
  * Where a shell command's git commit runs, if it has one (m1, m6). Walks the simple commands in order: a `cd <dir>`
  * (inside a `( … )` subshell too) moves the directory; a `git [options] commit` is a commit when `commit` is git's
  * subcommand (not `commit-tree`, not an option's value), and that command's own `-C <dir>` moves it further.
- * `-c <value>` pairs are skipped. `dir` is where the commit runs, or where the last `cd` left the command.
- * pushd, `env -C` and --git-dir are not followed.
+ * `-c <value>` pairs are skipped. Leading `NAME=value` words and wrappers (`sudo`, `env`, `time`, `command`, `!`,
+ * `then` and the like) are skipped, git is also found by path (`/usr/bin/git`), and `&` separates commands.
+ * `dir` is where the commit runs, or where the last `cd` left the command. pushd, `env -C` and --git-dir are not
+ * followed.
  */
 export function commandTarget(command, cwd) {
     const words = shellWords(command);
@@ -143,10 +198,11 @@ export function commandTarget(command, cwd) {
         let end = i;
         while (end < words.length && !SEPARATORS.has(words[end]))
             end++;
-        const [head, ...args] = words.slice(i, end);
+        const simple = words.slice(i, end);
+        const [head, ...args] = simple.slice(commandWord(simple));
         if (head === 'cd' && args[0] !== undefined)
             dir = path.resolve(dir, args[0]);
-        if (head === 'git') {
+        if (isGit(head)) {
             let here = dir;
             let k = 0;
             while (k < args.length && args[k].startsWith('-')) {

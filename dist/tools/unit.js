@@ -25,10 +25,11 @@ import { isDone, staleMinutesOf } from '../team/claims.js';
 import { ClaimRequiredError, decideClaim } from '../team/decide.js';
 import { loadTeamView } from '../team/view.js';
 import { fetchBefore, tentativeLines } from '../team/wiring.js';
-import { questionText } from '../text/safe.js';
+import { questionText, shownFields } from '../text/safe.js';
 const MAX_DEPENDS = 50;
 function statusLine(s) {
-    return `${s.id} · ${s.stage} · cycle ${s.cycle} · ${s.mode} · ${s.branch ?? 'no branch'}`;
+    const { mode, branch } = shownFields(s);
+    return `${s.id} · ${s.stage} · cycle ${s.cycle} · ${mode} · ${branch ?? 'no branch'}`;
 }
 /** The holder part of a status or list line (Run 6: same-name teammates are told apart by holderLabel). */
 function heldBy(holder) {
@@ -235,7 +236,7 @@ export const unitTool = defineTool({
                 const s = unit.state;
                 const holder = s.claim ? holderLabel(s.claim, sharedNames(loadTeamView(ctx, { ns: unit.ns, files: false }).units.values())) : null;
                 const line = `${statusLine(s)} · ${heldBy(holder)}`;
-                return result(line, envelope(true, line, { id: s.id, stage: s.stage, cycle: s.cycle, mode: s.mode, branch: s.branch, worktree: s.worktree, tracked: s.tracked, holder }));
+                return result(line, envelope(true, line, { id: s.id, stage: s.stage, cycle: s.cycle, ...shownFields(s), worktree: s.worktree, tracked: s.tracked, holder }));
             },
         }),
         list: action({
@@ -248,7 +249,7 @@ export const unitTool = defineTool({
                     .filter((u) => u !== null);
                 const shared = sharedNames(loaded.map((u) => u.state));
                 const units = loaded.map((u) => ({
-                    id: u.id, stage: u.state.stage, cycle: u.state.cycle, mode: u.state.mode, branch: u.state.branch,
+                    id: u.id, stage: u.state.stage, cycle: u.state.cycle, ...shownFields(u.state),
                     holder: u.state.claim ? holderLabel(u.state.claim, shared) : null,
                 }));
                 const text = units.length
