@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Team board</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/board.css">
+  <script type="module" src="/board.js"></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to the board</a>
+  <header class="top">
+    <div class="brand">
+      <span class="wordmark">harness</span>
+      <span class="team" id="team"></span>
+    </div>
+    <nav class="views" aria-label="Views">
+      <a id="nav-projects" href="#/">Projects</a>
+      <a id="nav-board" href="#/" hidden>Board</a>
+      <a id="nav-people" href="#/people">People</a>
+    </nav>
+    <div class="fresh">
+      <span id="updated" class="updated">Loading the board</span>
+      <button id="refresh" type="button" class="refresh">Refresh now</button>
+    </div>
+  </header>
+  <p id="problem" class="problem" role="status" hidden></p>
+  <main id="main" tabindex="-1">
+    <div id="view"></div>
+  </main>
+  <footer id="foot" class="foot" hidden></footer>
+  <dialog id="panel" class="panel" aria-labelledby="panel-title">
+    <div class="panel-head">
+      <div>
+        <p class="panel-id" id="panel-id"></p>
+        <h2 id="panel-title" class="panel-title"></h2>
+      </div>
+      <button id="panel-close" type="button" class="close">Close</button>
+    </div>
+    <div id="panel-body" class="panel-body" tabindex="0" role="region" aria-label="Unit details and timeline"></div>
+  </dialog>
+</body>
+</html>
