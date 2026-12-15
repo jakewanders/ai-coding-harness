@@ -556,15 +556,15 @@ export function runSyncLoop(root: string): { ok: boolean; detail: string };   //
 - `writeSessionId(env, ppid: number, sessionId: string): void` writes `<localRoot>/sessions/<ppid>.json`. `readSessionId(env, ppid = process.ppid): string | null` reads it. The fallback order in `agentId` is: `HARNESS_SESSION_ID`, then the file, then `pid-<ppid>`.
 - `teamSummary(ctx): string`. Example: "harness team: you hold SIT-42 (review). 2 questions wait on you (SIT-44). SIT-58 has a stale claim by Sam Ito. 3 events not synced yet." It returns an empty string when there's nothing to report.
 - Add a `SessionStart` hook to `hooks/hooks.json` → `guard.mjs session_start`. It writes the session id (the hook's `process.ppid` is the Claude Code process, the same parent as the MCP server), runs `fetchThrottled`, and prints the summary as `additionalContext`.
-- [ ] **Step 0: Verify against a live install** before you write any code. Install the plugin locally (`claude plugin install` from the repo path), start a session, and confirm that the SessionStart hook's `process.ppid` equals the MCP server's `process.ppid`. Log both to `/tmp/harness-ppid.log`, then remove the logging. If they differ, use the `session_id` that hooks receive and set `HARNESS_SESSION_ID` through the `.mcp.json` `env` if Claude Code exposes it there. Record which mechanism worked in the commit message.
-- [ ] **Step 1: Write failing tests:**
+- [x] **Step 0: Verify against a live install** before you write any code. Install the plugin locally (`claude plugin install` from the repo path), start a session, and confirm that the SessionStart hook's `process.ppid` equals the MCP server's `process.ppid`. Log both to `/tmp/harness-ppid.log`, then remove the logging. If they differ, use the `session_id` that hooks receive and set `HARNESS_SESSION_ID` through the `.mcp.json` `env` if Claude Code exposes it there. Record which mechanism worked in the commit message.
+- [x] **Step 1: Write failing tests:**
   - `session id written by hook is read by server for the same ppid`
   - `summary lists held claims, waiting questions, stale claims and unsynced count`
   - `summary is empty with nothing to report`
-- [ ] **Step 2:** Run. Expected: FAIL.
-- [ ] **Step 3:** Implement.
-- [ ] **Step 4:** Run. Expected: PASS.
-- [ ] **Step 5:** Build, then commit: `feat(hooks): session id handoff and team summary at session start`.
+- [x] **Step 2:** Run. Expected: FAIL.
+- [x] **Step 3:** Implement.
+- [x] **Step 4:** Run. Expected: PASS.
+- [x] **Step 5:** Build, then commit: `feat(hooks): session id handoff and team summary at session start`.
 
 ### Task 17: The `ask` hook, heartbeats and the Stop line
 
