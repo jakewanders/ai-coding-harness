@@ -1,5 +1,7 @@
 import { STATE_SCHEMA } from './schema.js';
 export { STATE_SCHEMA };
+/** Where a unit comes from; `unit start` takes exactly these. */
+export const SOURCE_KINDS = ['ticket', 'pr', 'url', 'file', 'conversation', 'text'];
 export function createState(init, now = () => new Date()) {
     const at = now().toISOString();
     return {

@@ -156,6 +156,11 @@ function dependencyWarning(id: string, view: TeamView, now: Date, staleMinutes: 
   return unfinishedDependencies(id, view.units.get(id)?.depends ?? [], view, now, staleMinutes);
 }
 
+/** The dependencies a `unit depend` call adds: listed now and not recorded yet (R62). Repeats count once. */
+export function addedDependencies(on: readonly string[], recorded: readonly string[]): string[] {
+  return [...new Set(on)].filter((id) => !recorded.includes(id));
+}
+
 /** The depends_unfinished warning for `id` waiting on `deps`: every one not done, or none when all are. */
 export function unfinishedDependencies(id: string, deps: readonly string[], view: TeamView, now: Date, staleMinutes: number): StartWarning[] {
   const open: Array<{ id: string; text: string }> = [];

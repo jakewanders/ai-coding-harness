@@ -119,6 +119,10 @@ function claimWarnings(id, actor, view, now, staleMinutes) {
 function dependencyWarning(id, view, now, staleMinutes) {
     return unfinishedDependencies(id, view.units.get(id)?.depends ?? [], view, now, staleMinutes);
 }
+/** The dependencies a `unit depend` call adds: listed now and not recorded yet (R62). Repeats count once. */
+export function addedDependencies(on, recorded) {
+    return [...new Set(on)].filter((id) => !recorded.includes(id));
+}
 /** The depends_unfinished warning for `id` waiting on `deps`: every one not done, or none when all are. */
 export function unfinishedDependencies(id, deps, view, now, staleMinutes) {
     const open = [];

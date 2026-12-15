@@ -17,7 +17,7 @@ import { startUnitId } from '../store/ids.js';
 import { foreignPullRepo } from '../store/pull-repo.js';
 import { ID_RULE, MAX_ID, isSafeId } from '../store/local.js';
 import { own } from '../store/own.js';
-import type { Report, SourceKind, StageName, UnitState } from '../store/state.js';
+import { SOURCE_KINDS, type Report, type SourceKind, type StageName, type UnitState } from '../store/state.js';
 import { applyTransition } from '../store/transition.js';
 import {
   actorOf, canWrite, claimUnit, listUnitIds, loadUnit, note, record, refreshIfTentative, requireClaim, resolveUnit, toolNamespace,
@@ -25,7 +25,7 @@ import {
 } from '../store/units.js';
 import { readSharedDoc } from '../store/workdir.js';
 import {
-  MAX_LISTED, ackToken, asksUser, checkStart, holderLabel, holderName, idText, list, safeText, sharedNames, shownWarnings, unfinishedDependencies,
+  MAX_LISTED, ackToken, addedDependencies, asksUser, checkStart, holderLabel, holderName, idText, list, safeText, sharedNames, shownWarnings, unfinishedDependencies,
   type StartWarning,
 } from '../team/check.js';
 import { isDone, staleMinutesOf } from '../team/claims.js';
@@ -35,7 +35,6 @@ import { fetchBefore, tentativeLines, type ClaimSync } from '../team/wiring.js';
 import { questionText } from '../text/safe.js';
 
 const MAX_DEPENDS = 50;
-const SOURCE_KINDS = ['ticket', 'pr', 'url', 'file', 'conversation', 'text'] as const;
 
 function statusLine(s: UnitState): string {
   return `${s.id} · ${s.stage} · cycle ${s.cycle} · ${s.mode} · ${s.branch ?? 'no branch'}`;
@@ -506,7 +505,7 @@ export const unitTool = defineTool({
         const actor = actorOf(ctx);
         const stale = staleMinutesOf(ctx.config.config);
         // Only a dependency this call adds asks (R62): one already recorded was accepted when it was added.
-        const added = on.filter((id) => !(unit.state.depends ?? []).includes(id));
+        const added = addedDependencies(on, unit.state.depends ?? []);
         const asks = unfinishedDependencies(unit.id, added, loadTeamView(ctx, { ns: unit.ns }), ctx.now(), stale);
         if (asks.length && input.acknowledge !== ackToken(unit.id, actor, asks)) throw new ClaimRequiredError(unit.id, actor, asks, 'acknowledge');
         const acknowledged = asks.map((w) => w.code);

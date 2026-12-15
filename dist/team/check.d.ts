@@ -36,6 +36,8 @@ export declare function holderLabel(claim: Pick<NonNullable<UnitState['claim']>,
 export declare function list(items: string[], shown?: number): string;
 /** Warnings as a response carries them: each unit list capped. The token is computed over the full ones. */
 export declare function shownWarnings(warnings: StartWarning[]): StartWarning[];
+/** The dependencies a `unit depend` call adds: listed now and not recorded yet (R62). Repeats count once. */
+export declare function addedDependencies(on: readonly string[], recorded: readonly string[]): string[];
 /** The depends_unfinished warning for `id` waiting on `deps`: every one not done, or none when all are. */
 export declare function unfinishedDependencies(id: string, deps: readonly string[], view: TeamView, now: Date, staleMinutes: number): StartWarning[];
 /**

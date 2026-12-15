@@ -11,15 +11,7 @@ import { teamSummary } from '../team/summary.js';
 import { fetchThrottled, pendingCount, syncRefusal } from '../team/sync.js';
 import { loadTeamView } from '../team/view.js';
 import { hasOrigin } from '../team/wiring.js';
-/** Run one step; a failure counts as "nothing to say" so the session always starts. */
-function soft(fallback, step) {
-    try {
-        return step();
-    }
-    catch {
-        return fallback;
-    }
-}
+import { soft } from './soft.js';
 /**
  * The SessionStart hook: record the session id for the MCP server (first, whatever else fails), fetch the team
  * store (throttled, bounded by the network timeout), then summarize the current repo for this person. Never creates

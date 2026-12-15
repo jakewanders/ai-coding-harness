@@ -27,6 +27,7 @@ const UNIT_TOOL = 'mcp__plugin_harness_harness__unit';
 /** Guard deps acting as `actor`, `min` minutes after T0. Never a detached sync from a test. */
 function as(actor: Actor, min: number, over: Partial<GuardDeps> = {}): GuardDeps {
   const env: NodeJS.ProcessEnv = { ...process.env, HARNESS_IDENTITY: actor.email, HARNESS_SESSION_ID: actor.agent };
+  delete env.CLAUDE_PROJECT_DIR; // the tests say where the project is
   return { env, now: () => new Date(T0 + min * 60_000), syncMode: 'off', ...over };
 }
 
@@ -51,6 +52,8 @@ function gatesPass(w: ReturnType<typeof makeWorld>, holder: Actor): void {
     run({ id: 'r', command: 'true', exit: 0, summary: '', log: 'runs/l', started_at: at, ended_at: at, cycle: 0 }),
   ], at);
 }
+
+const CANNOT_CHECK = 'harness: Confirm before continuing: the harness could not check this call.';
 
 const activities = (w: ReturnType<typeof makeWorld>, id = 'CL-1') => w.events(id).filter((e) => e.type === 'activity');
 
@@ -196,6 +199,23 @@ describe('git commit', () => {
       expect((await runPreBash(bash(w.repo, command), as(ada, 1))).ask, command).toContain('CL-1 is claimed by Bob');
     }
     expect((await runPreBash(bash(w.repo, 'git commit -m x'), as(ada, 1))).ask).toBeNull();
+    // m1: -c pairs are skipped, and a subshell's cd counts.
+    for (const command of [`git -c user.name=x -C "${wt}" commit -m x`, `(cd "${wt}" && git commit -m x)`, `git -c core.editor=true -C '${wt}' commit`]) {
+      expect((await runPreBash(bash(w.repo, command), as(ada, 1))).ask, command).toContain('CL-1 is claimed by Bob');
+    }
+    // m1: the -C of another git command does not move the commit, which runs in the cwd (main: no unit).
+    expect((await runPreBash(bash(w.repo, `git -C "${wt}" status && git commit -m x`), as(ada, 1))).ask).toBeNull();
+  });
+
+  it('asks only for a real git commit, not commit-tree or a --grep=commit (m6)', async () => {
+    const w = await heldWorld(bob);
+    gatesPass(w, bob);
+    for (const command of ['git commit-tree HEAD^{tree} -m x', 'git log --grep=commit', 'echo git commit', 'git show HEAD:commit.txt']) {
+      expect((await runPreBash(bash(w.repo, command), as(ada, 1))).ask, command).toBeNull();
+    }
+    for (const command of ['git commit', 'git --no-pager commit -m x', 'ls && git commit -m "fix commit"']) {
+      expect((await runPreBash(bash(w.repo, command), as(ada, 1))).ask, command).toContain('CL-1 is claimed by Bob');
+    }
   });
 
   it('a block wins over ask, and the ask still carries the other warnings', async () => {
@@ -255,10 +275,45 @@ describe('pre-unit', () => {
     expect((await runPreUnit(unitCall(w.repo, { ...call, acknowledge: 'x' }), as(ada, 1))).ask).toBeNull();
   });
 
-  it('passes junk input without a word', async () => {
+  it('passes junk input without a token, and asks plainly for junk with one (R85 fails closed)', async () => {
     const w = await heldWorld(bob);
-    for (const input of [{}, { action: 7 }, { action: 'claim' }, { action: 'claim', id: '../x', acknowledge: 'x' }, { action: 'depend', id: 'CL-1', on: 'CL-2', acknowledge: 'x' }, { action: 'start', acknowledge: 'x' }]) {
+    for (const input of [{}, { action: 7 }, { action: 'claim' }, { action: 'claim', id: '../x' }, { action: 'start' }, { action: 'status', id: '../x', acknowledge: 'x' }]) {
       expect((await runPreUnit(unitCall(w.repo, input), as(ada, 1))).ask, JSON.stringify(input)).toBeNull();
+    }
+    for (const input of [{ action: 'claim', id: '../x', acknowledge: 'x' }, { action: 'start', acknowledge: 'x' }, { action: 'claim', id: 'NOPE-1', acknowledge: 'x' }]) {
+      expect((await runPreUnit(unitCall(w.repo, input), as(ada, 1))).ask, JSON.stringify(input)).toBe(CANNOT_CHECK);
+    }
+    // depend input the tool refuses (not a list) is checked as no new dependency: nothing to ask about.
+    expect((await runPreUnit(unitCall(w.repo, { action: 'depend', id: 'CL-1', on: 'CL-2', acknowledge: 'x' }), as(bob, 1))).ask).toBeNull();
+  });
+
+  it('resolves the repo from CLAUDE_PROJECT_DIR, as the server does (R85)', async () => {
+    const w = await heldWorld(bob);
+    const elsewhere = makeTmpDir('elsewhere');
+    const d = as(ada, 1);
+    const call = { action: 'claim', id: 'CL-1', acknowledge: 'x' };
+    expect((await runPreUnit(unitCall(elsewhere, call), { ...d, env: { ...d.env, CLAUDE_PROJECT_DIR: w.repo } })).ask).toContain('CL-1 is claimed by Bob');
+    // A start in the project, from a session cwd in another repo.
+    const other = makeWorld();
+    const start = { action: 'start', source: 'ticket', ref: 'CL-1', acknowledge: 'x' };
+    expect((await runPreUnit(unitCall(other.repo, start), { ...d, env: { ...d.env, CLAUDE_PROJECT_DIR: w.repo } })).ask).toContain('CL-1 is claimed by Bob');
+  });
+
+  it('fails closed for a token call it cannot check, and stays silent without a token (R85)', async () => {
+    const w = await heldWorld(bob);
+    const outside = makeTmpDir('outside');
+    const gone = path.join(makeTmpDir('gone'), 'deleted');
+    const token = { action: 'claim', id: 'CL-1', acknowledge: 'x' };
+    const plain = { action: 'claim', id: 'CL-1' };
+    const d = as(ada, 1);
+    const noStore = { ...d, env: { ...d.env, HARNESS_VAULT: path.join(outside, 'no-store') } };
+    for (const [cwd, deps] of [[outside, d], [gone, d], [w.repo, noStore]] as const) {
+      expect((await runPreUnit(unitCall(cwd, token), deps)).ask, cwd).toBe(CANNOT_CHECK);
+      expect((await runPreUnit(unitCall(cwd, plain), deps)).ask, cwd).toBeNull();
+    }
+    for (const action of ['start', 'advance', 'depend']) {
+      const input = action === 'start' ? { action, source: 'ticket', ref: 'CL-1', acknowledge: 'x' } : { action, id: 'CL-1', on: ['CL-2'], acknowledge: 'x' };
+      expect((await runPreUnit(unitCall(outside, input), d)).ask, action).toBe(CANNOT_CHECK);
     }
   });
 });
@@ -361,6 +416,12 @@ describe('the Stop line', () => {
     expect((await runStop({ event: 'stop', cwd: w.repo }, d({ ...ada, agent: 'ada-session-9' }))).message).toContain('· held by you in another session ·');
   });
 
+  it('says stale claim by the holder once the claim is stale (m4)', async () => {
+    const w = await heldWorld(bob);
+    expect((await runStop({ event: 'stop', cwd: w.repo }, as(ada, 121))).message).toBe('CL-1 · define · cycle 0 · thorough · no branch · stale claim by Bob');
+    expect((await runStop({ event: 'stop', cwd: w.repo }, as(ada, 119))).message).toContain('· held by Bob');
+  });
+
   it('says unclaimed, and shows no count on a solo store', async () => {
     const w = await heldWorld(ada);
     await ok(unitTool, { action: 'release', id: 'CL-1' }, w.as(ada, 0));
@@ -397,9 +458,11 @@ describe('session file (Task 16 carry)', () => {
 
 describe('guard.mjs end to end', () => {
   const guard = path.join(repoRoot, 'hooks', 'guard.mjs');
-  function hook(name: string, payload: unknown, actor: Actor) {
+  function hook(name: string, payload: unknown, actor: Actor, extra: NodeJS.ProcessEnv = {}) {
     const env: NodeJS.ProcessEnv = { ...process.env, HARNESS_IDENTITY: actor.email, HARNESS_SESSION_ID: actor.agent };
     delete env.HARNESS_HOOK_IMPL;
+    delete env.CLAUDE_PROJECT_DIR;
+    Object.assign(env, extra);
     const r = spawnSync(process.execPath, [guard, name], { input: JSON.stringify(payload), encoding: 'utf8', env });
     return { status: r.status, stdout: r.stdout, stderr: r.stderr };
   }
@@ -425,6 +488,40 @@ describe('guard.mjs end to end', () => {
     const r = hook('pre-unit', payload({ action: 'claim', id: 'CL-1', acknowledge: 'abc123abc123' }), ada);
     expect(r.status, r.stderr).toBe(0);
     expect(asked(r.stdout).permissionDecision).toBe('ask');
+    expect(asked(r.stdout).permissionDecisionReason).toMatch(BOBS_CLAIM);
+  });
+
+  it('pre-unit finds the project through CLAUDE_PROJECT_DIR when the session cwd is elsewhere (R85)', async () => {
+    const w = await heldWorld(bob);
+    const payload = (cwd: string, input: Record<string, unknown>) => ({ hook_event_name: 'PreToolUse', tool_name: UNIT_TOOL, tool_input: input, cwd });
+    const claim = { action: 'claim', id: 'CL-1', acknowledge: 'abc123abc123' };
+    for (const cwd of [makeTmpDir('elsewhere'), makeWorld().repo, path.join(makeTmpDir('gone'), 'deleted')]) {
+      const r = hook('pre-unit', payload(cwd, claim), ada, { CLAUDE_PROJECT_DIR: w.repo });
+      expect(r.status, r.stderr).toBe(0);
+      expect(asked(r.stdout).permissionDecision, cwd).toBe('ask');
+      expect(asked(r.stdout).permissionDecisionReason, cwd).toMatch(BOBS_CLAIM);
+    }
+  });
+
+  it('pre-unit fails closed through the bootstrap when it cannot check a token call (R85)', async () => {
+    const w = await heldWorld(bob);
+    const elsewhere = makeTmpDir('elsewhere');
+    const payload = (input: Record<string, unknown>) => ({ hook_event_name: 'PreToolUse', tool_name: UNIT_TOOL, tool_input: input, cwd: elsewhere });
+    const r = hook('pre-unit', payload({ action: 'claim', id: 'CL-1', acknowledge: 'abc123abc123' }), ada);
+    expect(r.status, r.stderr).toBe(0);
+    expect(asked(r.stdout)).toMatchObject({ permissionDecision: 'ask', permissionDecisionReason: CANNOT_CHECK });
+    expect(hook('pre-unit', payload({ action: 'claim', id: 'CL-1' }), ada)).toMatchObject({ status: 0, stdout: '' });
+    const broken = hook('pre-unit', payload({ action: 'claim', id: 'CL-1', acknowledge: 'abc123abc123' }), ada, { CLAUDE_PROJECT_DIR: w.repo, HARNESS_VAULT: path.join(elsewhere, 'none') });
+    expect(asked(broken.stdout).permissionDecisionReason).toBe(CANNOT_CHECK);
+  });
+
+  it('pre-bash asks through the bootstrap for a commit in a worktree reached by -c and -C (m1)', async () => {
+    const w = makeWorld();
+    await startUnit(w.as(bob, 0), 'CL-1');
+    const wt = path.join(makeTmpDir('wt'), 'cl-1');
+    runGit(['worktree', 'add', '-q', '-b', 'CL-1-x', wt], w.repo);
+    const r = hook('pre-bash', { hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_input: { command: `git -c commit.gpgsign=false -C "${wt}" commit -m x` }, cwd: w.repo }, ada);
+    expect(r.status, r.stderr).toBe(0);
     expect(asked(r.stdout).permissionDecisionReason).toMatch(BOBS_CLAIM);
   });
 

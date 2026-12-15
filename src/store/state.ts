@@ -5,7 +5,9 @@ export { STATE_SCHEMA };
 
 export type StageName = 'define' | 'build' | 'review' | 'walkthrough' | 'pr' | 'wrap_up';
 export type UnitKind = 'feature' | 'bug' | 'chore' | 'unknown';
-export type SourceKind = 'ticket' | 'pr' | 'url' | 'file' | 'conversation' | 'text';
+/** Where a unit comes from; `unit start` takes exactly these. */
+export const SOURCE_KINDS = ['ticket', 'pr', 'url', 'file', 'conversation', 'text'] as const;
+export type SourceKind = (typeof SOURCE_KINDS)[number];
 export type ReviewVerdict = 'ship' | 'needs_attention' | 'not_ready';
 
 export interface RunRecord { id: string; command: string; exit: number; summary: string; log: string; started_at: string; ended_at: string; cycle?: number }

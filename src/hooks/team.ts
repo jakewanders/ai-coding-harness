@@ -1,17 +1,17 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { loadConfig, type LoadedConfig } from '../config/load.js';
-import { currentBranch } from '../git/exec.js';
+import { currentBranch, gitRoot } from '../git/exec.js';
 import type { ToolContext } from '../registry/tools.js';
 import { startUnitId } from '../store/ids.js';
 import { isSafeId } from '../store/local.js';
 import { vaultRoot } from '../store/paths.js';
-import type { SourceKind, UnitState } from '../store/state.js';
+import { SOURCE_KINDS, type UnitState } from '../store/state.js';
 import { heartbeatDue, loadUnit, recordHeartbeat, toolNamespace } from '../store/unit-store.js';
 import {
-  asksUser, checkStart, editTimeWarnings, holderName, idText, unfinishedDependencies, type StartWarning, type TeamView,
+  addedDependencies, asksUser, checkStart, editTimeWarnings, holderName, idText, unfinishedDependencies, type StartWarning, type TeamView,
 } from '../team/check.js';
-import { claimRelation, staleMinutesOf } from '../team/claims.js';
+import { claimRelation, isStale, staleMinutesOf } from '../team/claims.js';
 import { resolveActor, type Actor } from '../team/identity.js';
 import { hookParentPid } from '../team/session.js';
 import { pendingEvents } from '../team/sync.js';
@@ -20,10 +20,12 @@ import type { SyncMode } from '../team/wiring.js';
 import type { HookPayload } from './adapter.js';
 import { shouldAsk, type AskTrigger } from './ask.js';
 import { resolveUnitRecord, type ResolvedUnit } from './resolve-unit.js';
+import { soft } from './soft.js';
 
 // The team side of the hooks (§7.4, §7.5): ask before conflicting work, record heartbeats, and the Stop line's
 // holder and sync state. Every step reads the local clone only and never fetches. Anything missing or broken (no
-// identity, no store, no unit, a bad config) makes a step say nothing; none of it ever fails a hook.
+// identity, no store, no unit, a bad config) makes a step say nothing; none of it ever fails a hook. The one
+// exception fails closed: a unit call carrying an acknowledge token that cannot be checked asks (R85).
 
 export interface TeamDeps {
   env: NodeJS.ProcessEnv;
@@ -39,16 +41,9 @@ const MAX_REASON = 2000;
 
 /** The calls of the unit tool that take an acknowledge token (R62, R65). */
 const TOKEN_CALLS: readonly AskTrigger[] = ['start', 'claim', 'advance', 'depend'];
-const SOURCE_KINDS: readonly SourceKind[] = ['ticket', 'pr', 'url', 'file', 'conversation', 'text'];
 
-/** Run a step; any failure means "nothing to say". */
-function soft<T>(fallback: T, step: () => T): T {
-  try {
-    return step();
-  } catch {
-    return fallback;
-  }
-}
+/** The reason shown when a token call cannot be checked (R85): the person decides, never the agent alone. */
+export const CANNOT_CHECK = 'harness: Confirm before continuing: the harness could not check this call.';
 
 /** The acting person and session, as the hook sees them: the payload's session id, else the session file (R36). */
 function hookActor(cwd: string, payload: HookPayload, env: NodeJS.ProcessEnv): Actor {
@@ -139,21 +134,59 @@ export function preEdit(payload: HookPayload, deps: TeamDeps): string | null {
   });
 }
 
-const ARG = String.raw`(?:"([^"]*)"|'([^']*)'|([^\s;&|'"]+))`;
-const LEADING_CD = new RegExp(String.raw`^\s*cd\s+${ARG}\s*(?:&&|;)`);
-const GIT_DASH_C = new RegExp(String.raw`\bgit\s+(?:-(?!C\b)\S+\s+)*-C\s+${ARG}`);
+/** Shell words: quotes kept together (and removed), and `&&`, `||`, `;`, `|`, `(`, `)` and newlines as words of their own. */
+function shellWords(command: string): string[] {
+  const words: string[] = [];
+  const re = /(&&|\|\||[;|()\n])|[^\S\n]+|"([^"]*)"|'([^']*)'|([^\s;&|()"']+)/g;
+  let word: string | null = null;
+  for (let m = re.exec(command); m; m = re.exec(command)) {
+    if (m[1] !== undefined) {
+      if (word !== null) words.push(word);
+      words.push(m[1]);
+      word = null;
+    } else if (m[0].trim() === '') {
+      if (word !== null) words.push(word);
+      word = null;
+    } else {
+      word = (word ?? '') + (m[2] ?? m[3] ?? m[4] ?? m[0]); // adjacent parts form one word: a"b c"
+    }
+  }
+  if (word !== null) words.push(word);
+  return words;
+}
+
+const SEPARATORS = new Set(['&&', '||', ';', '|', '\n', '(', ')']);
+/** git's own options that take a value as the next word. */
+const GIT_VALUE_OPTIONS = new Set(['-c', '-C', '--git-dir', '--work-tree', '--namespace', '--exec-path', '--config-env']);
 
 /**
- * Where a shell command's git runs: the payload's cwd, moved by a leading `cd <dir> &&` (or `;`), then by
- * `git -C <dir>`. The usual case is a session in the main checkout committing in a sibling worktree.
+ * Where a shell command's git commit runs, if it has one (m1, m6). Walks the simple commands in order: a `cd <dir>`
+ * (inside a `( … )` subshell too) moves the directory; a `git [options] commit` is a commit when `commit` is git's
+ * subcommand (not `commit-tree`, not an option's value), and that command's own `-C <dir>` moves it further.
+ * `-c <value>` pairs are skipped. `dir` is where the commit runs, or where the last `cd` left the command.
+ * pushd, `env -C` and --git-dir are not followed.
  */
-export function commandDir(command: string, cwd: string): string {
+export function commandTarget(command: string, cwd: string): { dir: string; commit: boolean } {
+  const words = shellWords(command);
   let dir = cwd;
-  const cd = LEADING_CD.exec(command);
-  if (cd) dir = path.resolve(dir, cd[1] ?? cd[2] ?? cd[3]!);
-  const c = GIT_DASH_C.exec(command);
-  if (c) dir = path.resolve(dir, c[1] ?? c[2] ?? c[3]!);
-  return dir;
+  for (let i = 0; i < words.length; ) {
+    let end = i;
+    while (end < words.length && !SEPARATORS.has(words[end]!)) end++;
+    const [head, ...args] = words.slice(i, end);
+    if (head === 'cd' && args[0] !== undefined) dir = path.resolve(dir, args[0]);
+    if (head === 'git') {
+      let here = dir;
+      let k = 0;
+      while (k < args.length && args[k]!.startsWith('-')) {
+        const opt = args[k]!;
+        if (opt === '-C' && args[k + 1] !== undefined) here = path.resolve(here, args[k + 1]!);
+        k += GIT_VALUE_OPTIONS.has(opt) ? 2 : 1;
+      }
+      if (args[k] === 'commit') return { dir: here, commit: true };
+    }
+    i = end + 1;
+  }
+  return { dir, commit: false };
 }
 
 /**
@@ -162,12 +195,11 @@ export function commandDir(command: string, cwd: string): string {
  */
 export function preBashTeam(
   payload: HookPayload,
-  commit: boolean,
   deps: TeamDeps,
   atCwd?: { config: LoadedConfig; vault: string; unit: ResolvedUnit | null },
 ): string | null {
   return soft(null, () => {
-    const dir = commandDir(payload.command ?? '', payload.cwd);
+    const { dir, commit } = commandTarget(payload.command ?? '', payload.cwd);
     const here = atCwd && path.resolve(dir) === path.resolve(payload.cwd);
     if (here && !atCwd.unit) return null; // no unit where the command runs: nothing more to read
     const t = here
@@ -184,8 +216,8 @@ const str = (v: unknown): string | undefined => (typeof v === 'string' ? v : und
 /** The unit a unit tool call is about, derived the way the engine does for start; null when it names none. */
 function callUnitId(action: string, input: Record<string, unknown>): string | null {
   if (action !== 'start') return str(input.id) ?? null;
-  const source = str(input.source) as SourceKind | undefined;
-  if (!source || !SOURCE_KINDS.includes(source)) return null;
+  const source = SOURCE_KINDS.find((k) => k === input.source);
+  if (!source) return null;
   const parts = { source, ref: str(input.ref), id: str(input.id), text: str(input.text) };
   return startUnitId(Object.fromEntries(Object.entries(parts).filter(([, v]) => v !== undefined)) as Parameters<typeof startUnitId>[0]);
 }
@@ -194,58 +226,95 @@ function callUnitId(action: string, input: Record<string, unknown>): string | nu
 function dependWarnings(id: string, input: Record<string, unknown>, view: TeamView, now: Date, stale: number): StartWarning[] {
   const on = input.on;
   if (!Array.isArray(on) || !on.every((d): d is string => typeof d === 'string' && isSafeId(d)) || on.includes(id)) return [];
-  const recorded = view.units.get(id)?.depends ?? [];
-  const added = [...new Set(on)].filter((d) => !recorded.includes(d));
-  return unfinishedDependencies(id, added, view, now, stale);
+  return unfinishedDependencies(id, addedDependencies(on, view.units.get(id)?.depends ?? []), view, now, stale);
+}
+
+/** A token call the hook cannot check: it asks rather than let the agent's own token through (R85). */
+class CannotCheck extends Error {}
+
+/**
+ * The checkout the unit tool works in: CLAUDE_PROJECT_DIR (hooks get it, and the plugin's server is started there),
+ * else the payload's cwd (R85).
+ */
+function projectDir(payload: HookPayload, env: NodeJS.ProcessEnv): string {
+  return env.CLAUDE_PROJECT_DIR?.trim() || payload.cwd;
 }
 
 /**
  * The unit tool: heartbeat for the unit the call names, and for start, claim, advance and depend calls that carry an
  * acknowledge token, ask with the engine's own check and id derivation (R65). A call without a token reads one unit
- * at most; one with a token reads the namespace, as the engine does.
+ * at most and fails open (silent); one with a token reads the namespace, as the engine does, and fails closed: when
+ * any part cannot be checked (no id, no repo, no store, no such unit, an error), it asks (R85).
  */
 export function preUnit(payload: HookPayload, deps: TeamDeps): string | null {
-  return soft(null, () => {
-    const input = payload.toolInput ?? {};
-    const action = str(input.action) ?? '';
-    const id = callUnitId(action, input);
-    if (!id || !isSafeId(id)) return null;
-    const store = storeOf(payload.cwd, deps);
-    if (!store) return null;
-    const { config, vault } = store;
-    const actor = hookActor(payload.cwd, payload, deps.env);
-    const nsCtx = { cwd: payload.cwd, env: deps.env, config, actor, vault };
-    const ns = toolNamespace(nsCtx);
-    const acknowledge = str(input.acknowledge);
-    const on = TOKEN_CALLS.find((a) => a === action);
-    if (!on || !acknowledge?.trim()) {
-      const unit = loadUnit(nsCtx, id, { materialize: false, ns });
-      if (unit) heartbeat(payload.cwd, unit, actor, config, vault, deps);
-      return null;
-    }
-    const now = deps.now();
-    const stale = staleMinutesOf(config.config);
-    const view = loadTeamView(nsCtx, { ns });
-    const state = view.units.get(id);
-    if (state) heartbeat(payload.cwd, { id, ns, state }, actor, config, vault, deps);
-    const warnings = on === 'depend' ? dependWarnings(id, input, view, now, stale) : checkStart(id, actor, view, now, stale);
-    const relation = state ? claimRelation(state, actor, now, stale) : 'none';
-    if (!shouldAsk({ on, warnings, relation, carriesToken: true })) return null;
-    return reason(`the agent wants to go on with unit ${on} for ${idText(id)} despite these warnings: `, warnings, 'Allow it only if you agreed to go ahead.');
-  });
+  const input = payload.toolInput ?? {};
+  const action = str(input.action) ?? '';
+  const on = TOKEN_CALLS.find((a) => a === action);
+  const cwd = projectDir(payload, deps.env);
+  if (!on || !str(input.acknowledge)?.trim()) {
+    soft(undefined, () => heartbeatForCall(cwd, callUnitId(action, input), payload, deps));
+    return null;
+  }
+  try {
+    return checkTokenCall(cwd, on, input, payload, deps);
+  } catch {
+    return CANNOT_CHECK;
+  }
 }
 
-/** The Stop line's holder part: you, your other session, the holder's name, or unclaimed. */
-function holderPart(state: UnitState, actor: Actor | null): string {
+function heartbeatForCall(cwd: string, id: string | null, payload: HookPayload, deps: TeamDeps): void {
+  if (!id || !isSafeId(id)) return;
+  const store = storeOf(cwd, deps);
+  if (!store) return;
+  const actor = hookActor(cwd, payload, deps.env);
+  const nsCtx = { cwd, env: deps.env, config: store.config, actor, vault: store.vault };
+  const unit = loadUnit(nsCtx, id, { materialize: false, ns: toolNamespace(nsCtx) });
+  if (unit) heartbeat(cwd, unit, actor, store.config, store.vault, deps);
+}
+
+/** The engine's check for a token call, or CannotCheck. */
+function checkTokenCall(cwd: string, on: AskTrigger, input: Record<string, unknown>, payload: HookPayload, deps: TeamDeps): string | null {
+  const id = callUnitId(on, input);
+  if (!id || !isSafeId(id) || !gitRoot(cwd)) throw new CannotCheck();
+  const store = storeOf(cwd, deps);
+  if (!store) throw new CannotCheck();
+  const { config, vault } = store;
+  const actor = hookActor(cwd, payload, deps.env);
+  const nsCtx = { cwd, env: deps.env, config, actor, vault };
+  const ns = toolNamespace(nsCtx);
+  const now = deps.now();
+  const stale = staleMinutesOf(config.config);
+  const view = loadTeamView(nsCtx, { ns });
+  const state = view.units.get(id);
+  // Only start may name a unit that does not exist yet; anything unreadable is never checked.
+  if ((!state && on !== 'start') || view.unreadable?.has(id)) throw new CannotCheck();
+  if (state) heartbeat(cwd, { id, ns, state }, actor, config, vault, deps);
+  const warnings = on === 'depend' ? dependWarnings(id, input, view, now, stale) : checkStart(id, actor, view, now, stale);
+  const relation = state ? claimRelation(state, actor, now, stale) : 'none';
+  if (!shouldAsk({ on, warnings, relation, carriesToken: true })) return null;
+  return reason(`the agent wants to go on with unit ${on} for ${idText(id)} despite these warnings: `, warnings, 'Allow it only if you agreed to go ahead.');
+}
+
+/** The Stop line's holder part: you, your other session, the holder's name, a stale claim (as the board says), or unclaimed. */
+function holderPart(state: UnitState, actor: Actor | null, now: Date, staleMinutes: number): string {
   const claim = state.claim;
   if (!claim) return 'unclaimed';
-  if (actor && claim.email === actor.email) return claim.agent === actor.agent ? 'held by you' : 'held by you in another session';
+  const you = actor !== null && claim.email === actor.email;
+  if (isStale(state, now, staleMinutes)) return `stale claim by ${you ? 'you' : holderName(claim)}`;
+  if (you) return claim.agent === actor.agent ? 'held by you' : 'held by you in another session';
   return `held by ${holderName(claim)}`;
 }
 
 /** What the Stop line adds after the status: who holds the unit, and this unit's events not synced yet. */
-export function stopTeamParts(cwd: string, payload: HookPayload, unit: ResolvedUnit, vault: string, env: NodeJS.ProcessEnv): string[] {
-  const actor = soft<Actor | null>(null, () => hookActor(cwd, payload, env));
-  const unsynced = soft(0, () => pendingEvents(vault, path.posix.join(unit.ns, 'units', unit.id)));
-  return [holderPart(unit.state, actor), ...(unsynced > 0 ? [`${unsynced} unsynced`] : [])];
+export function stopTeamParts(
+  cwd: string,
+  payload: HookPayload,
+  unit: ResolvedUnit,
+  store: { vault: string; config: LoadedConfig },
+  deps: Pick<TeamDeps, 'env' | 'now'>,
+): string[] {
+  const actor = soft<Actor | null>(null, () => hookActor(cwd, payload, deps.env));
+  const unsynced = soft(0, () => pendingEvents(store.vault, path.posix.join(unit.ns, 'units', unit.id)));
+  const holder = holderPart(unit.state, actor, deps.now(), staleMinutesOf(store.config.config));
+  return [holder, ...(unsynced > 0 ? [`${unsynced} unsynced`] : [])];
 }

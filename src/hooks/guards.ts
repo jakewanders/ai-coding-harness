@@ -192,7 +192,7 @@ export async function runPreBash(payload: HookPayload, deps: GuardDeps): Promise
     }
   }
   const messages = guards.filter((g) => g.message && (g.outcome === 'block' || g.outcome === 'warn')).map((g) => `${g.id}: ${g.message}`);
-  const ask = preBashTeam(payload, GIT_COMMIT.test(ctx.command), deps, { config: ctx.config, vault: ctx.vault, unit: ctx.unit });
+  const ask = preBashTeam(payload, deps, { config: ctx.config, vault: ctx.vault, unit: ctx.unit });
   return { block: guards.some((g) => g.outcome === 'block'), messages, guards, ask };
 }
 
@@ -211,6 +211,6 @@ export async function runStop(payload: HookPayload, deps: GuardDeps): Promise<{ 
   const ctx = buildCtx(payload, deps);
   if (!ctx.unit) return { message: '' };
   const s = ctx.unit.state;
-  const team = stopTeamParts(payload.cwd, payload, ctx.unit, ctx.vault, deps.env);
+  const team = stopTeamParts(payload.cwd, payload, ctx.unit, { vault: ctx.vault, config: ctx.config }, deps);
   return { message: [s.id, s.stage, `cycle ${s.cycle}`, s.mode, s.branch ?? 'no branch', ...team].join(' · ') };
 }

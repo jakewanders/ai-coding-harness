@@ -14,15 +14,7 @@ import { loadTeamView } from '../team/view.js';
 import { hasOrigin } from '../team/wiring.js';
 import type { HookPayload } from './adapter.js';
 import type { GuardDeps } from './guards.js';
-
-/** Run one step; a failure counts as "nothing to say" so the session always starts. */
-function soft<T>(fallback: T, step: () => T): T {
-  try {
-    return step();
-  } catch {
-    return fallback;
-  }
-}
+import { soft } from './soft.js';
 
 /**
  * The SessionStart hook: record the session id for the MCP server (first, whatever else fails), fetch the team
