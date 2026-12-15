@@ -155,3 +155,8 @@ export function withLock(file, fn, opts = {}) {
         });
     }
 }
+/** Whether `file` is held right now: present, and neither older than staleMs nor held by a dead process. */
+export function lockHeld(file, staleMs = 60_000) {
+    const held = readLock(file);
+    return held !== null && !isStale(held, staleMs);
+}

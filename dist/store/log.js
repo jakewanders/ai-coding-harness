@@ -5,16 +5,18 @@ import path from 'node:path';
 import { git } from '../git/exec.js';
 import { EventSchema } from './events.js';
 import { withLock } from './lock.js';
-const TEAM_FILE = 'harness-team.yaml';
+import { STORE_BOT as BOT, repairStore, storeEnv, storeRef } from './repo.js';
+export const TEAM_FILE = 'harness-team.yaml';
 const TEAM_FILE_CONTENT = 'schema: 1\nname: null\n';
-const GIT_ENV = { GIT_CONFIG_NOSYSTEM: '1' };
+const GIT_ENV = () => storeEnv();
 // For a pathspec with magic in it: whatever the caller's environment says, only the magic written there applies.
-const MAGIC_ENV = {
-    ...GIT_ENV,
+const MAGIC_ENV = () => ({
+    ...storeEnv(),
     GIT_LITERAL_PATHSPECS: '0', GIT_GLOB_PATHSPECS: '0', GIT_NOGLOB_PATHSPECS: '0', GIT_ICASE_PATHSPECS: '0',
-};
-const BOT = { name: 'harness', email: 'harness@localhost' };
-const lockFile = (root) => path.join(root, '.git', 'harness-write.lock');
+});
+/** The store's write lock file. */
+export const writeLockFile = (root) => path.join(root, '.git', 'harness-write.lock');
+const lockFile = writeLockFile;
 function authorArgs(who) {
     return ['-c', `user.name=${who.name}`, '-c', `user.email=${who.email}`, '-c', 'commit.gpgsign=false'];
 }
@@ -22,7 +24,7 @@ function authorArgs(who) {
 export function ensureStore(root) {
     fs.mkdirSync(root, { recursive: true });
     if (!fs.existsSync(path.join(root, '.git'))) {
-        const r = git(['-c', 'init.defaultBranch=main', 'init', '-q'], root, GIT_ENV);
+        const r = git(['-c', 'init.defaultBranch=main', 'init', '-q'], root, GIT_ENV());
         if (!r.ok)
             throw new Error(`git init failed in ${root}: ${r.stderr}`);
     }
@@ -33,12 +35,12 @@ export function ensureStore(root) {
         if (fs.existsSync(file))
             return;
         fs.writeFileSync(file, TEAM_FILE_CONTENT);
-        const add = git(['add', '--', TEAM_FILE], root, GIT_ENV);
+        const add = git(['add', '-f', '--', TEAM_FILE], root, GIT_ENV());
         const c = add.ok
-            ? git([...authorArgs(BOT), 'commit', '-q', '-m', 'chore: init team store', '--', TEAM_FILE], root, GIT_ENV)
+            ? git([...authorArgs(BOT), 'commit', '-q', '-m', 'chore: init team store', '--', TEAM_FILE], root, GIT_ENV())
             : add;
         if (!c.ok) {
-            git(['reset', '-q', '--', TEAM_FILE], root, GIT_ENV);
+            git(['reset', '-q', '--', TEAM_FILE], root, GIT_ENV());
             fs.rmSync(file, { force: true });
             throw new Error(`could not commit ${TEAM_FILE}: ${c.stderr}`);
         }
@@ -91,9 +93,38 @@ function holdsStreams(dir) {
 /**
  * Run `fn` holding the store write lock. What `fn` reads from the store is still true when it calls `append`, so
  * any decision a commit depends on (who holds a claim, whether a unit exists) belongs inside `fn`. Not reentrant.
+ * A rebase left behind by a killed sync is undone first, so nothing is ever committed on a detached HEAD.
  */
 export function withWriteLock(root, fn) {
-    return withLock(lockFile(root), () => fn((events, docs, message) => commitBatch(root, events, docs, message)));
+    return withLock(lockFile(root), () => {
+        repairStore(root);
+        return fn((events, docs, message) => commitBatch(root, events, docs, message));
+    });
+}
+/**
+ * Create the folders of `rel` under the store root one at a time, refusing any that is a symlink or not a folder:
+ * a pulled team store is teammate-controlled, and following a link would write outside it (closing review I1).
+ */
+function makeStoreDirs(root, rel) {
+    const segments = path.dirname(rel).split(/[\\/]/).filter((s) => s && s !== '.');
+    let cur = root;
+    for (const seg of segments) {
+        if (seg === '..')
+            throw new Error(`refused to write ${rel}: it leaves the team store`);
+        cur = path.join(cur, seg);
+        const st = fs.lstatSync(cur, { throwIfNoEntry: false });
+        if (!st) {
+            fs.mkdirSync(cur);
+            continue;
+        }
+        if (st.isSymbolicLink())
+            throw new Error(`refused to write ${rel}: ${path.relative(root, cur)} in the team store is a symbolic link`);
+        if (!st.isDirectory())
+            throw new Error(`refused to write ${rel}: ${path.relative(root, cur)} in the team store is not a folder`);
+    }
+    const file = fs.lstatSync(path.join(root, rel), { throwIfNoEntry: false });
+    if (file?.isSymbolicLink())
+        throw new Error(`refused to write ${rel}: it is a symbolic link in the team store`);
 }
 /** Write events and docs as one commit authored by the first event's actor. The caller holds the write lock. */
 function commitBatch(root, events, docs = [], message) {
@@ -109,14 +140,14 @@ function commitBatch(root, events, docs = [], message) {
             return; // and a reset without paths would unstage everything
         // With core.ignorecase git records a path in the case it already knows, so match ours without case (R47). Every
         // path ends in a fresh event id, so this reaches no one else's.
-        git(['reset', '-q', '--', ...created.map((rel) => `:(icase,literal)${rel}`)], root, MAGIC_ENV);
+        git(['reset', '-q', '--', ...created.map((rel) => `:(icase,literal)${rel}`)], root, MAGIC_ENV());
         for (const rel of created)
             fs.rmSync(path.join(root, rel), { force: true });
     };
     try {
         rels.forEach((rel, i) => {
             const abs = path.join(root, rel);
-            fs.mkdirSync(path.dirname(abs), { recursive: true });
+            makeStoreDirs(root, rel);
             const fd = fs.openSync(abs, 'wx'); // never over a file that is there: cleanup may only delete what this created
             created.push(rel);
             try {
@@ -126,11 +157,11 @@ function commitBatch(root, events, docs = [], message) {
                 fs.closeSync(fd);
             }
         });
-        const add = git(['add', '--', ...rels], root, GIT_ENV);
+        const add = git(['add', '-f', '--', ...rels], root, GIT_ENV());
         if (!add.ok)
             throw new Error(add.stderr);
         const who = { name: first.actor.name || first.actor.email, email: first.actor.email };
-        const c = git([...authorArgs(who), 'commit', '-q', '-m', msg, '--', ...rels], root, GIT_ENV);
+        const c = git([...authorArgs(who), 'commit', '-q', '-m', msg, '--', ...rels], root, GIT_ENV());
         if (!c.ok)
             throw new Error(c.stderr);
     }
@@ -145,7 +176,7 @@ function runGit(root, args, input) {
         cwd: root,
         input,
         maxBuffer: BIG,
-        env: { ...process.env, ...GIT_ENV, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' },
+        env: { ...process.env, ...GIT_ENV(), GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' },
     });
     if (r.error)
         return { ok: false, out: Buffer.alloc(0), stderr: r.error.message };
@@ -197,7 +228,8 @@ function decodePath(raw) {
  * `accept` picks which added files count.
  */
 function listLogItems(root, rel, accept) {
-    if (storeHead(root) === null) {
+    const tip = storeHead(root);
+    if (tip === null) {
         const g = runGit(root, ['rev-parse', '--git-dir']);
         if (!g.ok)
             throw new Error(`not a usable git repository at ${root}: ${g.stderr}`);
@@ -205,7 +237,7 @@ function listLogItems(root, rel, accept) {
     }
     const r = runGit(root, [
         '--literal-pathspecs', 'log', '--no-show-signature', '--reverse', '--topo-order', '--no-renames',
-        '--raw', '--no-abbrev', '-z', '--format=%H', '--diff-filter=A', '--', rel,
+        '--raw', '--no-abbrev', '-z', '--format=%H', '--diff-filter=A', tip, '--', rel,
     ]);
     if (!r.ok)
         throw new Error(`git log failed in ${root}: ${r.stderr}`);
@@ -333,15 +365,24 @@ export function readLedgerEvents(root, ns) {
         return { events: [], skipped: [] };
     return decodeItems(items, items.length ? readBlobs(root, items.map((it) => it.blob)) : []);
 }
-/** Every path tracked in the store's index, decoded like a committed path; none when it has no index yet. */
+/**
+ * Every path committed at the store's tip (see storeHead), decoded like a committed path; none when it has no
+ * commits yet. Read from the commit, not the index, which a rebase in progress rewrites.
+ */
 export function trackedFiles(root) {
-    const r = runGit(root, ['ls-files', '-z']);
+    const tip = storeHead(root);
+    if (tip === null)
+        return [];
+    const r = runGit(root, ['ls-tree', '-r', '-z', '--name-only', '--full-tree', tip]);
     if (!r.ok)
-        throw new Error(`git ls-files failed in ${root}: ${r.stderr}`);
+        throw new Error(`git ls-tree failed in ${root}: ${r.stderr}`);
     return r.out.toString('latin1').split('\0').filter(Boolean).map(decodePath);
 }
-/** The current commit of the store, or null when there are none. */
+/**
+ * The current commit of the store's branch, or null when there are none. While a rebase runs HEAD is detached on
+ * half-rebased history; the branch still holds every local commit, so this (and every reader) reads the branch.
+ */
 export function storeHead(root) {
-    const r = git(['rev-parse', '--verify', '-q', 'HEAD'], root, GIT_ENV);
+    const r = git(['rev-parse', '--verify', '-q', `${storeRef(root)}^{commit}`], root, GIT_ENV());
     return r.ok && r.stdout ? r.stdout : null;
 }

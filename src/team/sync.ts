@@ -1,0 +1,374 @@
+import { spawn, spawnSync, type SpawnSyncOptions } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { git } from '../git/exec.js';
+import { TEAM_FILE, writeLockFile } from '../store/log.js';
+import { LockTimeoutError, lockHeld, withLock } from '../store/lock.js';
+import { STORE_BOT, rebaseState, repairStore, resetStagedAdds, storeBranch, storeEnv } from '../store/repo.js';
+import { validateIncoming } from './incoming.js';
+
+/**
+ * Sync of the team store with its remote (§7.3). Fetch runs with no lock; the incoming range is checked (R73) and
+ * then fast-forwarded or rebased under the write lock, which is never held across a network call. Push never
+ * forces. A store with no remote is solo: sync reports itself skipped.
+ */
+
+const REMOTE = 'origin';
+/** One fetch per machine per this long. */
+export const FETCH_THROTTLE_MS = 15_000;
+/** Every network git call is killed after this long. */
+export const NET_TIMEOUT_MS = 10_000;
+/** A rejected push is rebased and retried this many times. */
+export const PUSH_RETRIES = 3;
+/** How long a waiter takes the write lock to be busy before giving up. */
+const WRITE_LOCK_WAIT_MS = 10_000;
+/** The longest one push pass may take: each try is a push, a fetch and an integration that waits for the write lock. */
+const PUSH_PASS_MS = (PUSH_RETRIES + 1) * (2 * NET_TIMEOUT_MS + WRITE_LOCK_WAIT_MS);
+/** The push lock is stale only well past the longest legal pass (a dead holder is broken at once). */
+export const PUSH_LOCK_STALE_MS = 2 * PUSH_PASS_MS;
+/** A foreground push waits this long for a running one instead of failing at once. */
+const PUSH_LOCK_WAIT_MS = PUSH_PASS_MS + 5_000;
+
+export const pushLockFile = (root: string): string => path.join(root, '.git', 'harness-push.lock');
+export const dirtyFile = (root: string): string => path.join(root, '.git', 'harness-push.dirty');
+export const fetchStampFile = (root: string): string => path.join(root, '.git', 'harness-fetch.stamp');
+
+export interface FetchResult { fetched: boolean; ok: boolean; detail: string }
+export interface PushResult { ok: boolean; pushed: boolean; detail: string }
+
+const UNSAFE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Cs}]/gu;
+
+/** A detail safe to show: no credentials in urls, no control characters, one line, capped. */
+export function scrubDetail(text: string): string {
+  const out = text
+    .replace(/([a-z][a-z0-9+.-]*:\/\/)[^\s/@]*@/gi, '$1')
+    .replace(UNSAFE, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return out.length > 500 ? `${out.slice(0, 499)}…` : out;
+}
+
+type StoreCheck = { ok: true; solo: boolean } | { ok: false; detail: string };
+
+/**
+ * Sync works only on a team store: the top of its own git repository, with harness-team.yaml in it. A mis-set
+ * HARNESS_VAULT pointing into a project checkout is refused, so sync can never push a project repo.
+ */
+function checkStore(root: string): StoreCheck {
+  let real: string;
+  try {
+    real = fs.realpathSync(root);
+  } catch {
+    return { ok: false, detail: scrubDetail(`refused: ${root} does not exist`) };
+  }
+  const top = git(['rev-parse', '--show-toplevel'], real, storeEnv());
+  let topReal: string | null = null;
+  try {
+    topReal = top.ok && top.stdout ? fs.realpathSync(top.stdout) : null;
+  } catch {
+    topReal = null;
+  }
+  if (topReal !== real) return { ok: false, detail: scrubDetail(`refused: ${root} is not a team store (not the top of its own git repository)`) };
+  if (!fs.lstatSync(path.join(real, TEAM_FILE), { throwIfNoEntry: false })?.isFile()) {
+    return { ok: false, detail: scrubDetail(`refused: ${root} is not a team store (it has no ${TEAM_FILE})`) };
+  }
+  const url = git(['config', '--get', `remote.${REMOTE}.url`], real, storeEnv());
+  return { ok: true, solo: !(url.ok && url.stdout) };
+}
+
+interface NetResult { ok: boolean; stdout: string; stderr: string; timedOut: boolean }
+
+/**
+ * Run a network git command with a hard timeout and no prompt. Output goes to files, not pipes, and git runs in
+ * its own process group, so a hung transport (or a grandchild holding the output open) is killed with it instead
+ * of keeping the caller waiting.
+ */
+function netGit(root: string, args: string[], timeoutMs: number): NetResult {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'harness-net-'));
+  const outFile = path.join(dir, 'out');
+  const errFile = path.join(dir, 'err');
+  const out = fs.openSync(outFile, 'w');
+  const err = fs.openSync(errFile, 'w');
+  try {
+    // `detached` works for spawnSync (its own process group) but is missing from its option type.
+    const options: SpawnSyncOptions & { detached: boolean } = {
+      cwd: root,
+      stdio: ['ignore', out, err],
+      detached: true,
+      timeout: timeoutMs,
+      killSignal: 'SIGKILL',
+      env: { ...process.env, ...storeEnv(), GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0', GCM_INTERACTIVE: 'never' },
+    };
+    const r = spawnSync('git', args, options);
+    const timedOut = (r.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT';
+    if (r.pid) {
+      try {
+        process.kill(-r.pid, 'SIGKILL'); // whatever git left running in its group
+      } catch {
+        // the group is gone
+      }
+    }
+    const read = (f: string): string => {
+      try {
+        return fs.readFileSync(f, 'utf8').trim();
+      } catch {
+        return '';
+      }
+    };
+    const stderr = timedOut ? `timed out after ${Math.round(timeoutMs / 1000)} s` : r.error ? r.error.message : read(errFile);
+    return { ok: !r.error && r.status === 0, stdout: read(outFile), stderr, timedOut };
+  } finally {
+    fs.closeSync(out);
+    fs.closeSync(err);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+function revParse(root: string, ref: string): string | null {
+  const r = git(['rev-parse', '--verify', '-q', `${ref}^{commit}`], root, storeEnv());
+  return r.ok && r.stdout ? r.stdout : null;
+}
+
+function isAncestor(root: string, a: string, b: string): boolean {
+  return git(['merge-base', '--is-ancestor', a, b], root, storeEnv()).ok;
+}
+
+const upstreamRef = (branch: string): string => `refs/remotes/${REMOTE}/${branch}`;
+
+function fetchRemote(root: string, timeoutMs: number): { ok: boolean; detail: string } {
+  const r = netGit(root, ['fetch', '-q', '--no-tags', REMOTE], timeoutMs);
+  return r.ok ? { ok: true, detail: 'fetched' } : { ok: false, detail: scrubDetail(`fetch failed: ${r.stderr || 'no output'}`) };
+}
+
+/**
+ * Bring the fetched upstream into the store's branch, under the write lock: undo a rebase a killed process left,
+ * unstage leftovers, check the incoming range (R73), then fast-forward, or rebase the local commits onto it.
+ * Never makes a merge commit: readers see only files a commit adds against its first parent.
+ */
+function integrate(root: string): { ok: boolean; detail: string } {
+  try {
+    return withLock(writeLockFile(root), () => {
+      repairStore(root);
+      resetStagedAdds(root);
+      const branch = storeBranch(root);
+      const up = revParse(root, upstreamRef(branch));
+      if (!up) return { ok: true, detail: 'the team remote has no commits yet' };
+      const base = revParse(root, `refs/heads/${branch}`);
+      if (base && isAncestor(root, up, base)) return { ok: true, detail: 'up to date' };
+      const verdict = validateIncoming(root, base, up);
+      if (!verdict.ok) return { ok: false, detail: scrubDetail(verdict.detail) };
+      const env = storeEnv([
+        ['user.name', STORE_BOT.name], ['user.email', STORE_BOT.email], ['commit.gpgsign', 'false'],
+        ['rebase.autoStash', 'false'], ['rebase.autoSquash', 'false'], ['rebase.updateRefs', 'false'],
+        ['merge.ff', 'only'],
+      ]);
+      if (!base || isAncestor(root, base, up)) {
+        const ff = git(['merge', '-q', '--ff-only', up], root, env);
+        if (!ff.ok) return { ok: false, detail: scrubDetail(`could not fast-forward the team store: ${ff.stderr}`) };
+        return { ok: true, detail: `took ${verdict.commits} new commit${verdict.commits === 1 ? '' : 's'}` };
+      }
+      const rb = git(['rebase', '-q', up], root, env);
+      if (!rb.ok) {
+        if (rebaseState(root)) git(['rebase', '--abort'], root, env);
+        return { ok: false, detail: scrubDetail(`could not rebase local commits onto the team remote, so nothing changed: ${rb.stderr}`) };
+      }
+      return { ok: true, detail: `took ${verdict.commits} new commit${verdict.commits === 1 ? '' : 's'} and rebased local ones on them` };
+    }, { waitMs: WRITE_LOCK_WAIT_MS });
+  } catch (e) {
+    return { ok: false, detail: scrubDetail((e as Error).message) };
+  }
+}
+
+function readStamp(root: string): number | null {
+  try {
+    const n = Number(fs.readFileSync(fetchStampFile(root), 'utf8').trim());
+    return Number.isFinite(n) ? n : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeStamp(root: string, at: Date): void {
+  const file = fetchStampFile(root);
+  const tmp = `${file}.${process.pid}.tmp`;
+  try {
+    fs.writeFileSync(tmp, String(at.getTime()));
+    fs.renameSync(tmp, file);
+  } catch {
+    fs.rmSync(tmp, { force: true });
+  }
+}
+
+/**
+ * Fetch the team remote and bring its new commits in, at most once per throttle window per machine. The attempt
+ * is stamped before the fetch, success or not, so an offline machine pays one timeout per window at most.
+ */
+export function fetchThrottled(
+  root: string,
+  opts: { force?: boolean; throttleMs?: number; now?: () => Date; timeoutMs?: number } = {},
+): FetchResult {
+  const store = checkStore(root);
+  if (!store.ok) return { fetched: false, ok: false, detail: store.detail };
+  if (store.solo) return { fetched: false, ok: true, detail: 'solo' };
+  const now = (opts.now ?? (() => new Date()))();
+  const throttleMs = opts.throttleMs ?? FETCH_THROTTLE_MS;
+  const last = readStamp(root);
+  if (!opts.force && last !== null) {
+    const age = now.getTime() - last;
+    if (age >= 0 && age < throttleMs) return { fetched: false, ok: true, detail: 'throttled' };
+  }
+  writeStamp(root, now);
+  const f = fetchRemote(root, opts.timeoutMs ?? NET_TIMEOUT_MS);
+  if (!f.ok) return { fetched: false, ok: false, detail: f.detail };
+  const i = integrate(root);
+  return { fetched: true, ok: i.ok, detail: i.detail };
+}
+
+/** Local commits the remote does not have; every local commit when the remote has none yet. */
+function pending(root: string, branch: string): number {
+  const local = revParse(root, `refs/heads/${branch}`);
+  if (!local) return 0;
+  const up = revParse(root, upstreamRef(branch));
+  const r = git(['rev-list', '--count', local, ...(up ? [`^${up}`] : [])], root, storeEnv());
+  const n = Number(r.stdout);
+  return r.ok && Number.isFinite(n) ? n : 0;
+}
+
+/** How many local commits have not reached the team remote yet; 0 for a solo store (or no store). */
+export function pendingCount(root: string): number {
+  const store = checkStore(root);
+  if (!store.ok || store.solo) return 0;
+  return pending(root, storeBranch(root));
+}
+
+/** Push the branch, rebasing onto the remote and retrying on a reject. The caller holds the push lock. */
+function pushUnlocked(root: string, retries: number, timeoutMs: number): PushResult {
+  for (let attempt = 0; ; attempt++) {
+    const branch = storeBranch(root);
+    const count = pending(root, branch);
+    if (count === 0) return { ok: true, pushed: false, detail: 'up to date' };
+    const ref = `refs/heads/${branch}`;
+    // The branch ref, never HEAD: a rebase elsewhere may have HEAD detached. A plain refspec: never a forced update.
+    const p = netGit(root, ['push', '--porcelain', '--set-upstream', REMOTE, `${ref}:${ref}`], timeoutMs);
+    if (p.ok) return { ok: true, pushed: true, detail: `pushed ${count} commit${count === 1 ? '' : 's'}` };
+    const rejected = !p.timedOut && (/^!\t/m.test(p.stdout) || /\[rejected\]|non-fast-forward|fetch first/.test(p.stderr));
+    if (!rejected) return { ok: false, pushed: false, detail: scrubDetail(`push failed: ${p.stderr || p.stdout || 'no output'}`) };
+    if (attempt >= retries) {
+      return { ok: false, pushed: false, detail: `push rejected ${attempt + 1} times: the team remote kept moving` };
+    }
+    const f = fetchRemote(root, timeoutMs);
+    if (!f.ok) return { ok: false, pushed: false, detail: f.detail };
+    writeStamp(root, new Date());
+    const i = integrate(root);
+    if (!i.ok) return { ok: false, pushed: false, detail: i.detail };
+  }
+}
+
+/**
+ * Push local commits to the team remote. A reject fetches, rebases (holding the write lock for that step only)
+ * and retries. Never forces. Waits for a push already running on this machine instead of failing at once.
+ */
+export function pushWithRetry(root: string, opts: { retries?: number; timeoutMs?: number } = {}): PushResult {
+  const store = checkStore(root);
+  if (!store.ok) return { ok: false, pushed: false, detail: store.detail };
+  if (store.solo) return { ok: true, pushed: false, detail: 'solo' };
+  try {
+    return withLock(
+      pushLockFile(root),
+      () => pushUnlocked(root, opts.retries ?? PUSH_RETRIES, opts.timeoutMs ?? NET_TIMEOUT_MS),
+      { staleMs: PUSH_LOCK_STALE_MS, waitMs: PUSH_LOCK_WAIT_MS },
+    );
+  } catch (e) {
+    if (e instanceof LockTimeoutError) return { ok: false, pushed: false, detail: 'another push on this machine is still running' };
+    return { ok: false, pushed: false, detail: scrubDetail((e as Error).message) };
+  }
+}
+
+function touch(file: string): void {
+  try {
+    fs.writeFileSync(file, '');
+  } catch {
+    // the store's .git is gone: nothing to sync
+  }
+}
+
+function sleep(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+/**
+ * Ask for a background push after a local commit. The dirty flag is set first, then the push lock is tested: a
+ * running sync either sees the flag before it finishes or re-checks it after releasing the lock, so no request is
+ * lost. With no sync running, a detached `team sync --quiet` is started.
+ */
+export function kickBackgroundSync(root: string, cliPath: string): void {
+  const store = checkStore(root);
+  if (!store.ok || store.solo) return;
+  touch(dirtyFile(root));
+  if (lockHeld(pushLockFile(root), PUSH_LOCK_STALE_MS)) return;
+  try {
+    const child = spawn(process.execPath, [cliPath, 'team', 'sync', '--quiet'], {
+      cwd: root,
+      detached: true,
+      stdio: 'ignore',
+      env: { ...process.env, HARNESS_VAULT: root },
+    });
+    child.on('error', () => undefined); // the next write or session hook kicks again
+    child.unref();
+  } catch {
+    // as above
+  }
+}
+
+/** Run git's own housekeeping attached, under the write lock, so it never races a rebase (Task 13 carry). */
+function maintain(root: string): void {
+  try {
+    withLock(writeLockFile(root), () => {
+      git(['gc', '--auto', '--quiet'], root, storeEnv([['gc.auto', '6700'], ['gc.autoDetach', 'false'], ['maintenance.autoDetach', 'false']]));
+    }, { waitMs: 0 });
+  } catch {
+    // busy: next time
+  }
+}
+
+/**
+ * The background sync: fetch (throttled), then, holding the push lock, push while the dirty flag is set, clearing
+ * it before each push. After releasing the lock the flag is checked again, so a request made during the last push
+ * is not lost. Exits at once when another sync holds the push lock: that one sees the flag.
+ */
+export function runSyncLoop(root: string): { ok: boolean; detail: string } {
+  const store = checkStore(root);
+  if (!store.ok) return { ok: false, detail: store.detail };
+  if (store.solo) return { ok: true, detail: 'solo' };
+  touch(dirtyFile(root)); // a run is itself a request
+  let last: { ok: boolean; detail: string } = { ok: true, detail: 'up to date' };
+  let first = true;
+  for (;;) {
+    try {
+      withLock(pushLockFile(root), () => {
+        if (first) {
+          first = false;
+          const f = fetchThrottled(root);
+          if (!f.ok) {
+            last = { ok: false, detail: f.detail };
+            return;
+          }
+        }
+        while (fs.existsSync(dirtyFile(root))) {
+          fs.rmSync(dirtyFile(root), { force: true });
+          const p = pushUnlocked(root, PUSH_RETRIES, NET_TIMEOUT_MS);
+          last = { ok: p.ok, detail: p.detail };
+          if (!p.ok) return;
+        }
+      }, { staleMs: PUSH_LOCK_STALE_MS, waitMs: 0 });
+    } catch (e) {
+      if (e instanceof LockTimeoutError) return { ok: true, detail: 'another sync is running and will push' };
+      return { ok: false, detail: scrubDetail((e as Error).message) };
+    }
+    if (!last.ok || !fs.existsSync(dirtyFile(root))) break;
+    sleep(50); // let a waiting foreground push in between passes
+  }
+  if (last.ok) maintain(root);
+  return last;
+}

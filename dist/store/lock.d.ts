@@ -11,3 +11,5 @@ export declare function withLock<T>(file: string, fn: () => T, opts?: {
     staleMs?: number;
     waitMs?: number;
 }): T;
+/** Whether `file` is held right now: present, and neither older than staleMs nor held by a dead process. */
+export declare function lockHeld(file: string, staleMs?: number): boolean;

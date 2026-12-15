@@ -1,4 +1,7 @@
 import { type HarnessEvent } from './events.js';
+export declare const TEAM_FILE = "harness-team.yaml";
+/** The store's write lock file. */
+export declare const writeLockFile: (root: string) => string;
 /** Create the store directory, init git (branch main) when needed, and commit harness-team.yaml if absent. */
 export declare function ensureStore(root: string): void;
 /** `<root>/<ns>/units/<unit>/events` */
@@ -23,6 +26,7 @@ export type Append = (events: HarnessEvent[], docs?: Array<{
 /**
  * Run `fn` holding the store write lock. What `fn` reads from the store is still true when it calls `append`, so
  * any decision a commit depends on (who holds a claim, whether a unit exists) belongs inside `fn`. Not reentrant.
+ * A rebase left behind by a killed sync is undone first, so nothing is ever committed on a detached HEAD.
  */
 export declare function withWriteLock<T>(root: string, fn: (append: Append) => T): T;
 type ReadResult = {
@@ -51,8 +55,14 @@ export declare function readNamespaceEvents(root: string, ns: string): Map<strin
  * history order, with a single `git log` and a single `git cat-file`.
  */
 export declare function readLedgerEvents(root: string, ns: string): ReadResult;
-/** Every path tracked in the store's index, decoded like a committed path; none when it has no index yet. */
+/**
+ * Every path committed at the store's tip (see storeHead), decoded like a committed path; none when it has no
+ * commits yet. Read from the commit, not the index, which a rebase in progress rewrites.
+ */
 export declare function trackedFiles(root: string): string[];
-/** The current commit of the store, or null when there are none. */
+/**
+ * The current commit of the store's branch, or null when there are none. While a rebase runs HEAD is detached on
+ * half-rebased history; the branch still holds every local commit, so this (and every reader) reads the branch.
+ */
 export declare function storeHead(root: string): string | null;
 export {};
