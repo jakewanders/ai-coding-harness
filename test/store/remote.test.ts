@@ -198,7 +198,7 @@ describe('repoNamespace: credentials and queries', () => {
 });
 
 describe('repoNamespace: hostile remotes', () => {
-  const SEGMENT = /^(?!\.)[A-Za-z0-9._-]+$/;
+  const SEGMENT = /^(?:(?!\.)[A-Za-z0-9._-]+|~[0-9a-f]{8})$/; // an ssh home is `~<hash>` (R72)
   const pieces = [
     'a', '.', '..', '...', '.hidden', '-flag', '%', '%zz', '%00', '%0A', '%2F', '%2e%2e', '%5C', '%FF', '%E2%80%A8', ' ', '\t', '\n', '\r',
     '\\', '~', '+', '@', ':', '::', '#', '?', '*', '$(id)', '`id`', '"', "'", '日本', '‮', '\ud800', '́', '//', 'x.git', '_git', 'v3', '😀',

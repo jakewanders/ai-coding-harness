@@ -16,6 +16,8 @@ export interface ParsedRemote {
  * user's home (`~/...`) names that user (`~user/...`), and is null without one.
  */
 export declare function parseRemote(url: string): ParsedRemote | null;
+/** The segment homeOf gives an ssh user's home; the store takes it as it is. */
+export declare const HOME_SEGMENT: RegExp;
 /**
  * A remote url as safe to print: userinfo, query and fragment hidden, and a
  * remote helper or anything still credential-shaped not shown at all.

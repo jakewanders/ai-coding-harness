@@ -252,7 +252,8 @@ describe('namespace rows from EI1 and EI2 (R58)', () => {
   });
 
   it('keeps the user of a home-relative ssh path', () => {
-    const tilde = (user: string) => `${user}-${createHash('sha256').update(`~${user}`).digest('hex').slice(0, 6)}`;
+    // R72: the home is `~` and 8 hex of the lowercased user, no longer the user's slug.
+    const tilde = (user: string) => `~${createHash('sha256').update(user.toLowerCase()).digest('hex').slice(0, 8)}`;
     expect(repoNamespace('alice@host.test:~/repos/web', 'dir')).toBe(`host.test/${tilde('alice')}/repos/web`);
     expect(repoNamespace('ssh://alice@host.test/~/repos/web', 'dir')).toBe(`host.test/${tilde('alice')}/repos/web`);
     expect(repoNamespace('bob@host.test:~/repos/web', 'dir')).toBe(`host.test/${tilde('bob')}/repos/web`);

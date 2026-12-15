@@ -180,8 +180,9 @@ remote. A URL segment is percent-decoded once; if it still has characters outsid
 `A-Za-z0-9._-` or starts with a dot, it becomes `<slug>-<6 hex of sha256 of the lowercased
 value>`. Every clone URL of one dev.azure.com or visualstudio.com repo, including the
 `_full`, `_optimized` and legacy `_ssh` forms, gives `dev.azure.com/<org>/<project>/<repo>`.
-A path under the ssh user's home (`alice@host:~/web`) names that user, as `~alice` made
-safe like any segment; without a user it is treated like a repo with no remote. A URL is
+A path under the ssh user's home (`alice@host:~/web`) names that user, as `~` and the first 8
+hex of sha256 over the lowercased user name, so the name itself never reaches a committed
+path (R72); without a user it is treated like a repo with no remote. A URL is
 treated like a repo with no remote when its path holds a query (`?`, raw or percent-encoded),
 a `#` that only decoding produces, or anything that can end a userinfo (a `:` with a later
 `@`, an `@` inside a segment, or an `@` before a host name), checked on the raw path and on
@@ -194,8 +195,8 @@ path that fails the credential screen (§7.8). Namespaces are lower case (R51). 
 key, a ticket rule's `repo`, the `repo` input of `ledger` and `recall`) goes through the
 same segment rules (R55), so `example.test/My Project/web` and
 `dev.azure.com/org/project/_git/repo` name the repo their clones do; a typed value that
-can't be a namespace is an error. Every namespace segment matches `^(?!\.)[A-Za-z0-9._-]+$`,
-so no namespace reaches into the store's `.git` (R57). Every event's `repo` is such a
+can't be a namespace is an error. Every namespace segment matches `^(?!\.)[A-Za-z0-9._-]+$`
+or is an ssh home's `~` and 8 lowercase hex, so no namespace reaches into the store's `.git` (R57). Every event's `repo` is such a
 namespace, and replay skips an event whose `repo` or `unit` differs from the stream path it
 was read from (R69). A doc is read only from its own unit's
 `<repo>/units/<unit>/docs/<name>/` with no symlink on the way, so no committed link reaches

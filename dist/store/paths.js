@@ -75,8 +75,11 @@ export function repoNamespace(remoteUrl, dirName) {
 function fromSegments(host, segments) {
     return namespaceSegments(host.toLowerCase(), segments).join('/').toLowerCase();
 }
-/** One namespace segment as the store takes it (R57): ASCII letters, digits, `.`, `_` and `-`, not starting with a dot. */
-const NAMESPACE_SEGMENT = /^(?!\.)[A-Za-z0-9._-]+$/;
+/**
+ * One namespace segment as the store takes it (R57): ASCII letters, digits, `.`, `_` and `-`, not starting with a
+ * dot; or an ssh home, `~` and 8 lowercase hex (R72).
+ */
+const NAMESPACE_SEGMENT = /^(?:(?!\.)[A-Za-z0-9._-]+|~[0-9a-f]{8})$/;
 /**
  * A repo namespace usable as a store path: `/`-separated segments that each
  * match NAMESPACE_SEGMENT, so none is empty, `.`, `..` or `.git` in any case.

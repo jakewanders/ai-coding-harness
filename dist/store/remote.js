@@ -87,13 +87,21 @@ function queried(forms) {
 }
 /** An `@` before something shaped like a host name: the end of a userinfo, not part of a repo name. */
 const HOST_AFTER_AT = /@[\w-]+(?:\.[\w-]+)+(?=[/:]|$)/;
-/** `~/x` as `~user/x` (R58): the same path under two users' homes is two repos. Null when the user is unknown. */
+/**
+ * `~/x` as `~<hash>/x` (R58, R72): the same path under two users' homes is two repos, and the user name never
+ * reaches a committed path. The hash is the first 8 hex of sha256 over the lowercased user. Null when the user is
+ * unknown.
+ */
 function homeOf(repoPath, user) {
     const home = /^\/*~(?=\/|$)/.exec(repoPath);
     if (!home)
         return repoPath;
-    return user ? `~${user}${repoPath.slice(home[0].length)}` : null;
+    if (!user)
+        return null;
+    return `~${createHash('sha256').update(user.toLowerCase(), 'utf8').digest('hex').slice(0, 8)}${repoPath.slice(home[0].length)}`;
 }
+/** The segment homeOf gives an ssh user's home; the store takes it as it is. */
+export const HOME_SEGMENT = /^~[0-9a-f]{8}$/;
 /**
  * A remote url as safe to print: userinfo, query and fragment hidden, and a
  * remote helper or anything still credential-shaped not shown at all.
@@ -136,12 +144,12 @@ function devAzureRepo(host, segments) {
 }
 /**
  * A segment percent-decoded once and in NFC, when the store's path rule takes
- * that; else its slug plus the first 6 hex of sha256 over the lowercased value,
+ * that (an ssh home's `~<hash>` included); else its slug plus the first 6 hex of sha256 over the lowercased value,
  * so lossy names stay apart and case variants of one name share a hash.
  */
 function safeSegment(raw) {
     const name = percentDecode(raw).normalize('NFC');
-    if (/^(?!\.)[A-Za-z0-9._-]+$/.test(name))
+    if (/^(?!\.)[A-Za-z0-9._-]+$/.test(name) || HOME_SEGMENT.test(name.toLowerCase()))
         return name;
     const hash = createHash('sha256').update(name.toLowerCase(), 'utf8').digest('hex').slice(0, 6);
     return `${slugify(name) || 'repo'}-${hash}`;
