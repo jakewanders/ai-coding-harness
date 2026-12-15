@@ -34,6 +34,13 @@ export declare function fetchThrottled(root: string, opts?: {
 /** How many local commits have not reached the team remote yet; 0 for a solo store (or no store). */
 export declare function pendingCount(root: string): number;
 /**
+ * Whether push output says another push got there first, so fetch, check, rebase and retry: a plain `[rejected]`
+ * (fetch first, non-fast-forward), or a `[remote rejected]` whose reason is a ref-update race (two pushes passed the
+ * remote's checks at once). Any other `[remote rejected]` (a hook, a protected branch) is the remote saying no,
+ * reported at once (R78).
+ */
+export declare function isPushRace(output: string): boolean;
+/**
  * Push local commits to the team remote. A reject fetches, rebases (holding the write lock for that step only)
  * and retries. Never forces. Waits a bounded time for a push already running on this machine; past that it
  * reports the commits pending (ok, not pushed): the running one pushes them (R77).

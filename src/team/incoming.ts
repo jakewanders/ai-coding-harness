@@ -1,6 +1,7 @@
 import { isUtf8 } from 'node:buffer';
 import { spawnSync } from 'node:child_process';
 import { isSafeId } from '../store/local.js';
+import { SHARED_DOCS } from '../store/workdir.js';
 import { isSafeNamespace } from '../store/paths.js';
 import { storeEnv } from '../store/repo.js';
 
@@ -30,29 +31,60 @@ function decode(raw: string): string | null {
   return isUtf8(bytes) ? bytes.toString('utf8') : null;
 }
 
+/** Where a layout path belongs: its namespace and its stream folder (`<ns>/units/<id>` or `<ns>/ledger/<id>`). */
+export interface LayoutPlace { ns: string; stream: string }
+
+const REVIEW = /^cycle-\d+\.json$/;
+
 /**
- * Whether `file` is a path the engine writes: an event or doc version of a unit, or a ledger event, under a
- * namespace the store accepts. A namespace may itself hold a `units` or `ledger` segment, so splits are tried left
- * to right; the first that lands in an `events` or `docs` folder decides.
+ * Where `file` sits in the layout, or null when no writer makes such a path (R79). Matched from the right on the
+ * exact tails writers produce, never by the first `units`, `ledger` or `docs` segment, so a namespace derived from
+ * a remote may hold any of those words:
+ * - `<ns>/units/<id>/events/<f>.json` and `<ns>/ledger/<id>/events/<f>.json`
+ * - `<ns>/units/<id>/docs/<name>/<f>`, with `<name>` a shared doc (`reviews/cycle-<n>.json` included)
+ * The namespace passes the namespace rule with at least two segments; the id passes the id rule.
  */
-export function isLayoutPath(file: string): boolean {
+export function classifyPath(file: string): LayoutPlace | null {
   const parts = file.split('/');
-  // A namespace is a host and at least one more segment.
-  for (let i = 2; i < parts.length - 2; i++) {
-    const folder = parts[i];
-    if (folder !== 'units' && folder !== 'ledger') continue;
-    if (!isSafeNamespace(parts.slice(0, i).join('/')) || !isSafeId(parts[i + 1]!)) continue;
-    const rest = parts.slice(i + 2);
-    const last = rest.at(-1)!;
-    if (!rest.every((seg) => FILE_SEGMENT.test(seg))) continue;
-    if (rest.length === 2 && rest[0] === 'events' && last.endsWith('.json')) return true;
-    // Docs as writers make them: `docs/<name>/<file>`, or `docs/reviews/<cycle>.json/<file>`.
-    if (folder === 'units' && rest[0] === 'docs' && (rest.length === 3 || (rest.length === 4 && rest[1] === 'reviews'))) return true;
-    // Inside a stream's events or docs but not in its shape: never read as a deeper namespace's stream (findDigests
-    // matches from the right, so a nested `units/<id>/docs` would show a phantom unit).
-    if (rest[0] === 'events' || rest[0] === 'docs') return false;
+  const n = parts.length;
+  if (!FILE_SEGMENT.test(parts[n - 1] ?? '')) return null;
+  const place = (folderAt: number): LayoutPlace | null => {
+    const ns = parts.slice(0, folderAt).join('/');
+    const id = parts[folderAt + 1] ?? '';
+    if (folderAt < 2 || !isSafeNamespace(ns) || !isSafeId(id)) return null;
+    return { ns, stream: `${ns}/${parts[folderAt]}/${id}` };
+  };
+  // events: <ns>/(units|ledger)/<id>/events/<f>.json
+  if (n >= 6 && parts[n - 2] === 'events' && (parts[n - 4] === 'units' || parts[n - 4] === 'ledger') && parts[n - 1]!.endsWith('.json')) {
+    return place(n - 4);
   }
-  return false;
+  // docs: <ns>/units/<id>/docs/<shared doc>/<f>
+  if (n >= 7 && parts[n - 3] === 'docs' && parts[n - 5] === 'units' && SHARED_DOCS.includes(parts[n - 2]!)) return place(n - 5);
+  // reviews: <ns>/units/<id>/docs/reviews/cycle-<n>.json/<f>
+  if (n >= 8 && parts[n - 4] === 'docs' && parts[n - 3] === 'reviews' && REVIEW.test(parts[n - 2]!) && parts[n - 6] === 'units') {
+    return place(n - 6);
+  }
+  return null;
+}
+
+/** Whether `file` is a path the engine writes (see classifyPath). */
+export function isLayoutPath(file: string): boolean {
+  return classifyPath(file) !== null;
+}
+
+/**
+ * The existing stream whose `events` or `docs` folder `ns` passes through, or null. Such a namespace would read as
+ * a phantom unit inside another unit (findDigests and the readers match from the right), so it is refused; a
+ * namespace that merely holds a `units` or `ledger` word is not.
+ */
+function enclosingStream(ns: string, streams: Set<string>): string | null {
+  const parts = ns.split('/');
+  for (let i = 2; i + 2 < parts.length; i++) {
+    if (parts[i] !== 'units' && parts[i] !== 'ledger') continue;
+    const stream = parts.slice(0, i + 2).join('/');
+    if ((parts[i + 2] === 'events' || parts[i + 2] === 'docs') && streams.has(stream)) return stream;
+  }
+  return null;
 }
 
 /** Every folder prefix of a path: `a/b/c` gives `a` and `a/b`. */
@@ -129,6 +161,11 @@ export function validateIncoming(root: string, base: string | null, up: string):
   const known = new Set(treePaths(root, base));
   const folderCase = new Map<string, string>();
   for (const file of known) for (const f of [...folders(file), file]) folderCase.set(f.toLowerCase(), f);
+  const streams = new Set<string>();
+  for (const file of known) {
+    const place = classifyPath(file);
+    if (place) streams.add(place.stream);
+  }
 
   for (const c of commits) {
     const refuse = (why: string): Verdict => ({
@@ -150,8 +187,12 @@ export function validateIncoming(root: string, base: string | null, up: string):
       if (known.has(file)) return refuse(`it adds ${shown}, which the store already has`);
       if (file === TEAM_FILE) {
         if (base !== null) return refuse(`it adds ${TEAM_FILE} to a store that has one`);
-      } else if (!isLayoutPath(file)) {
-        return refuse(`${shown} is not where the team store keeps events or docs`);
+      } else {
+        const place = classifyPath(file);
+        if (!place) return refuse(`${shown} is not where the team store keeps events or docs`);
+        const outer = enclosingStream(place.ns, streams);
+        if (outer) return refuse(`${shown} is inside the stream ${safeShow(outer)}, not a stream of its own`);
+        streams.add(place.stream);
       }
       for (const f of [...folders(file), file]) {
         const seen = folderCase.get(f.toLowerCase());

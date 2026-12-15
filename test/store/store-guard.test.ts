@@ -4,7 +4,10 @@ import { describe, expect, it } from 'vitest';
 import { EVENT_SCHEMA, newEventId, type HarnessEvent } from '../../src/store/events.js';
 import { ensureStore } from '../../src/store/log.js';
 import { appendEvents } from '../helpers/store.js';
-import { teamGit } from '../helpers/team.js';
+import { dispatch } from '../../src/registry/tools.js';
+import { unitTool } from '../../src/tools/unit.js';
+import { makeCtx } from '../helpers/ctx.js';
+import { makeTeam, teamGit } from '../helpers/team.js';
 import { makeTmpDir } from '../helpers/tmp.js';
 
 // R76: a mis-set HARNESS_VAULT that points at a project repo must never lose the user's work.
@@ -87,5 +90,40 @@ describe('a write to something that is not a team store', () => {
     expect(fs.existsSync(path.join(p, '.git', 'rebase-merge'))).toBe(true);
     expect(read(p, 'app.txt')).toBe('MY CAREFUL RESOLUTION\n');
     expect(teamGit(p, 'diff', '--cached', '--name-only')).toBe('app.txt');
+  });
+});
+
+describe('a mis-set vault inside a git work tree (unit-store write path)', () => {
+  const start = (vault: string) => dispatch(unitTool, { action: 'start', source: 'text', text: 'add an export button', id: 'G-1' }, makeCtx({ vault }));
+
+  it('a folder inside a project repo is refused, and no nested repo is made', async () => {
+    const p = project();
+    const vault = path.join(p, 'vault');
+    const r = await start(vault);
+    expect(r.envelope.ok, r.text).toBe(false);
+    expect(r.text).toMatch(/not a team store/);
+    expect(fs.existsSync(vault)).toBe(false);
+    expect(teamGit(p, 'status', '--porcelain')).toBe('');
+  });
+
+  it('a folder inside a team store is refused too', async () => {
+    const { machines: [m] } = makeTeam(1);
+    const vault = path.join(m!, 'github.com');
+    const r = await start(vault);
+    expect(r.envelope.ok, r.text).toBe(false);
+    expect(r.text).toMatch(/not a team store/);
+    expect(teamGit(m!, 'status', '--porcelain')).toBe('');
+  });
+
+  it('a folder the enclosing repo ignores (a dotfiles home) is still a fine place for a new store', async () => {
+    const p = project();
+    fs.writeFileSync(path.join(p, '.gitignore'), '.harness/\n');
+    teamGit(p, 'add', '.gitignore');
+    commit(p, '-m', 'ignore');
+    const vault = path.join(p, '.harness', 'team');
+    const r = await start(vault);
+    expect(r.envelope.ok, r.text).toBe(true);
+    expect(fs.existsSync(path.join(vault, '.git'))).toBe(true);
+    expect(teamGit(p, 'status', '--porcelain')).toBe('');
   });
 });

@@ -8,7 +8,7 @@ import { replayUnit } from '../../src/store/replay.js';
 import { rebaseMarkerFile } from '../../src/store/repo.js';
 import { isLayoutPath } from '../../src/team/incoming.js';
 import {
-  dirtyFile, fetchStampFile, fetchThrottled, kickBackgroundSync, pendingCount, pushLockFile, pushWithRetry, runSyncLoop, scrubDetail,
+  dirtyFile, fetchStampFile, fetchThrottled, isPushRace, kickBackgroundSync, pendingCount, pushLockFile, pushWithRetry, runSyncLoop, scrubDetail,
 } from '../../src/team/sync.js';
 import type { Actor } from '../../src/team/identity.js';
 import { appendEvents } from '../helpers/store.js';
@@ -219,7 +219,7 @@ describe('the incoming range check (R73)', () => {
     ['an edit to harness-team.yaml', { 'harness-team.yaml': 'schema: 1\nname: evil\n' }, /changes harness-team\.yaml/],
     ['a file outside the layout', { 'README.md': 'hi' }, /README\.md is not where/],
     ['a one-segment namespace', { 'github.com/units/U-1/events/e.json': '{}' }, /is not where/],
-    ['a doc nested deeper than writers go', { [`${NS}/units/U-1/docs/units/Z/docs/digest.md/x.md`]: 'x' }, /is not where/],
+    ['a doc nested deeper than writers go', { [`${NS}/units/U-1/docs/units/Z/docs/digest.md/x.md`]: 'x' }, /inside the stream/],
     ['a namespace in another case', { 'github.com/Acme/app/units/U-2/events/x.json': { indexOnly: '{}' } }, /differs only in letter case/],
   ];
 
@@ -608,15 +608,87 @@ describe('fix round 1', () => {
   });
 });
 
-describe('layout paths (m2)', () => {
-  it('accepts what writers make, including a namespace with a units segment, and nothing deeper', () => {
+describe('layout paths (m2, R79)', () => {
+  it('classifies right-anchored on the layout tail', () => {
     for (const ok of [
       `${NS}/units/U-1/events/e.json`, `${NS}/ledger/L-1/events/e.json`, `${NS}/units/U-1/docs/plan.md/e.md`,
       `${NS}/units/U-1/docs/reviews/cycle-1.json/e.json`, 'example.com/acme/units/units/U-1/events/e.json',
+      'gitlab.com/org/ledger/core/docs/units/U-1/docs/source.md/e.md', 'gitlab.com/acme/units/x/events/ledger/L-1/events/e.json',
     ]) expect(isLayoutPath(ok), ok).toBe(true);
     for (const bad of [
-      'github.com/units/U-1/events/e.json', `${NS}/units/U-1/docs/units/Z/docs/digest.md/x.md`,
-      `${NS}/units/U-1/docs/a/b/c.md`, `${NS}/units/U-1/events/x/e.json`, `${NS}/ledger/L-1/docs/a/e.md`,
+      'github.com/units/U-1/events/e.json', `${NS}/units/U-1/docs/a/b/c.md`, `${NS}/units/U-1/events/x/e.json`,
+      `${NS}/ledger/L-1/docs/a/e.md`, `${NS}/units/U-1/docs/notes.md/e.md`, `${NS}/units/U-1/docs/reviews/x.json/e.json`,
+      `${NS}/units/U-1/events/e.txt`,
     ]) expect(isLayoutPath(bad), bad).toBe(false);
+  });
+
+  const TRICKY = [
+    'gitlab.com/org/ledger/core/docs', 'gitlab.com/acme/units/x/events', 'example.com/units/units', 'example.com/a/docs',
+    'example.com/a/events', 'example.com/ledger/ledger', 'example.com/x/units/y/docs/z', 'local/web',
+  ];
+
+  it('passes every path our writers make, under namespaces holding units, docs, ledger and events segments', () => {
+    const { machines: [a, b] } = makeTeam(2);
+    for (const ns of TRICKY) {
+      const at = new Date(T0.getTime() + TRICKY.indexOf(ns));
+      const e = { ...ev(who(2), at), repo: ns };
+      const docs = ['source.md', 'requirement.md', 'related.md', 'plan.md', 'digest.md', 'reviews/cycle-1.json'].map((name) => ({
+        rel: `${ns}/units/U-1/docs/${name}/${e.id}${path.posix.extname(name)}`, content: 'x',
+      }));
+      appendEvents(b!, [{ ...created(who(2), at), repo: ns }, e], docs);
+      appendEvents(b!, [{ ...ev(who(2), at), repo: ns, unit: null, ledger: 'L-ABCDEF', type: 'ledger.added', data: {} }]);
+    }
+    expect(pushWithRetry(b!).pushed).toBe(true);
+    const r = force(a!);
+    expect(r, r.detail).toMatchObject({ ok: true, fetched: true });
+    for (const ns of TRICKY) expect(readNamespaceEvents(a!, ns).get('U-1')?.events, ns).toHaveLength(2);
+  });
+
+  for (const file of [`${NS}/units/U-1/events/units/Z/events/x.json`, `${NS}/units/U-1/docs/units/Z/docs/digest.md/x.md`]) {
+    it(`still refuses a stream nested inside an existing stream (the phantom unit): ${file}`, () => {
+      const { remote, machines: [a, b] } = makeTeam(2);
+      appendEvents(b!, [ev(who(2), T0)]);
+      pushWithRetry(b!);
+      force(a!);
+      const before = storeHead(a!);
+      teammatePushes(remote, { [file]: '{}' });
+      expect(force(a!).detail).toMatch(/inside the stream github\.com\/acme\/app\/units\/U-1/);
+      expect(storeHead(a!)).toBe(before);
+    });
+  }
+});
+
+describe('push races (R78)', () => {
+  it('a push that loses a ref-update race on the remote is retried, not reported', async () => {
+    for (let run = 0; run < 3; run++) {
+      const { remote, machines: [a] } = makeTeam(1);
+      fs.writeFileSync(path.join(remote, 'hooks', 'pre-receive'), '#!/bin/sh\ncat >/dev/null\nsleep 1\n', { mode: 0o755 });
+      // a teammate's push enters the slow pre-receive first, and lands first
+      const dir = makeTmpDir('racer');
+      teamGit(dir, 'clone', '-q', remote, 'c');
+      const c = path.join(dir, 'c');
+      const f = `${NS}/units/U-5/events/c${run}.json`;
+      fs.mkdirSync(path.dirname(path.join(c, f)), { recursive: true });
+      fs.writeFileSync(path.join(c, f), '{}');
+      teamGit(c, 'add', f);
+      teamGit(c, '-c', 'user.name=Tess', '-c', 'user.email=tess@example.test', 'commit', '-q', '-m', 'race');
+      const other = spawn('git', ['push', '-q', 'origin', 'main'], { cwd: c, stdio: 'ignore' });
+      appendEvents(a!, [ev(who(1), new Date(T0.getTime() + run))]);
+      await new Promise((r) => setTimeout(r, 300));
+      const p = pushWithRetry(a!);
+      await new Promise((r) => other.on('exit', r));
+      expect(p, p.detail).toMatchObject({ ok: true, pushed: true });
+      expect(teamGit(remote, 'ls-tree', '-r', '--name-only', 'main')).toContain(f);
+      expect(pendingCount(a!)).toBe(0);
+    }
+  }, 60_000);
+
+  it('classifies remote rejections', () => {
+    for (const race of ['incorrect old value provided', "cannot lock ref 'refs/heads/main': is at 1 but expected 2", 'failed to update ref', 'stale info']) {
+      expect(isPushRace(`!\trefs/heads/main:refs/heads/main\t[remote rejected] (${race})`), race).toBe(true);
+    }
+    expect(isPushRace('!\trefs/heads/main:refs/heads/main\t[rejected] (fetch first)')).toBe(true);
+    expect(isPushRace('!\trefs/heads/main:refs/heads/main\t[remote rejected] (pre-receive hook declined)')).toBe(false);
+    expect(isPushRace('!\trefs/heads/main:refs/heads/main\t[remote rejected] (protected branch hook declined)')).toBe(false);
   });
 });

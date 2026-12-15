@@ -29,8 +29,12 @@ function authorArgs(who: { name: string; email: string }): string[] {
  * untouched (R76).
  */
 export function ensureStore(root: string): void {
-  fs.mkdirSync(root, { recursive: true });
   if (!fs.existsSync(path.join(root, '.git'))) {
+    const inside = enclosingWorkTree(root);
+    if (inside) {
+      throw new Error(`refused to write: ${root} is not a team store (it is inside the git repository at ${inside}); set HARNESS_VAULT or team.path to the team store`);
+    }
+    fs.mkdirSync(root, { recursive: true });
     const r = git(['-c', 'init.defaultBranch=main', 'init', '-q'], root, GIT_ENV());
     if (!r.ok) throw new Error(`git init failed in ${root}: ${r.stderr}`);
   }
@@ -52,6 +56,27 @@ export function ensureStore(root: string): void {
       throw new Error(`could not commit ${TEAM_FILE}: ${c.stderr}`);
     }
   });
+}
+
+/**
+ * The top of the git work tree `root` would be created inside, or null. A new store is never made inside one (a
+ * project, or another store): a mis-set vault is refused instead of growing a nested repository (R76). A folder that
+ * work tree ignores (a dotfiles repo at home ignoring `.harness/`) is not part of it, so it is allowed.
+ */
+function enclosingWorkTree(root: string): string | null {
+  let dir = path.resolve(root);
+  while (!fs.existsSync(dir)) {
+    const up = path.dirname(dir);
+    if (up === dir) return null;
+    dir = up;
+  }
+  const top = git(['rev-parse', '--show-toplevel'], dir, GIT_ENV());
+  if (!top.ok || !top.stdout) return null;
+  let rel = path.relative(fs.realpathSync(top.stdout), path.join(fs.realpathSync(dir), path.relative(dir, path.resolve(root))));
+  if (rel === '' || rel.startsWith('..')) return top.stdout;
+  rel = rel.split(path.sep).join('/');
+  const ignored = git(['check-ignore', '-q', '--no-index', '--', `${rel}/`], top.stdout, GIT_ENV());
+  return ignored.ok ? null : top.stdout;
 }
 
 /** `<root>/<ns>/units/<unit>/events` */

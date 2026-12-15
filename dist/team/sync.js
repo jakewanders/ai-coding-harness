@@ -265,6 +265,17 @@ export function pendingCount(root) {
         return 0;
     return pending(root, storeBranch(root));
 }
+/** Why a `[remote rejected]` push lost a race for the ref on the remote, not a refusal (R78). */
+const REF_RACE = /incorrect old value|cannot lock ref|failed to update ref|stale info/i;
+/**
+ * Whether push output says another push got there first, so fetch, check, rebase and retry: a plain `[rejected]`
+ * (fetch first, non-fast-forward), or a `[remote rejected]` whose reason is a ref-update race (two pushes passed the
+ * remote's checks at once). Any other `[remote rejected]` (a hook, a protected branch) is the remote saying no,
+ * reported at once (R78).
+ */
+export function isPushRace(output) {
+    return output.split('\n').some((line) => /\[rejected\]/.test(line) || (/\[remote rejected\]/.test(line) && REF_RACE.test(line)));
+}
 /** Push the branch, rebasing onto the remote and retrying on a reject. The caller holds the push lock. */
 function pushUnlocked(root, retries, timeoutMs, refresh) {
     for (let attempt = 0;; attempt++) {
@@ -278,9 +289,7 @@ function pushUnlocked(root, retries, timeoutMs, refresh) {
         const p = netGit(root, ['push', '--porcelain', '--set-upstream', REMOTE, `${ref}:${ref}`], timeoutMs);
         if (p.ok)
             return { ok: true, pushed: true, detail: `pushed ${count} commit${count === 1 ? '' : 's'}` };
-        // Only a plain `[rejected]` (fetch first, non-fast-forward) is a race to retry. `[remote rejected]` (a hook, a
-        // protected branch) is the remote saying no: reported at once.
-        const rejected = !p.timedOut && /\[rejected\]/.test(`${p.stdout}\n${p.stderr}`);
+        const rejected = !p.timedOut && isPushRace(`${p.stdout}\n${p.stderr}`);
         if (!rejected) {
             return { ok: false, pushed: false, detail: scrubDetail(`push failed: ${[p.stdout, p.stderr].filter(Boolean).join(' ') || 'no output'}`) };
         }
