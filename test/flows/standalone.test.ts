@@ -414,3 +414,54 @@ describe('define records dependencies (P4, R43)', () => {
     expect(routeNext(stateOf(ctx, 'CL-1'), resolveMode('thorough', ctx.config.config))).toMatchObject({ next: 'build', decision: 'proceed' });
   });
 });
+
+describe('a released flow unit counts as done (R64)', () => {
+  const status = (ctx: ToolContext, id: string) => {
+    const view = loadTeamView(ctx);
+    return deriveStatus(view.units.get(id)!, view.units, ctx.now(), 120);
+  };
+
+  it('an inspection unit, after the skill as written', async () => {
+    const ctx = makeWorld().as(ada);
+    await follow(callsIn(skill('inspect'), { '<pr url or #number>': '#7', 'pr-<number>': 'pr-7' }), ctx);
+    expect(status(ctx, 'inspect-pr-7')).toBe('done');
+  });
+
+  it('a screened unit, after the skill as written, and it can still be started for the work itself', async () => {
+    const ctx = makeWorld().as(ada);
+    await follow(callsIn(skill('screen'), { '<id>': 'SC-1' }), ctx);
+    expect(status(ctx, 'SC-1')).toBe('done');
+    const again = await ok(unitTool, { action: 'start', source: 'ticket', ref: 'SC-1' }, ctx);
+    expect(again.envelope.data).toMatchObject({ id: 'SC-1', existing: true });
+    expect(status(ctx, 'SC-1')).toBe('in_progress');
+  });
+
+  it('not while the claim is held, after a blocked report, or once core work began', async () => {
+    const ctx = makeWorld().as(ada);
+    const screened = async (id: string, outcome = 'done') => {
+      await startUnit(ctx, id);
+      await ok(unitTool, { action: 'report', id, stage: 'screen', outcome, summary: 'valid' }, ctx);
+    };
+    await screened('SC-1');
+    expect(status(ctx, 'SC-1')).toBe('in_progress');
+    await screened('SC-2', 'failed');
+    await ok(unitTool, { action: 'release', id: 'SC-2' }, ctx);
+    expect(status(ctx, 'SC-2')).toBe('ready');
+    await screened('SC-3');
+    await ok(unitTool, { action: 'report', id: 'SC-3', stage: 'define', outcome: 'done', summary: 'scoped' }, ctx);
+    await ok(unitTool, { action: 'release', id: 'SC-3' }, ctx);
+    expect(status(ctx, 'SC-3')).toBe('ready');
+    await screened('SC-4');
+    moveTo(ctx, 'SC-4', 'build');
+    await ok(unitTool, { action: 'release', id: 'SC-4' }, ctx);
+    expect(status(ctx, 'SC-4')).toBe('ready');
+  });
+
+  it('a unit that waits on a released flow unit is not blocked by it', async () => {
+    const ctx = makeWorld().as(ada);
+    await follow(callsIn(skill('inspect'), { '<pr url or #number>': '#7', 'pr-<number>': 'pr-7' }), ctx);
+    await startUnit(ctx, 'CL-1');
+    await ok(unitTool, { action: 'depend', id: 'CL-1', on: ['inspect-pr-7'] }, ctx);
+    expect(status(ctx, 'CL-1')).toBe('in_progress');
+  });
+});

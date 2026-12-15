@@ -74,6 +74,27 @@ export function isDone(state: UnitState): boolean {
   return state.stage === 'wrap_up' && state.reports?.wrap_up?.at(-1)?.outcome === 'done';
 }
 
+/** The standalone flows a unit can be created for, and end with, on their own (R64). */
+const FINISHING_FLOWS: readonly string[] = ['inspect', 'screen'];
+
+/**
+ * A unit that only ever ran a standalone flow (inspect, screen), whose last flow report is done and whose claim is
+ * released (R64). The marker is the work itself, not the id: still at define, never advanced, no commits and no
+ * report but flow reports. Claiming it again, or any core work, ends this. Reads no other unit.
+ */
+function flowFinished(state: UnitState): boolean {
+  if (state.claim || state.stage !== 'define' || state.commits.length > 0) return false;
+  if (state.timers.some((t) => t.stage !== 'define')) return false;
+  const reports = Object.entries(state.reports ?? {}).filter(([, list]) => list.length > 0);
+  if (reports.length === 0 || reports.some(([stage]) => !FINISHING_FLOWS.includes(stage))) return false;
+  return reports.every(([, list]) => list.at(-1)!.outcome === 'done');
+}
+
+/** Done as the board and the dependency rule see it: reached wrap_up done, or a released, finished flow unit (R64). */
+function isFinished(state: UnitState): boolean {
+  return isDone(state) || flowFinished(state);
+}
+
 /** Mirrors every blocked branch of routeNext, without needing a run mode (R7, R22). */
 function stuck(state: UnitState): boolean {
   const current = (state.reports?.[state.stage] ?? []).filter((r) => r.cycle === state.cycle);
@@ -92,19 +113,19 @@ function stuck(state: UnitState): boolean {
 }
 
 /**
- * A dependency counts as done only when its own derived status is done. That is rule 1 alone (stage and report),
+ * A dependency counts as done only when its own derived status is done. That is rule 1 alone (stage, reports, claim),
  * which reads no other unit, so resolution never recurses and dependency cycles cannot loop: both units stay blocked.
  */
 function dependsOnUnfinished(state: UnitState, others: Map<string, UnitState>): boolean {
   return (state.depends ?? []).some((id) => {
     const dep = others.get(id);
-    return !dep || id === state.id || !isDone(dep);
+    return !dep || id === state.id || !isFinished(dep);
   });
 }
 
 /** The derived board status, first match wins (§7.4). */
 export function deriveStatus(state: UnitState, others: Map<string, UnitState>, now: Date, staleMinutes: number): UnitStatus {
-  if (isDone(state)) return 'done';
+  if (isFinished(state)) return 'done';
   if (state.awaiting_answer) return 'waiting_on_human';
   if (dependsOnUnfinished(state, others) || stuck(state)) return 'blocked';
   if (state.claim) return isStale(state, now, staleMinutes) ? 'stale' : 'in_progress';
