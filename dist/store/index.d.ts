@@ -42,10 +42,11 @@ export declare function parseDigest(md: string): Digest;
 /**
  * Every unit in the store with a current `digest.md` doc: its namespace, id,
  * the doc's content and when it was written. A unit is found by its whole
- * shape, `<ns>/units/<id>/docs/digest.md` beside `<ns>/units/<id>/events`
- * (R56), so a namespace with a segment named `units` (`example.com/acme/units`,
- * `units/units`) is walked through, not mistaken for a unit container. Only
- * those units are replayed.
+ * shape, a tracked `<ns>/units/<id>/docs/digest.md/<file>` beside a tracked
+ * `<ns>/units/<id>/events/<file>.json` (R56), matched from the right of the
+ * path, so a namespace with a segment named `units` (`example.com/acme/units`,
+ * `units/units`) is never mistaken for a unit container. One `git ls-files`
+ * finds them all; only those units are replayed.
  */
 export declare function findDigests(vault: string): Array<{
     repo: string;

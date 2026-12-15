@@ -49,6 +49,8 @@ export declare function readNamespaceEvents(root: string, ns: string): Map<strin
  * history order, with a single `git log` and a single `git cat-file`.
  */
 export declare function readLedgerEvents(root: string, ns: string): ReadResult;
+/** Every path tracked in the store's index, decoded like a committed path; none when it has no index yet. */
+export declare function trackedFiles(root: string): string[];
 /** The current commit of the store, or null when there are none. */
 export declare function storeHead(root: string): string | null;
 export {};

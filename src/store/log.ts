@@ -336,6 +336,13 @@ export function readLedgerEvents(root: string, ns: string): ReadResult {
   return decodeItems(items, items.length ? readBlobs(root, items.map((it) => it.blob)) : []);
 }
 
+/** Every path tracked in the store's index, decoded like a committed path; none when it has no index yet. */
+export function trackedFiles(root: string): string[] {
+  const r = runGit(root, ['ls-files', '-z']);
+  if (!r.ok) throw new Error(`git ls-files failed in ${root}: ${r.stderr}`);
+  return r.out.toString('latin1').split('\0').filter(Boolean).map(decodePath);
+}
+
 /** The current commit of the store, or null when there are none. */
 export function storeHead(root: string): string | null {
   const r = git(['rev-parse', '--verify', '-q', 'HEAD'], root, GIT_ENV);

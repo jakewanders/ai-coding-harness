@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { isSafeId } from './local.js';
-import { readEvents, storeHead } from './log.js';
+import { isSafeId, isSafeNamespace } from './local.js';
+import { readEvents, storeHead, trackedFiles } from './log.js';
 import { cacheRoot } from './paths.js';
 import { replayUnit } from './replay.js';
 import { readSharedDoc } from './workdir.js';
@@ -96,40 +96,32 @@ export function parseDigest(md) {
 /**
  * Every unit in the store with a current `digest.md` doc: its namespace, id,
  * the doc's content and when it was written. A unit is found by its whole
- * shape, `<ns>/units/<id>/docs/digest.md` beside `<ns>/units/<id>/events`
- * (R56), so a namespace with a segment named `units` (`example.com/acme/units`,
- * `units/units`) is walked through, not mistaken for a unit container. Only
- * those units are replayed.
+ * shape, a tracked `<ns>/units/<id>/docs/digest.md/<file>` beside a tracked
+ * `<ns>/units/<id>/events/<file>.json` (R56), matched from the right of the
+ * path, so a namespace with a segment named `units` (`example.com/acme/units`,
+ * `units/units`) is never mistaken for a unit container. One `git ls-files`
+ * finds them all; only those units are replayed.
  */
 export function findDigests(vault) {
     const out = [];
-    const isDir = (p) => {
-        try {
-            return fs.lstatSync(p).isDirectory();
-        }
-        catch {
-            return false;
-        }
-    };
-    const walk = (dir, segments) => {
-        for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-            // No namespace segment starts with a dot, so `.git` and the like are never walked.
-            if (!entry.isDirectory() || entry.name.startsWith('.'))
-                continue;
-            const abs = path.join(dir, entry.name);
-            const ns = segments.slice(0, -1);
-            if (segments.at(-1) === 'units' && ns.length > 0 && isSafeId(entry.name)
-                && isDir(path.join(abs, 'docs', 'digest.md')) && isDir(path.join(abs, 'events'))) {
-                const digest = unitDigest(vault, abs, ns.join('/'), entry.name);
-                if (digest)
-                    out.push({ repo: ns.join('/'), id: entry.name, ...digest });
-                continue;
-            }
-            walk(abs, [...segments, entry.name]);
-        }
-    };
-    if (isDir(vault))
-        walk(vault, []);
+    const digests = new Map();
+    const withEvents = new Set();
+    for (const file of trackedFiles(vault)) {
+        // Greedy `(.+)`: the last `/units/` in the path is the container, as the layout puts it.
+        const doc = /^(.+)\/units\/([^/]+)\/docs\/digest\.md\/[^/]+$/.exec(file);
+        if (doc)
+            digests.set(`${doc[1]}/units/${doc[2]}`, { repo: doc[1], id: doc[2] });
+        const ev = /^(.+\/units\/[^/]+)\/events\/[^/]+\.json$/.exec(file);
+        if (ev)
+            withEvents.add(ev[1]);
+    }
+    for (const [unitPath, { repo, id }] of digests) {
+        if (!withEvents.has(unitPath) || !isSafeNamespace(repo) || !isSafeId(id))
+            continue;
+        const digest = unitDigest(vault, path.join(vault, unitPath), repo, id);
+        if (digest)
+            out.push({ repo, id, ...digest });
+    }
     return out;
 }
 /** The current digest.md of the unit at `dir`: the doc its events last pinned, and when it was written. */
