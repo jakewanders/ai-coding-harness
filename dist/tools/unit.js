@@ -23,6 +23,7 @@ import { MAX_LISTED, ackToken, asksUser, checkStart, holderName, idText, list, s
 import { isDone, staleMinutesOf } from '../team/claims.js';
 import { ClaimRequiredError, decideClaim } from '../team/decide.js';
 import { loadTeamView } from '../team/view.js';
+import { fetchBefore, tentativeLines } from '../team/wiring.js';
 import { questionText } from '../text/safe.js';
 const MAX_DEPENDS = 50;
 const SOURCE_KINDS = ['ticket', 'pr', 'url', 'file', 'conversation', 'text'];
@@ -104,6 +105,10 @@ function refuseStart(id, why) {
     const next = [{ tool: 'unit', action: 'claim', why: `claim ${unit} to work on that unit, or start again with an explicit id for new work` }];
     return result(text, envelope(false, summary, { id, existing: true }, next));
 }
+/** What a claim response says about its push: tentative until the remote has it (§7.4). */
+function syncData(sync) {
+    return { tentative: sync.tentative, sync: sync.state };
+}
 /** Warnings that only inform (R63), as lines under a success; none when there are none. */
 function infoLines(info) {
     return info.length ? ['', 'For information:', ...info.map((w) => `- ${w.message}`)] : [];
@@ -163,6 +168,7 @@ export const unitTool = defineTool({
                 }
                 // A derived id stands for its content, so a repeat has to bring the same content (R40).
                 const derived = input.id === undefined && input.source !== 'ticket';
+                fetchBefore(ctx, true); // a unit made elsewhere is claimed, not created again
                 const isNew = !loadUnit(ctx, id, { materialize: false, ns });
                 // Read the source for a new unit or a derived id; whether it is new is decided again under the write lock.
                 let pinned = null;
@@ -204,15 +210,15 @@ export const unitTool = defineTool({
                         return refuseStart(id, e.message);
                     throw e;
                 }
-                const { unit, outcome, info } = started;
+                const { unit, outcome, info, sync } = started;
                 const { state } = unit;
                 const existing = outcome !== 'created';
-                const data = { id, repo: ns, tracked: state.tracked, stage: state.stage, mode: safeText(state.mode), pinned: state.source.pinned, dir: unit.dir, existing, warnings: shownWarnings(info) };
+                const data = { id, repo: ns, tracked: state.tracked, stage: state.stage, mode: safeText(state.mode), pinned: state.source.pinned, dir: unit.dir, existing, warnings: shownWarnings(info), ...syncData(sync) };
                 if (existing) {
                     const summary = `unit ${idText(id)} already exists; ${OUTCOME_WORDS[outcome]}`;
-                    return result([`${summary}. Its source and mode are unchanged.`, ...infoLines(info)].join('\n'), envelope(true, summary, data, briefNext(id, `existing unit at ${state.stage}`)));
+                    return result([`${summary}. Its source and mode are unchanged.`, ...tentativeLines(sync), ...infoLines(info)].join('\n'), envelope(true, summary, data, briefNext(id, `existing unit at ${state.stage}`)));
                 }
-                return result([`Started ${statusLine(state)}.`, ...infoLines(info)].join('\n'), envelope(true, `unit ${id} started`, data, briefNext(id, 'unit created at define')));
+                return result([`Started ${statusLine(state)}.`, ...tentativeLines(sync), ...infoLines(info)].join('\n'), envelope(true, `unit ${id} started`, data, briefNext(id, 'unit created at define')));
             },
         }),
         status: action({
@@ -278,6 +284,7 @@ export const unitTool = defineTool({
                 acknowledge: acknowledgeParam,
             }),
             handler: async (input, ctx) => {
+                fetchBefore(ctx);
                 let unit = loadUnit(ctx, input.id);
                 if (!unit)
                     return notFound(input.id, ctx);
@@ -287,8 +294,9 @@ export const unitTool = defineTool({
                     return fail(`unit ${unit.id} is already closed`);
                 // A holder is never asked again. Anyone else claims before the gates run, and advances from the claimed state.
                 let info = [];
+                let sync = null;
                 if (!canWrite(ctx, unit))
-                    ({ unit, info } = claimUnit(ctx, unit, { acknowledge: input.acknowledge }));
+                    ({ unit, info, sync } = claimUnit(ctx, unit, { acknowledge: input.acknowledge }));
                 const { state } = unit;
                 const mode = modeOf(state, ctx);
                 const to = input.to ?? nextStageFor(state.stage, routing(state, ctx, mode));
@@ -309,7 +317,8 @@ export const unitTool = defineTool({
                     note(`advance: ${from} -> ${to}${afterRevise ? ` (cycle ${planned.cycle})` : ''}`),
                 ]).state;
                 const warn = verdict.warnings.length ? ` Warnings: ${verdict.warnings.map((g) => g.id).join(', ')}.` : '';
-                return result([`${state.id}: ${from} -> ${to}.${warn}`, ...infoLines(info)].join('\n'), envelope(true, `advanced ${from} -> ${to}`, { id: state.id, from, to, cycle: next.cycle, warnings: verdict.warnings }, briefNext(state.id, `now at ${to}`)));
+                const claimed = sync ? { claimed: true, ...syncData(sync) } : {};
+                return result([`${state.id}: ${from} -> ${to}.${warn}`, ...(sync ? tentativeLines(sync) : []), ...infoLines(info)].join('\n'), envelope(true, `advanced ${from} -> ${to}`, { id: state.id, from, to, cycle: next.cycle, warnings: verdict.warnings, ...claimed }, briefNext(state.id, `now at ${to}`)));
             },
         }),
         report: action({
@@ -433,13 +442,15 @@ export const unitTool = defineTool({
             describe: 'Claim a unit for this agent, or take it over once the user accepted the warnings; a holder just succeeds.',
             schema: z.object({ id: z.string().describe('Unit id.'), acknowledge: acknowledgeParam }),
             handler: async (input, ctx) => {
+                fetchBefore(ctx, true); // decide on what the team has, not on what this machine last saw
                 const found = loadUnit(ctx, input.id, { materialize: false });
                 if (!found)
                     return notFound(input.id, ctx);
-                const { unit, outcome, info } = claimUnit(ctx, found, { acknowledge: input.acknowledge });
+                const { unit, outcome, info, sync } = claimUnit(ctx, found, { acknowledge: input.acknowledge });
                 const summary = `unit ${idText(unit.id)} ${OUTCOME_WORDS[outcome]}`;
                 const acknowledged = (unit.state.claim?.acknowledged ?? []).slice(0, MAX_LISTED).map((code) => safeText(code));
-                return result([`${summary}.`, ...infoLines(info)].join('\n'), envelope(true, summary, { id: unit.id, outcome, acknowledged, stage: unit.state.stage, warnings: shownWarnings(info) }, briefNext(unit.id, summary)));
+                const data = { id: unit.id, outcome, acknowledged, stage: unit.state.stage, warnings: shownWarnings(info), ...syncData(sync) };
+                return result([`${summary}.`, ...tentativeLines(sync), ...infoLines(info)].join('\n'), envelope(true, summary, data, briefNext(unit.id, summary)));
             },
         }),
         release: action({
@@ -498,6 +509,7 @@ export const unitTool = defineTool({
             handler: async (input, ctx) => {
                 if (!isSafeId(input.id))
                     return invalidIds('check', [input.id]);
+                fetchBefore(ctx);
                 const view = loadTeamView(ctx);
                 if (view.unreadable?.has(input.id))
                     return fail(unreadableUnit(input.id).message);

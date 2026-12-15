@@ -15,6 +15,8 @@ export declare function isStale(state: UnitState, now: Date, staleMinutes: numbe
  * By default any session of the holder counts; `agentOnly` looks at the holding session alone.
  */
 export declare function claimIdleMinutes(state: UnitState, now: Date, agentOnly?: boolean): number;
+/** Whether `actor` holds the unit's claim: the same person and the same session. */
+export declare function holdsClaim(state: UnitState, actor: Pick<Actor, 'email' | 'agent'>): boolean;
 export type ClaimRelation = 'none' | 'mine' | 'mine_resume' | 'mine_parallel' | 'other_active' | 'other_stale';
 /** How the actor relates to the unit's claim (§7.4a). */
 export declare function claimRelation(state: UnitState, actor: Actor, now: Date, staleMinutes: number): ClaimRelation;

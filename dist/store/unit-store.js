@@ -2,10 +2,11 @@ import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { asksUser, checkStart, idText, safeText } from '../team/check.js';
-import { staleMinutesOf } from '../team/claims.js';
+import { holdsClaim, staleMinutesOf } from '../team/claims.js';
 import { ClaimRequiredError, NotOwnerError, decideClaim, decideWrite, needsClaim } from '../team/decide.js';
 import { resolveActor } from '../team/identity.js';
 import { loadTeamView } from '../team/view.js';
+import { pushClaim, syncAfterWrite } from '../team/wiring.js';
 import { EventSchema, newEventId } from './events.js';
 import { ID_RULE, MAX_ID, isSafeId, isSafeNamespace, readLocal, workdirFor, workdirPath } from './local.js';
 import { ensureStore, eventsDir, ledgerEventsDir, readEvents, withWriteLock } from './log.js';
@@ -72,9 +73,25 @@ function orderedIds(at, actor, count, taken) {
     }
     throw new Error('could not allocate unique event ids');
 }
-function underLock(ctx, fn) {
+/**
+ * Run `fn` holding the write lock. A turn that committed asks for a push once the lock is released (§7.3 step 3),
+ * unless `push: 'claim'` says the caller pushes in the foreground itself. A sync failure never fails the write.
+ */
+function underLock(ctx, fn, opts = {}) {
     const actor = actorOf(ctx); // resolving can spawn git: not under the lock
-    return withWriteLock(ctx.vault, (append) => fn({ root: ctx.vault, actor, at: ctx.now(), append }));
+    let committed = false;
+    const out = withWriteLock(ctx.vault, (append) => fn({
+        root: ctx.vault,
+        actor,
+        at: ctx.now(),
+        append: (...args) => {
+            append(...args);
+            committed = true;
+        },
+    }));
+    if (committed && opts.push !== 'claim')
+        syncAfterWrite(ctx);
+    return out;
 }
 /**
  * Build, validate, screen and commit events for one stream (a unit, or a
@@ -277,6 +294,18 @@ export function createUnit(ctx, ns, id, created, source, more = []) {
     return reload(ctx, ns, id);
 }
 /**
+ * After a claim's foreground push: when the remote has it, replay decides who won. Losing means a claim by another
+ * agent (another person, or the same person's other session) now comes first: the caller gets needs_confirmation
+ * with the warnings as they stand and their token, exactly as if the other claim had been there all along (§7.4).
+ */
+function refuseLostRace(ctx, unit, actor) {
+    if (holdsClaim(unit.state, actor))
+        return;
+    const now = ctx.now();
+    const warnings = checkStart(unit.id, actor, loadTeamView(ctx, { ns: unit.ns }), now, staleMinutesOf(ctx.config.config)).filter(asksUser);
+    throw new ClaimRequiredError(unit.id, actor, warnings, 'acknowledge');
+}
+/**
  * Claim a unit, or create and claim it when `create` is given and it does not exist. The check, the takeover
  * target and the exists check are all evaluated under the write lock, so of several racing callers exactly one
  * takes the claim. Throws ClaimRequiredError (nothing written) while there are warnings `acknowledge` does not match.
@@ -291,7 +320,9 @@ export function claimUnit(ctx, unit, opts = {}) {
     if (create)
         ensureStore(ctx.vault);
     let info = [];
+    let actor = null;
     const outcome = underLock(ctx, (w) => {
+        actor = w.actor;
         const view = loadTeamView(ctx, { ns });
         if (view.unreadable?.has(id))
             throw unreadableUnit(id);
@@ -315,6 +346,12 @@ export function claimUnit(ctx, unit, opts = {}) {
         }
         commitStream(w, ns, { unit: id }, [taken(decision.claim)], [], `unit: claim ${id}`);
         return decision.kind === 'resume' ? 'resumed' : 'claimed';
-    });
-    return { unit: reload(ctx, ns, id), outcome, info };
+    }, { push: 'claim' });
+    // A claim is real only once others can see it: push now, and wait (§7.3 step 4). A held claim pushes too, so a
+    // tentative one is confirmed (or found lost) by claiming again.
+    const sync = pushClaim(ctx);
+    const loaded = reload(ctx, ns, id);
+    if (sync.state === 'confirmed')
+        refuseLostRace(ctx, loaded, actor);
+    return { unit: loaded, outcome, info, sync };
 }

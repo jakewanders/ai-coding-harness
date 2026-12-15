@@ -21,6 +21,8 @@ export interface PushResult {
 }
 /** A detail safe to show: no credentials in urls, no control characters, one line, capped. */
 export declare function scrubDetail(text: string): string;
+/** When this machine last tried a fetch of the team remote (ms since the epoch), or null. Reads one small file. */
+export declare function lastFetchAt(root: string): number | null;
 /**
  * Fetch the team remote and bring its new commits in, at most once per throttle window per machine. The attempt
  * is stamped before the fetch, success or not, so an offline machine pays one timeout per window at most.
@@ -56,6 +58,11 @@ export declare function pushWithRetry(root: string, opts?: {
  * lost. With no sync running, a detached `team sync --quiet` is started.
  */
 export declare function kickBackgroundSync(root: string, cliPath: string): void;
+/**
+ * Start a detached `team sync --quiet` for the store and return at once. Spawns no git: callers that must not
+ * block (the server's timer) check what they need from files first.
+ */
+export declare function startSyncProcess(root: string, cliPath: string): void;
 /**
  * The background sync: fetch (throttled), then, holding the push lock, push while the dirty flag is set, clearing
  * it before each push and refreshing the lock's stamp. One hold makes at most PUSHES_PER_HOLD pushes; after each

@@ -8,6 +8,7 @@ import { VERSION } from './index.js';
 import { allTools, findTool } from './registry/index.js';
 import { describeTool, dispatch, fail, toolInputSchema, type ToolContext } from './registry/tools.js';
 import { vaultRoot } from './store/paths.js';
+import { startPeriodicSync } from './team/wiring.js';
 
 /** Plugin install root: the directory containing dist/, skills/, hooks/. */
 export function pluginRoot(): string {
@@ -48,8 +49,11 @@ export function createServer(ctx: ToolContext): Server {
 }
 
 export async function main(): Promise<void> {
-  const server = createServer(makeContext());
+  const ctx = makeContext();
+  const server = createServer(ctx);
   await server.connect(new StdioServerTransport());
+  // Fetch and push in a separate process every team.poll_seconds; never in this one, so no call waits on it (§7.3).
+  startPeriodicSync(ctx);
 }
 
 const entry = process.argv[1] ? pathToFileURL(path.resolve(process.argv[1])).href : '';

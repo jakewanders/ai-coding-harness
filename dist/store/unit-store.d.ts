@@ -1,6 +1,7 @@
 import type { ToolContext } from '../registry/tools.js';
 import { type StartWarning } from '../team/check.js';
 import { type Actor } from '../team/identity.js';
+import { type ClaimSync } from '../team/wiring.js';
 import { type EventData, type EventDraft } from './events.js';
 import { namespaceFor, toolNamespace, type NamespaceContext } from './namespace.js';
 import { ScreenError, screenOutgoing } from './screen.js';
@@ -117,4 +118,5 @@ export declare function claimUnit(ctx: ToolContext, unit: {
     unit: LoadedUnit;
     outcome: ClaimOutcome;
     info: StartWarning[];
+    sync: ClaimSync;
 };

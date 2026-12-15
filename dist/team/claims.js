@@ -47,6 +47,10 @@ export function claimIdleMinutes(state, now, agentOnly = false) {
         return Infinity;
     return idleMs(lastActivity(state, claim.email, agentOnly ? claim.agent : undefined), claim.at, now) / MS_PER_MIN;
 }
+/** Whether `actor` holds the unit's claim: the same person and the same session. */
+export function holdsClaim(state, actor) {
+    return state.claim?.email === actor.email && state.claim.agent === actor.agent;
+}
 /** How the actor relates to the unit's claim (§7.4a). */
 export function claimRelation(state, actor, now, staleMinutes) {
     const claim = state.claim;

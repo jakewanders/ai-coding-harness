@@ -19,6 +19,7 @@ export function makeCtx(overrides: Partial<ToolContext> = {}): ToolContext {
     root: repoRoot,
     now: () => new Date('2026-09-04T12:00:00.000Z'),
     actor: { email: 'harness@example.test', name: 'Harness Test', agent: 'test-agent', machine: 'm1' },
+    syncMode: 'inline', // never a detached process from a test
     ...overrides,
   };
 }

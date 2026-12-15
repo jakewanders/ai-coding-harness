@@ -3,10 +3,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { ToolContext } from '../registry/tools.js';
 import { asksUser, checkStart, idText, safeText, type StartWarning } from '../team/check.js';
-import { staleMinutesOf } from '../team/claims.js';
+import { holdsClaim, staleMinutesOf } from '../team/claims.js';
 import { ClaimRequiredError, NotOwnerError, decideClaim, decideWrite, needsClaim, type ClaimData } from '../team/decide.js';
 import { resolveActor, type Actor } from '../team/identity.js';
 import { loadTeamView } from '../team/view.js';
+import { pushClaim, syncAfterWrite, type ClaimSync } from '../team/wiring.js';
 import { EventSchema, newEventId, type EventData, type EventDraft, type HarnessEvent } from './events.js';
 import { ID_RULE, MAX_ID, isSafeId, isSafeNamespace, readLocal, workdirFor, workdirPath } from './local.js';
 import { ensureStore, eventsDir, ledgerEventsDir, readEvents, withWriteLock, type Append } from './log.js';
@@ -120,9 +121,24 @@ interface Writer {
   append: Append;
 }
 
-function underLock<T>(ctx: ToolContext, fn: (w: Writer) => T): T {
+/**
+ * Run `fn` holding the write lock. A turn that committed asks for a push once the lock is released (§7.3 step 3),
+ * unless `push: 'claim'` says the caller pushes in the foreground itself. A sync failure never fails the write.
+ */
+function underLock<T>(ctx: ToolContext, fn: (w: Writer) => T, opts: { push?: 'background' | 'claim' } = {}): T {
   const actor = actorOf(ctx); // resolving can spawn git: not under the lock
-  return withWriteLock(ctx.vault, (append) => fn({ root: ctx.vault, actor, at: ctx.now(), append }));
+  let committed = false;
+  const out = withWriteLock(ctx.vault, (append) => fn({
+    root: ctx.vault,
+    actor,
+    at: ctx.now(),
+    append: (...args) => {
+      append(...args);
+      committed = true;
+    },
+  }));
+  if (committed && opts.push !== 'claim') syncAfterWrite(ctx);
+  return out;
 }
 
 /**
@@ -365,6 +381,18 @@ export function createUnit(
 export type ClaimOutcome = 'created' | 'claimed' | 'resumed' | 'held';
 
 /**
+ * After a claim's foreground push: when the remote has it, replay decides who won. Losing means a claim by another
+ * agent (another person, or the same person's other session) now comes first: the caller gets needs_confirmation
+ * with the warnings as they stand and their token, exactly as if the other claim had been there all along (§7.4).
+ */
+function refuseLostRace(ctx: ToolContext, unit: LoadedUnit, actor: Actor): void {
+  if (holdsClaim(unit.state, actor)) return;
+  const now = ctx.now();
+  const warnings = checkStart(unit.id, actor, loadTeamView(ctx, { ns: unit.ns }), now, staleMinutesOf(ctx.config.config)).filter(asksUser);
+  throw new ClaimRequiredError(unit.id, actor, warnings, 'acknowledge');
+}
+
+/**
  * Claim a unit, or create and claim it when `create` is given and it does not exist. The check, the takeover
  * target and the exists check are all evaluated under the write lock, so of several racing callers exactly one
  * takes the claim. Throws ClaimRequiredError (nothing written) while there are warnings `acknowledge` does not match.
@@ -375,13 +403,15 @@ export function claimUnit(
   ctx: ToolContext,
   unit: { id: string; ns: string },
   opts: { acknowledge?: string; create?: NewUnit; admitExisting?: (state: UnitState) => void } = {},
-): { unit: LoadedUnit; outcome: ClaimOutcome; info: StartWarning[] } {
+): { unit: LoadedUnit; outcome: ClaimOutcome; info: StartWarning[]; sync: ClaimSync } {
   const { id, ns } = unit;
   const { acknowledge, create, admitExisting } = opts;
   if (!isSafeId(id)) throw invalidId(id);
   if (create) ensureStore(ctx.vault);
   let info: StartWarning[] = [];
+  let actor: Actor | null = null;
   const outcome = underLock(ctx, (w): ClaimOutcome => {
+    actor = w.actor;
     const view = loadTeamView(ctx, { ns });
     if (view.unreadable?.has(id)) throw unreadableUnit(id);
     const exists = view.units.has(id);
@@ -398,6 +428,11 @@ export function claimUnit(
     }
     commitStream(w, ns, { unit: id }, [taken(decision.claim)], [], `unit: claim ${id}`);
     return decision.kind === 'resume' ? 'resumed' : 'claimed';
-  });
-  return { unit: reload(ctx, ns, id), outcome, info };
+  }, { push: 'claim' });
+  // A claim is real only once others can see it: push now, and wait (§7.3 step 4). A held claim pushes too, so a
+  // tentative one is confirmed (or found lost) by claiming again.
+  const sync = pushClaim(ctx);
+  const loaded = reload(ctx, ns, id);
+  if (sync.state === 'confirmed') refuseLostRace(ctx, loaded, actor!);
+  return { unit: loaded, outcome, info, sync };
 }

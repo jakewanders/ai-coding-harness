@@ -5,6 +5,7 @@ import { ScreenError } from '../store/screen.js';
 import { ackToken, idText, shownWarnings, type StartWarning } from '../team/check.js';
 import { ClaimRequiredError } from '../team/decide.js';
 import type { Actor } from '../team/identity.js';
+import type { SyncMode } from '../team/wiring.js';
 
 export interface ToolContext {
   cwd: string;
@@ -15,6 +16,8 @@ export interface ToolContext {
   now: () => Date;
   /** Who is acting; resolved from git config / HARNESS_IDENTITY when absent. */
   actor?: Actor;
+  /** How writes sync with the team remote; `background` when absent. Tests use `inline`. */
+  syncMode?: SyncMode;
 }
 
 export interface ToolResult {

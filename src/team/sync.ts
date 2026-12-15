@@ -211,6 +211,11 @@ function integrate(root: string): { ok: boolean; detail: string } {
   }
 }
 
+/** When this machine last tried a fetch of the team remote (ms since the epoch), or null. Reads one small file. */
+export function lastFetchAt(root: string): number | null {
+  return readStamp(root);
+}
+
 function readStamp(root: string): number | null {
   try {
     const n = Number(fs.readFileSync(fetchStampFile(root), 'utf8').trim());
@@ -358,6 +363,14 @@ export function kickBackgroundSync(root: string, cliPath: string): void {
   if (!store.ok || store.solo) return;
   touch(dirtyFile(root));
   if (lockHeld(pushLockFile(root), PUSH_LOCK_STALE_MS)) return;
+  startSyncProcess(root, cliPath);
+}
+
+/**
+ * Start a detached `team sync --quiet` for the store and return at once. Spawns no git: callers that must not
+ * block (the server's timer) check what they need from files first.
+ */
+export function startSyncProcess(root: string, cliPath: string): void {
   try {
     const child = spawn(process.execPath, [cliPath, 'team', 'sync', '--quiet'], {
       cwd: root,
@@ -365,7 +378,7 @@ export function kickBackgroundSync(root: string, cliPath: string): void {
       stdio: 'ignore',
       env: { ...process.env, HARNESS_VAULT: root },
     });
-    child.on('error', () => undefined); // the next write or session hook kicks again
+    child.on('error', () => undefined); // the next write, hook or timer starts another
     child.unref();
   } catch {
     // as above

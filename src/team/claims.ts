@@ -56,6 +56,11 @@ export function claimIdleMinutes(state: UnitState, now: Date, agentOnly = false)
   return idleMs(lastActivity(state, claim.email, agentOnly ? claim.agent : undefined), claim.at, now) / MS_PER_MIN;
 }
 
+/** Whether `actor` holds the unit's claim: the same person and the same session. */
+export function holdsClaim(state: UnitState, actor: Pick<Actor, 'email' | 'agent'>): boolean {
+  return state.claim?.email === actor.email && state.claim.agent === actor.agent;
+}
+
 export type ClaimRelation = 'none' | 'mine' | 'mine_resume' | 'mine_parallel' | 'other_active' | 'other_stale';
 
 /** How the actor relates to the unit's claim (§7.4a). */
