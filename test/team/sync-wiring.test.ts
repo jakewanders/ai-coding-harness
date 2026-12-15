@@ -11,7 +11,7 @@ import { periodicTick, pollMs, startPeriodicSync } from '../../src/team/wiring.j
 import { unitTool } from '../../src/tools/unit.js';
 import { confirmationOf } from '../helpers/claims.js';
 import { makeCtx, repoRoot } from '../helpers/ctx.js';
-import { makeRepo } from '../helpers/git.js';
+import { makeRepo, runGit } from '../helpers/git.js';
 import { makeTeam, teamGit } from '../helpers/team.js';
 import { makeTmpDir } from '../helpers/tmp.js';
 import { stateOf } from '../helpers/units.js';
@@ -363,6 +363,36 @@ describe('claims push in the foreground', () => {
     expect(() => record(ctx, unit, [{ type: 'history.note', data: { text: 'stray' } }])).toThrow(/needs a claim/);
     expect(t.events(t.a.vault, 'W-1').some((e) => e.type === 'history.note' && (e.data as { text: string }).text === 'stray')).toBe(false);
   });
+
+  it.each([
+    ['exec run', 'exec', { action: 'run', command: 'touch "$MARKER"' }],
+    ['vcs branch', 'vcs', { action: 'branch' }],
+    ['vcs worktree', 'vcs', { action: 'worktree' }],
+    ['vcs commit', 'vcs', { action: 'commit', message: 'W-1: sneak' }],
+    ['pullreq body', 'pullreq', { action: 'body' }],
+  ] as const)('%s on a tentative claim that lost runs nothing and asks first (R80 preflight)', async (_label, toolName, params) => {
+    const t = await lostWhileOffline();
+    const tools = {
+      exec: (await import('../../src/tools/exec.js')).execTool,
+      vcs: (await import('../../src/tools/vcs.js')).vcsTool,
+      pullreq: (await import('../../src/tools/pullreq.js')).pullreqTool,
+    };
+    const marker = path.join(makeTmpDir('ran'), 'marker');
+    const input = Object.fromEntries(Object.entries(params).map(([k, v]) => [k, String(v).replace('$MARKER', marker)]));
+    const effects = () => ({
+      ran: fs.existsSync(marker),
+      refs: runGit(['for-each-ref'], t.repo),
+      worktrees: runGit(['worktree', 'list'], t.repo),
+      head: runGit(['rev-parse', 'HEAD'], t.repo),
+      status: runGit(['status', '--porcelain'], t.repo),
+    });
+    const before = effects();
+    const r = await dispatch(tools[toolName], { id: 'W-1', ...input }, t.a.as(ada, 4));
+    const asked = confirmationOf(r);
+    expect(asked.warnings.map((w) => w.code)).toEqual(['claimed_by_other']);
+    expect(r.text).not.toMatch(/not recorded/);
+    expect(effects()).toEqual(before);
+  }, 60_000);
 
   it('while still offline, writes on a tentative claim go on as before (R80)', async () => {
     const t = team();

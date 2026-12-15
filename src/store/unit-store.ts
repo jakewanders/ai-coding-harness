@@ -265,10 +265,12 @@ export function canWrite(ctx: ToolContext, unit: Pick<LoadedUnit, 'state'>): boo
 export function requireClaim(ctx: ToolContext, unit: LoadedUnit): void {
   const actor = actorOf(ctx);
   const now = ctx.now();
-  if (decideWrite(unit.state, actor, now, staleMinutesOf(ctx.config.config)).kind === 'refused') {
+  // On a tentative claim, fetch first and decide on what the team has, before any side effect runs (R80).
+  const { state } = refreshIfTentative(ctx, unit);
+  if (decideWrite(state, actor, now, staleMinutesOf(ctx.config.config)).kind === 'refused') {
     throw refusal(ctx, unit.ns, unit.id, actor, now);
   }
-  refuseStale(ctx, unit, unit.state, captureDocs(unit.dir));
+  refuseStale(ctx, unit, state, captureDocs(unit.dir));
 }
 
 /** Throw when a doc was edited from a version that is no longer the store's (R41). Nothing is written or lost. */
