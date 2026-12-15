@@ -4,6 +4,7 @@ import { dotenvPath, loadDotenv } from '../config/dotenv.js';
 import { credentialNames, selectEnvironment } from '../config/environments.js';
 import { inferProfile } from '../config/infer.js';
 import { parseRequirement } from '../spec/requirement.js';
+import { own } from '../store/own.js';
 import { stageBrief } from './_shared.js';
 export const info = {
     name: 'walkthrough',
@@ -20,7 +21,7 @@ export const info = {
 };
 function e2eCommand(ctx) {
     const repo = ctx.state?.repo ?? ctx.header.repo;
-    const configured = ctx.config.config.repos?.[repo]?.commands?.e2e?.trim();
+    const configured = own(ctx.config.config.repos, repo)?.commands?.e2e?.trim();
     if (configured)
         return configured;
     const dir = ctx.state?.worktree ?? ctx.cwd ?? null;

@@ -1,5 +1,3 @@
-import fs from 'node:fs';
-import path from 'node:path';
 import { EVIDENCE_KINDS } from '../evidence/kinds.js';
 import { defineGate, registerGate } from '../registry/gates.js';
 import { parseRequirement } from '../spec/requirement.js';
@@ -10,8 +8,12 @@ export const criteriaValidated = registerGate(defineGate({
     description: 'The latest criteria_validation record covers every acceptance criterion with a status other than unproven.',
     severity: 'block',
     check: (ctx) => {
-        const reqFile = path.join(ctx.unitDir, 'requirement.md');
-        const criteria = fs.existsSync(reqFile) ? parseRequirement(fs.readFileSync(reqFile, 'utf8')).criteria : [];
+        const reqText = ctx.readDoc?.('requirement.md') ?? null;
+        if (reqText === null)
+            return { pass: false, remedy: 'no requirement.md recorded for this unit; record it with spec record and set criteria with spec criteria' };
+        const criteria = parseRequirement(reqText).criteria;
+        if (!criteria.length)
+            return { pass: false, remedy: 'no acceptance criteria recorded; set them with spec criteria and validate each one' };
         const latest = ctx.state.evidence.filter((e) => e.kind === 'criteria_validation').at(-1);
         if (!latest)
             return { pass: false, remedy: EVIDENCE_KINDS.criteria_validation.remedy };
@@ -19,8 +21,6 @@ export const criteriaValidated = registerGate(defineGate({
         const byId = new Map(results.map((r) => [r.criterion, r]));
         const missing = criteria.filter((c) => !byId.has(c.id)).map((c) => c.id);
         const unproven = criteria.filter((c) => byId.get(c.id)?.status === 'unproven').map((c) => c.id);
-        if (!criteria.length && !results.length)
-            return { pass: false, remedy: 'no acceptance criteria recorded; set them with spec criteria and validate each one' };
         if (!missing.length && !unproven.length)
             return { pass: true };
         const parts = [];

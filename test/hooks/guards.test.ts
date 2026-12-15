@@ -3,13 +3,14 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parseHostPayload, renderDecision } from '../../src/hooks/adapter.js';
 import { runPreBash, runStop, type GuardDeps } from '../../src/hooks/guards.js';
-import { resolveUnit } from '../../src/hooks/resolve-unit.js';
+import { resolveUnitRecord } from '../../src/hooks/resolve-unit.js';
 import { dispatch } from '../../src/registry/tools.js';
-import { readState, writeState } from '../../src/store/state.js';
-import { unitDirFor } from '../../src/store/units.js';
+import { specTool } from '../../src/tools/spec.js';
 import { unitTool } from '../../src/tools/unit.js';
 import { makeCtx } from '../helpers/ctx.js';
+import { evidence, moveTo, run, seed, unitDirFor } from '../helpers/units.js';
 import { makeRepo, runGit } from '../helpers/git.js';
+import { makeTmpDir } from '../helpers/tmp.js';
 
 function deps(over: Partial<GuardDeps> = {}): GuardDeps {
   return { env: { ...process.env }, now: () => new Date('2026-09-04T12:00:00.000Z'), ...over };
@@ -20,7 +21,7 @@ async function repoWithUnit(branch = 'ABC-1-x') {
   const ctx = makeCtx({ cwd: repo });
   await dispatch(unitTool, { action: 'start', source: 'ticket', ref: 'ABC-1' }, ctx);
   const dir = unitDirFor(ctx, 'ABC-1');
-  writeState(dir, { ...readState(dir), stage: 'build', branch });
+  seed(ctx, 'ABC-1', [{ type: 'stage.advanced', data: { to: 'build' } }, { type: 'field.set', data: { field: 'branch', value: branch } }]);
   runGit(['checkout', '-q', '-b', branch], repo);
   return { repo, ctx, dir };
 }
@@ -48,12 +49,12 @@ describe('adapter', () => {
   });
 });
 
-describe('resolveUnit', () => {
+describe('resolveUnitRecord', () => {
   it('finds the unit from the branch name and returns null otherwise', async () => {
     const { repo, ctx } = await repoWithUnit();
-    expect(resolveUnit(repo, ctx.vault)?.id).toBe('ABC-1');
+    expect(resolveUnitRecord(repo, ctx.vault)?.id).toBe('ABC-1');
     runGit(['checkout', '-q', 'main'], repo);
-    expect(resolveUnit(repo, ctx.vault)).toBeNull();
+    expect(resolveUnitRecord(repo, ctx.vault)).toBeNull();
   });
 });
 
@@ -134,9 +135,12 @@ describe('commit_gate and pr_gate', () => {
     expect(blocked.block).toBe(true);
     expect(blocked.guards.find((g) => g.id === 'commit_gate')?.outcome).toBe('block');
     expect(blocked.messages.join('\n')).toContain('self_critique');
-    const s = readState(dir);
     const at = '2026-09-04T00:00:00.000Z';
-    writeState(dir, { ...s, evidence: [{ kind: 'self_critique', cycle: 0, recorded_at: at, payload: { findings: [] } }, { kind: 'pii', cycle: 0, recorded_at: at, payload: { findings: [] } }], runs: [{ id: 'r', command: 'true', exit: 0, summary: '', log: '~/l', started_at: at, ended_at: at, cycle: 0 }] });
+    seed(ctx, 'ABC-1', [
+      evidence({ kind: 'self_critique', cycle: 0, recorded_at: at, payload: { findings: [] } }),
+      evidence({ kind: 'pii', cycle: 0, recorded_at: at, payload: { findings: [] } }),
+      run({ id: 'r', command: 'true', exit: 0, summary: '', log: 'runs/l', started_at: at, ended_at: at, cycle: 0 }),
+    ]);
     const ok = await runPreBash({ event: 'pre-bash', command: 'git commit -m "ABC-1: x"', cwd: repo }, deps({ vault: ctx.vault }));
     expect(ok.guards.find((g) => g.id === 'commit_gate')?.outcome).toBe('pass');
     runGit(['checkout', '-q', 'main'], repo);
@@ -146,12 +150,34 @@ describe('commit_gate and pr_gate', () => {
 
   it('blocks a push or PR creation while pr gates fail', async () => {
     const { repo, ctx, dir } = await repoWithUnit();
-    writeState(dir, { ...readState(dir), stage: 'pr' });
+    moveTo(ctx, 'ABC-1', 'pr');
     for (const cmd of ['git push origin ABC-1-x', 'gh pr create --fill', 'glab merge-request create']) {
       const r = await runPreBash({ event: 'pre-bash', command: cmd, cwd: repo }, deps({ vault: ctx.vault }));
       expect(r.guards.find((g) => g.id === 'pr_gate')?.outcome, cmd).toBe('block');
       expect(r.messages.join('\n'), cmd).toMatch(/challenge_passed|criteria_validated|claims_audited/);
     }
+  });
+});
+
+describe('hook gates read the store', () => {
+  it("pr_gate in a hook evaluates against the store's requirement.md without a materialized workdir, and writes no files", async () => {
+    const { repo, ctx } = await repoWithUnit();
+    await dispatch(specTool, { action: 'record', id: 'ABC-1', title: 'Export', body: 'Add export.' }, ctx);
+    await dispatch(specTool, { action: 'criteria', id: 'ABC-1', set: ['Button visible', 'CSV downloads'] }, ctx);
+    moveTo(ctx, 'ABC-1', 'pr');
+    const at = '2026-09-04T00:00:00.000Z';
+    seed(ctx, 'ABC-1', [evidence({ kind: 'criteria_validation', cycle: 0, recorded_at: at, payload: { results: [{ criterion: 'AC-1', status: 'proven', proof: 'test' }] } })]);
+    // Another machine: same store, no working directory for the unit.
+    const local = makeTmpDir('harness-other-local');
+    const head = runGit(['rev-parse', 'HEAD'], ctx.vault);
+    const r = await runPreBash({ event: 'pre-bash', command: 'gh pr create --fill', cwd: repo }, deps({ vault: ctx.vault, env: { ...process.env, HARNESS_LOCAL: local } }));
+    expect(r.guards.find((g) => g.id === 'pr_gate')?.outcome).toBe('block');
+    const text = r.messages.join('\n');
+    expect(text).toContain('criteria_validated');
+    expect(text).toContain('AC-2');
+    expect(fs.readdirSync(local)).toEqual([]);
+    expect(runGit(['rev-parse', 'HEAD'], ctx.vault)).toBe(head);
+    expect(runGit(['status', '--porcelain'], ctx.vault)).toBe('');
   });
 });
 
@@ -162,8 +188,9 @@ describe('transition_preview and stop_status', () => {
     expect(preview.block).toBe(false);
     expect(preview.guards.find((g) => g.id === 'transition_preview')?.outcome).toBe('warn');
     expect(preview.messages.join('\n')).toMatch(/self_critique_recorded/);
-    const stop = await runStop({ event: 'stop', cwd: repo }, deps({ vault: ctx.vault }));
-    expect(stop.message).toBe('ABC-1 · build · cycle 0 · thorough · ABC-1-x');
+    // Task 17: the line gains the holder (this is the holding session) and, on a team store, the unsynced count.
+    const stop = await runStop({ event: 'stop', cwd: repo }, deps({ vault: ctx.vault, env: { ...process.env, HARNESS_SESSION_ID: ctx.actor!.agent } }));
+    expect(stop.message).toBe('ABC-1 · build · cycle 0 · thorough · ABC-1-x · held by you');
     runGit(['checkout', '-q', 'main'], repo);
     expect((await runStop({ event: 'stop', cwd: repo }, deps({ vault: ctx.vault }))).message).toBe('');
   });

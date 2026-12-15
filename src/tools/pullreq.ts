@@ -4,11 +4,11 @@ import { z } from 'zod';
 import { envelope } from '../contracts/envelope.js';
 import '../gates/index.js';
 import { resolveMode, UnknownModeError } from '../modes.js';
-import { action, defineTool, fail, result, type ToolContext, type ToolResult } from '../registry/tools.js';
+import { action, defineTool, fail, recordAfter, result, type ToolContext, type ToolResult } from '../registry/tools.js';
 import { parseRequirement } from '../spec/requirement.js';
 import { homeRelative } from '../store/paths.js';
-import { appendHistory, writeState, type PrRecord, type Thread } from '../store/state.js';
-import { loadUnit, type LoadedUnit } from '../store/units.js';
+import type { PrRecord, Thread } from '../store/state.js';
+import { loadUnit, note, record, requireClaim, type LoadedUnit } from '../store/units.js';
 import { renderPrBody } from '../text/pr-body.js';
 
 function withUnit(ctx: ToolContext, id: string, fn: (unit: LoadedUnit) => Promise<ToolResult> | ToolResult): Promise<ToolResult> | ToolResult {
@@ -39,6 +39,7 @@ export const pullreqTool = defineTool({
       schema: z.object({ id: z.string().describe('Unit id.') }),
       handler: async (input, ctx) =>
         withUnit(ctx, input.id, (unit) => {
+          requireClaim(ctx, unit); // before the draft is written
           let mode;
           try {
             mode = resolveMode(unit.state.mode, ctx.config.config);
@@ -52,7 +53,12 @@ export const pullreqTool = defineTool({
           const draftAbs = path.join(unit.dir, 'drafts', 'pr-body.md');
           fs.mkdirSync(path.dirname(draftAbs), { recursive: true });
           fs.writeFileSync(draftAbs, body);
-          appendHistory(unit.dir, 'pr body drafted', ctx.now);
+          const effect = {
+            happened: `The draft was written to ${homeRelative(draftAbs)}.`,
+            retry: 'Repeating pullreq body renders the draft again and replaces that file.',
+            data: { draft: homeRelative(draftAbs) },
+          };
+          recordAfter(effect, () => record(ctx, unit, [note('pr body drafted')], { needsClaim: true }));
           return result(body, envelope(true, `pr body drafted (${body.length} chars)`, { id: unit.id, body, draft: homeRelative(draftAbs), mode: mode.name }));
         }),
     }),
@@ -68,11 +74,11 @@ export const pullreqTool = defineTool({
       }),
       handler: async (input, ctx) =>
         withUnit(ctx, input.id, (unit) => {
+          requireClaim(ctx, unit);
           const at = ctx.now().toISOString();
           const pr: PrRecord = { url: input.url, number: input.number ?? null, base: input.base, head: input.head, opened_at: at, threads: unit.state.pr?.threads ?? [] };
-          const timers = unit.state.timers.map((t) => (t.ended_at === null ? { ...t, ended_at: at } : t));
-          writeState(unit.dir, { ...unit.state, pr, timers }, ctx.now);
-          appendHistory(unit.dir, `pull request recorded: ${input.url} (${input.head} -> ${input.base})`, ctx.now);
+          // Replay closes the open stage timer at the event time, as this write used to.
+          record(ctx, unit, [{ type: 'pr.recorded', data: { pr } }, note(`pull request recorded: ${input.url} (${input.head} -> ${input.base})`)]);
           return result(`Recorded PR ${input.url} (${input.head} → ${input.base}).`, envelope(true, 'pr recorded', { id: unit.id, pr }));
         }),
     }),
@@ -82,11 +88,11 @@ export const pullreqTool = defineTool({
       schema: z.object({ id: z.string().describe('Unit id.'), threads: z.array(ThreadSchema).describe('Current threads; replaces the stored list.') }),
       handler: async (input, ctx) =>
         withUnit(ctx, input.id, (unit) => {
+          requireClaim(ctx, unit);
           if (!unit.state.pr) return fail(`pullreq threads: ${unit.id} has no recorded PR; call pullreq record first`);
           const threads: Thread[] = input.threads;
           const open = threads.filter((t) => !t.resolved).length;
-          writeState(unit.dir, { ...unit.state, pr: { ...unit.state.pr, threads } }, ctx.now);
-          appendHistory(unit.dir, `pr threads updated: ${threads.length} total, ${open} open`, ctx.now);
+          record(ctx, unit, [{ type: 'pr.threads', data: { threads } }, note(`pr threads updated: ${threads.length} total, ${open} open`)]);
           return result(`${threads.length} thread(s), ${open} open.`, envelope(true, `${threads.length} thread(s)`, { id: unit.id, total: threads.length, open, threads }));
         }),
     }),

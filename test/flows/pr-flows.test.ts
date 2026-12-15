@@ -4,12 +4,12 @@ import { describe, expect, it } from 'vitest';
 import { triage } from '../../src/flows/aftercare.js';
 import { dispatch } from '../../src/registry/tools.js';
 import { stageEntry } from '../../src/registry/stages.js';
-import { readState } from '../../src/store/state.js';
-import { unitDirFor } from '../../src/store/units.js';
 import { renderReplies } from '../../src/text/replies.js';
 import { pullreqTool } from '../../src/tools/pullreq.js';
 import { unitTool } from '../../src/tools/unit.js';
+import { startAnother } from '../helpers/claims.js';
 import { makeCtx } from '../helpers/ctx.js';
+import { stateOf, unitDirFor } from '../helpers/units.js';
 import { makeRepo } from '../helpers/git.js';
 
 const threads = [
@@ -26,14 +26,16 @@ describe('inspect', () => {
     const start = await dispatch(unitTool, { action: 'start', source: 'pr', ref: 'https://example.test/o/n/pull/42' }, ctx);
     expect(start.envelope.ok).toBe(true);
     expect(start.envelope.data).toMatchObject({ id: 'pr-42', tracked: false });
-    expect(readState(unitDirFor(ctx, 'pr-42')).source).toEqual({ kind: 'pr', ref: 'https://example.test/o/n/pull/42', pinned: false });
+    expect(stateOf(ctx, 'pr-42').source).toEqual({ kind: 'pr', ref: 'https://example.test/o/n/pull/42', pinned: false });
     const hash = await dispatch(unitTool, { action: 'start', source: 'pr', ref: '#7' }, ctx);
     expect(hash.envelope.data).toMatchObject({ id: 'pr-7' });
-    const r = await dispatch(unitTool, { action: 'brief', id: 'pr-42', stage: 'inspect', quiet: true }, ctx);
+    // R49: only a unit started for inspection gets the recording calls.
+    await startAnother(ctx, { source: 'pr', ref: '#42', id: 'inspect-pr-42' });
+    const r = await dispatch(unitTool, { action: 'brief', id: 'inspect-pr-42', stage: 'inspect', quiet: true }, ctx);
     expect(r.envelope.ok).toBe(true);
     expect(r.text).toContain('# inspect');
     expect(r.text).toContain('read-only');
-    expect(r.text).toContain('pr-42');
+    expect(r.text).toContain('inspect-pr-42');
     expect(r.text).toMatch(/review_column/);
     expect(r.text).toMatch(/only evidence kind/i);
     expect(r.text).toMatch(/evidence synthesize/);

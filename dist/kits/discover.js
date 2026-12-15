@@ -27,7 +27,7 @@ export function kitSearchPaths(env, home, pluginRoot) {
 /** Find each named kit along the search path; the first directory containing it wins. */
 export function discoverKitsDetailed(names, env, home, pluginRoot) {
     const kits = [];
-    const errors = [];
+    const invalid = [];
     const missing = [];
     const roots = kitSearchPaths(env, home, pluginRoot).filter((p) => !p.includes('*'));
     for (const name of names) {
@@ -38,12 +38,9 @@ export function discoverKitsDetailed(names, env, home, pluginRoot) {
         }
         const kit = loadKit(dir);
         if ('error' in kit)
-            errors.push(kit.error);
+            invalid.push({ name, error: kit.error });
         else
             kits.push(kit);
     }
-    return { kits, errors, missing };
-}
-export function discoverKits(names, env, home, pluginRoot) {
-    return discoverKitsDetailed(names, env, home, pluginRoot).kits;
+    return { kits, invalid, missing };
 }

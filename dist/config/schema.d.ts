@@ -12,9 +12,12 @@ export declare const SeverityValue: z.ZodEnum<{
     off: "off";
     warn: "warn";
 }>;
-export declare const StoreSchema: z.ZodObject<{
-    path: z.ZodOptional<z.ZodString>;
+/** Team store: the shared git remote, where its clone lives, and the board's timing. */
+export declare const TeamSchema: z.ZodObject<{
     remote: z.ZodOptional<z.ZodNullable<z.ZodString>>;
+    path: z.ZodOptional<z.ZodString>;
+    poll_seconds: z.ZodOptional<z.ZodNumber>;
+    stale_after_minutes: z.ZodOptional<z.ZodNumber>;
 }, z.core.$strict>;
 export declare const RolesSchema: z.ZodObject<{
     tracker: z.ZodOptional<z.ZodObject<{
@@ -177,9 +180,11 @@ export declare const DiffauditRuleSchema: z.ZodObject<{
 }, z.core.$strict>;
 export declare const HarnessConfigSchema: z.ZodObject<{
     schema: z.ZodOptional<z.ZodLiteral<1>>;
-    store: z.ZodOptional<z.ZodObject<{
-        path: z.ZodOptional<z.ZodString>;
+    team: z.ZodOptional<z.ZodObject<{
         remote: z.ZodOptional<z.ZodNullable<z.ZodString>>;
+        path: z.ZodOptional<z.ZodString>;
+        poll_seconds: z.ZodOptional<z.ZodNumber>;
+        stale_after_minutes: z.ZodOptional<z.ZodNumber>;
     }, z.core.$strict>>;
     roles: z.ZodOptional<z.ZodObject<{
         tracker: z.ZodOptional<z.ZodObject<{
@@ -315,13 +320,7 @@ export declare const HarnessConfigSchema: z.ZodObject<{
     }, z.core.$strict>>;
 }, z.core.$strict>;
 export type HarnessConfig = z.infer<typeof HarnessConfigSchema>;
-export type RepoConfig = z.infer<typeof RepoSchema>;
 export type CommandsConfig = z.infer<typeof CommandsSchema>;
-export type CapabilitiesConfig = z.infer<typeof CapabilitiesSchema>;
 export type TicketConfig = z.infer<typeof TicketSchema>;
-export type ModeConfig = z.infer<typeof ModeSchema>;
-export type GateOverride = z.infer<typeof GateOverrideSchema>;
-export type CustomGateConfig = z.infer<typeof CustomGateSchema>;
 export type EnvironmentConfig = z.infer<typeof EnvironmentSchema>;
-export type DiffauditRuleConfig = z.infer<typeof DiffauditRuleSchema>;
 export { DEFAULTS } from './defaults.js';

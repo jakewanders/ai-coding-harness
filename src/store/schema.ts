@@ -36,6 +36,8 @@ export const CommitRecordSchema = z.object({
   message: z.string(),
   at: iso,
   cycle: z.number().int().nonnegative(),
+  /** Repo-relative paths the commit changed. Absent on commits recorded before this field existed. */
+  files: z.array(z.string()).optional(),
 });
 
 export const PrRecordSchema = z.object({
@@ -70,6 +72,7 @@ export const ReportSchema = z.object({
   verdict: z.enum(REVIEW_VERDICTS).optional(),
   artifacts: z.record(z.string(), z.string()),
   at: iso,
+  late: z.boolean().optional(),
 });
 
 export const UnitStateSchema = z.object({
@@ -95,13 +98,28 @@ export const UnitStateSchema = z.object({
   pr: PrRecordSchema.nullable(),
   timers: z.array(TimerRecordSchema),
   answers: z.record(z.string(), z.string()),
-  challenge_passed: z.boolean(),
   created_at: iso,
   updated_at: iso,
-  reports: z.record(z.string(), z.array(ReportSchema)).optional(),
+  reports: z.record(z.string(), z.array(ReportSchema.extend({ answered: z.array(z.string()).optional() }))).optional(),
   reviews: z.record(z.string(), z.enum(REVIEW_VERDICTS)).optional(),
-  bot: z
-    .object({ round: z.number().int().nonnegative(), status: z.string(), threads: z.array(ThreadSchema) })
-    .optional(),
   siblings: z.array(z.string()).optional(),
+  claim: z
+    .object({
+      /** Id of the event that set the claim; changes whenever the holder does. */
+      id: z.string().optional(),
+      email: z.string(),
+      name: z.string(),
+      agent: z.string(),
+      at: iso,
+      acknowledged: z.array(z.string()),
+      takeover_of: z.string().nullable(),
+    })
+    .nullable()
+    .optional(),
+  depends: z.array(z.string()).optional(),
+  awaiting_answer: z.boolean().optional(),
+  last_activity: z.array(z.object({ email: z.string(), agent: z.string(), at: iso })).optional(),
+  history: z.array(z.string()).optional(),
+  docs: z.record(z.string(), z.string()).optional(),
+  created_by: z.object({ email: z.string(), name: z.string() }).optional(),
 });

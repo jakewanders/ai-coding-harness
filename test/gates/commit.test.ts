@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { DEFAULTS } from '../../src/config/defaults.js';
 import type { HarnessConfig } from '../../src/config/schema.js';
@@ -45,6 +47,31 @@ describe('registered gates', () => {
       'check_command_green', 'claims_audited', 'criteria_validated', 'defect_repro_before_fix', 'ledger_reverified',
       'pii_audit_clean', 'pr_recorded', 'review_verdict_ship', 'self_critique_recorded', 'walkthrough_done',
     ]);
+  });
+});
+
+describe('criteria_validated', () => {
+  const proven = ev('criteria_validation', { results: [{ criterion: 'AC-1', status: 'proven', proof: 'test' }] });
+  const requirement = '# Export\n\nAdd export.\n\n## Acceptance criteria\n\n- AC-1: Button visible\n';
+
+  it('criteria gate fails closed when requirement.md is absent', async () => {
+    const state = base({ stage: 'pr', evidence: [proven] });
+    const ctx: GateContext = { state, config: DEFAULTS, unitDir: makeTmpDir('harness-gate'), worktree: null, readDoc: () => null };
+    const g = (await resolveGates('pr', ctx, thorough)).find((x) => x.id === 'criteria_validated')!;
+    expect(g.status).toBe('fail');
+    expect(g.remedy).toMatch(/requirement/);
+    // A requirement.md left in the working directory does not count: gates read the store.
+    const dir = makeTmpDir('harness-gate');
+    fs.writeFileSync(path.join(dir, 'requirement.md'), requirement);
+    const local = (await resolveGates('pr', { ...ctx, unitDir: dir }, thorough)).find((x) => x.id === 'criteria_validated')!;
+    expect(local.status).toBe('fail');
+  });
+
+  it('passes when the store requirement.md criteria are all proven', async () => {
+    const state = base({ stage: 'pr', evidence: [proven] });
+    const ctx: GateContext = { state, config: DEFAULTS, unitDir: makeTmpDir('harness-gate'), worktree: null, readDoc: (n) => (n === 'requirement.md' ? requirement : null) };
+    const g = (await resolveGates('pr', ctx, thorough)).find((x) => x.id === 'criteria_validated')!;
+    expect(g.status).toBe('pass');
   });
 });
 

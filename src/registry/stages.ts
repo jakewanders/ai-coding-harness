@@ -16,6 +16,8 @@ export interface BriefContext {
   unitDir: string | null;
   /** Checkout the brief was requested from; used to infer commands when the unit has no worktree. */
   cwd?: string;
+  /** Process environment (locates the local digest index cache); defaults to process.env. */
+  env?: NodeJS.ProcessEnv;
 }
 
 export type BriefRenderer = (ctx: BriefContext) => string;

@@ -3,11 +3,10 @@ import { EVIDENCE_KINDS, EVIDENCE_KIND_NAMES, type EvidenceKind } from '../../sr
 import { resolveGates } from '../../src/registry/gates.js';
 import { resolveMode } from '../../src/modes.js';
 import { dispatch } from '../../src/registry/tools.js';
-import { readState, writeState } from '../../src/store/state.js';
-import { unitDirFor } from '../../src/store/units.js';
 import { evidenceTool } from '../../src/tools/evidence.js';
 import { unitTool } from '../../src/tools/unit.js';
 import { makeCtx } from '../helpers/ctx.js';
+import { moveTo, seed, setKind, stateOf, unitDirFor } from '../helpers/units.js';
 import { makeRepo } from '../helpers/git.js';
 
 async function unitCtx(id = 'EVI-1') {
@@ -60,7 +59,7 @@ describe('evidence record', () => {
       expect(bad.envelope.ok, kind).toBe(false);
       expect(bad.envelope.summary, kind).toContain(EVIDENCE_KINDS[kind].remedy);
     }
-    const state = readState(unitDirFor(ctx, 'EVI-1'));
+    const state = stateOf(ctx, 'EVI-1');
     expect(state.evidence).toHaveLength(EVIDENCE_KIND_NAMES.length);
     expect(state.evidence.every((e) => e.cycle === 0)).toBe(true);
     expect(state.evidence[0]!.recorded_at).toBe('2026-09-04T12:00:00.000Z');
@@ -79,8 +78,11 @@ describe('evidence list', () => {
     const ctx = await unitCtx();
     await dispatch(evidenceTool, { action: 'record', id: 'EVI-1', kind: 'self_critique', payload: { findings: [] } }, ctx);
     await dispatch(evidenceTool, { action: 'record', id: 'EVI-1', kind: 'pii', payload: { findings: [] } }, ctx);
-    const dir = unitDirFor(ctx, 'EVI-1');
-    writeState(dir, { ...readState(dir), cycle: 1 });
+    // cycle 1: review, back to build, review again.
+    moveTo(ctx, 'EVI-1', 'review');
+    moveTo(ctx, 'EVI-1', 'build');
+    moveTo(ctx, 'EVI-1', 'review');
+    expect(stateOf(ctx, 'EVI-1').cycle).toBe(1);
     await dispatch(evidenceTool, { action: 'record', id: 'EVI-1', kind: 'self_critique', payload: { findings: [finding] } }, ctx);
     const all = await dispatch(evidenceTool, { action: 'list', id: 'EVI-1' }, ctx);
     expect((all.envelope.data as { records: unknown[] }).records).toHaveLength(3);
@@ -95,11 +97,11 @@ describe('evidence gates and check', () => {
   it('reports the same statuses as resolveGates and checks a single gate', async () => {
     const ctx = await unitCtx();
     const dir = unitDirFor(ctx, 'EVI-1');
-    writeState(dir, { ...readState(dir), stage: 'build', kind: 'bug' });
+    seed(ctx, 'EVI-1', [{ type: 'stage.advanced', data: { to: 'build' } }, setKind('bug')]);
     await dispatch(evidenceTool, { action: 'record', id: 'EVI-1', kind: 'self_critique', payload: { findings: [] } }, ctx);
     const viaTool = await dispatch(evidenceTool, { action: 'gates', id: 'EVI-1' }, ctx);
     expect(viaTool.envelope.ok).toBe(true);
-    const state = readState(dir);
+    const state = stateOf(ctx, 'EVI-1');
     const direct = await resolveGates('build', { state, config: ctx.config.config, unitDir: dir, worktree: null }, resolveMode('thorough', ctx.config.config));
     const toolGates = (viaTool.envelope.data as { gates: Array<{ id: string; status: string; severity: string }> }).gates;
     expect(toolGates.map((g) => [g.id, g.severity, g.status])).toEqual(direct.map((g) => [g.id, g.severity, g.status]));

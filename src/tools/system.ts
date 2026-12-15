@@ -36,20 +36,29 @@ export const systemTool = defineTool({
       schema: z.object({}),
       handler: async (_input, ctx) => {
         const kits = (ctx.config.kits ?? []).map((k) => ({ name: k.name, dir: k.dir, docs: k.docs.length, rules: k.rules.length, gate_overrides: Object.keys(k.fragment.gates ?? {}) }));
-        const wanted = ctx.config.config.kits ?? [];
-        const missing = wanted.filter((n) => !kits.some((k) => k.name === n));
+        const missing = ctx.config.missingKits;
+        const invalid = ctx.config.invalidKits.map((k) => ({ name: k.name, file: k.error.file, line: k.error.line, path: k.error.path, message: k.error.message }));
         const lines = kits.length ? kits.map((k) => `- ${k.name} (${k.dir}): ${k.docs} doc(s), ${k.rules} rule(s)${k.gate_overrides.length ? `, overrides ${k.gate_overrides.join(', ')}` : ''}`) : ['No kits loaded.'];
         if (missing.length) lines.push(`Missing: ${missing.join(', ')} (not found on the kit search path).`);
-        return result(lines.join('\n'), envelope(missing.length === 0, `${kits.length} kit(s)`, { kits, missing }));
+        for (const k of invalid) lines.push(`Invalid: ${k.name} (${k.file}${k.line !== null ? `:${k.line}` : ''}): ${k.path ? `${k.path}: ` : ''}${k.message}`);
+        const ok = missing.length === 0 && invalid.length === 0;
+        const summary = `${kits.length} kit(s)${missing.length ? `, ${missing.length} missing` : ''}${invalid.length ? `, ${invalid.length} invalid` : ''}`;
+        return result(lines.join('\n'), envelope(ok, summary, { kits, missing, invalid }));
       },
     }),
     doctor: action({
-      describe: 'Read-only report: inferred profile with evidence, config layers and errors, roles, kits, environments, vault and build health, plus a proposed .harness.yaml.',
+      describe: 'Read-only report: inferred profile with evidence, config layers and errors, roles, kits, environments, team (store, remote, identity, pending sync, last fetch, write lock, sync refusal) and build health, plus a proposed .harness.yaml keyed by the namespace the tools use.',
       schema: z.object({}),
       handler: async (_input, ctx) => {
         const report = runDoctor(ctx);
-        const healthy = report.errors.length === 0 && report.build.matches;
-        return result(renderDoctor(report), envelope(healthy, healthy ? 'healthy' : `${report.errors.length} config error(s)${report.build.matches ? '' : ', build stale'}`, report));
+        const problems = [
+          ...(report.errors.length ? [`${report.errors.length} config error(s)`] : []),
+          ...(report.build.matches ? [] : ['build stale']),
+          ...(report.team.syncRefusal ? ['team sync is stuck'] : []),
+          ...(report.team.notJoined ? ['team remote set but not joined'] : []),
+        ];
+        const healthy = problems.length === 0;
+        return result(renderDoctor(report), envelope(healthy, healthy ? 'healthy' : problems.join(', '), report));
       },
     }),
     config: action({

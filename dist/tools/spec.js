@@ -4,8 +4,7 @@ import { z } from 'zod';
 import { envelope } from '../contracts/envelope.js';
 import { action, defineTool, fail, result } from '../registry/tools.js';
 import { numberCriteria, parseRelated, parseRequirement, renderRelated, renderRequirement, } from '../spec/requirement.js';
-import { appendHistory, writeState } from '../store/state.js';
-import { loadUnit, readSource } from '../store/units.js';
+import { loadUnit, note, readSource, record, requireClaim, withDocs } from '../store/units.js';
 export const BUG_WORDS = /\b(bug|defect|regression|broken|crash|error)\b/i;
 export function inferKind(title, body) {
     return BUG_WORDS.test(`${title}\n${body}`) ? 'bug' : 'feature';
@@ -46,12 +45,11 @@ export const specTool = defineTool({
                 url: z.string().optional().describe('Tracker url for the requirement.'),
             }),
             handler: async (input, ctx) => withUnit(ctx, input.id, (unit) => {
+                requireClaim(ctx, unit);
                 const existing = readRequirement(unit.dir);
                 const req = { title: input.title, url: input.url ?? existing?.url ?? null, body: input.body, criteria: existing?.criteria ?? [] };
-                fs.writeFileSync(requirementPath(unit.dir), renderRequirement(req));
                 const kind = input.kind ?? inferKind(input.title, input.body);
-                writeState(unit.dir, { ...unit.state, kind }, ctx.now);
-                appendHistory(unit.dir, `requirement recorded: ${input.title} (kind ${kind})`, ctx.now);
+                withDocs(unit.dir, { 'requirement.md': renderRequirement(req) }, () => record(ctx, unit, [{ type: 'field.set', data: { field: 'kind', value: kind } }, note(`requirement recorded: ${input.title} (kind ${kind})`)]));
                 return result(`Recorded requirement "${input.title}" for ${unit.id} as ${kind}.`, envelope(true, `requirement recorded (${kind})`, { id: unit.id, kind, title: input.title, url: req.url, criteria: req.criteria }));
             }),
         }),
@@ -63,10 +61,9 @@ export const specTool = defineTool({
                 ref: z.string().optional().describe('Source reference (ticket key, url, path).'),
             }),
             handler: async (input, ctx) => withUnit(ctx, input.id, (unit) => {
-                fs.writeFileSync(path.join(unit.dir, 'source.md'), input.text);
+                requireClaim(ctx, unit);
                 const source = { ...unit.state.source, pinned: true, ref: input.ref ?? unit.state.source.ref };
-                writeState(unit.dir, { ...unit.state, source }, ctx.now);
-                appendHistory(unit.dir, `source pinned (${input.text.length} chars)`, ctx.now);
+                withDocs(unit.dir, { 'source.md': input.text }, () => record(ctx, unit, [{ type: 'field.set', data: { field: 'source', value: source } }, note(`source pinned (${input.text.length} chars)`)]));
                 return result(`Pinned ${input.text.length} chars of source for ${unit.id}.`, envelope(true, 'source pinned', { id: unit.id, source, chars: input.text.length }));
             }),
         }),
@@ -77,11 +74,13 @@ export const specTool = defineTool({
                 set: z.array(z.string().min(1)).optional().describe('Replace the criteria with these texts, numbered in order.'),
             }),
             handler: async (input, ctx) => withUnit(ctx, input.id, (unit) => {
+                if (input.set)
+                    requireClaim(ctx, unit);
                 let req = readRequirement(unit.dir) ?? { title: `Requirement for ${unit.id}`, url: null, body: '', criteria: [] };
                 if (input.set) {
                     req = { ...req, criteria: numberCriteria(input.set) };
-                    fs.writeFileSync(requirementPath(unit.dir), renderRequirement(req));
-                    appendHistory(unit.dir, `acceptance criteria set (${req.criteria.length})`, ctx.now);
+                    const count = req.criteria.length;
+                    withDocs(unit.dir, { 'requirement.md': renderRequirement(req) }, () => record(ctx, unit, [note(`acceptance criteria set (${count})`)], { needsClaim: true }));
                 }
                 const summary = input.set ? `${req.criteria.length} criteria set` : `${req.criteria.length} criteria`;
                 return result(criteriaText(req), envelope(true, summary, { id: unit.id, criteria: req.criteria }));
@@ -99,9 +98,9 @@ export const specTool = defineTool({
                 })).describe('Related items; replaces the current list.'),
             }),
             handler: async (input, ctx) => withUnit(ctx, input.id, (unit) => {
+                requireClaim(ctx, unit);
                 const items = input.items.map((it) => ({ kind: it.kind, ref: it.ref, title: it.title ?? null, note: it.note ?? null }));
-                fs.writeFileSync(path.join(unit.dir, 'related.md'), renderRelated(items));
-                appendHistory(unit.dir, `related items recorded (${items.length})`, ctx.now);
+                withDocs(unit.dir, { 'related.md': renderRelated(items) }, () => record(ctx, unit, [note(`related items recorded (${items.length})`)], { needsClaim: true }));
                 return result(renderRelated(items).trimEnd(), envelope(true, `${items.length} related item(s) recorded`, { id: unit.id, related: items }));
             }),
         }),

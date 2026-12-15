@@ -11,10 +11,11 @@ Follow @root/skills/_shared/standing-rules.md and @root/skills/_shared/style.md.
 
 ## First action
 
-Pull the follow-up comments into the unit's PR threads, then request the aftercare brief; it
-buckets them and drafts text at `drafts/aftercare.md`.
+Claim the unit (a finished one has no holder), pull the follow-up comments into its PR threads, then
+request the aftercare brief; it buckets them and drafts text at `drafts/aftercare.md`.
 
 ```harness
+unit claim { "id": "<id>" }
 pullreq threads { "id": "<id>", "threads": [] }
 unit brief { "id": "<id>", "stage": "aftercare" }
 ```
@@ -22,14 +23,16 @@ unit brief { "id": "<id>", "stage": "aftercare" }
 ## Procedure
 
 1. Re-check the heuristic buckets: a defect the change introduced is fix now; anything beyond the shipped criteria is a new ticket; questions are reply only.
-2. Fix now: start a follow-up unit from the PR and run it through the conductor; do not patch the shipped branch ad hoc.
+2. Fix now: start a follow-up unit from the PR with an explicit id (`<n>` is the follow-up's number) and run it through the conductor; do not patch the shipped branch ad hoc. Start it after step 5, so it doesn't ask about a second claim.
 3. New ticket: draft it by hand under `drafts/`, file it only after approval, and link it in the reply.
 4. Post replies only with the user's approval.
+5. Report, then release the unit if you claimed it for this flow. If you reported blocked with questions, keep the claim until the user has answered, then report again and release.
 
 ```harness
-unit start { "source": "pr", "ref": "<pr url>" }
 ledger add { "kind": "ask", "text": "<standing ask from a comment>", "id": "<id>" }
 unit report { "id": "<id>", "stage": "aftercare", "outcome": "done", "summary": "<buckets and actions>" }
+unit release { "id": "<id>" }
+unit start { "source": "pr", "ref": "<pr url>", "id": "<id>-fix-<n>" }
 ```
 
 ## Done when

@@ -2,28 +2,23 @@ import { z } from 'zod';
 import { envelope } from '../contracts/envelope.js';
 import '../gates/index.js';
 import { action, defineTool, fail, result, type ToolContext } from '../registry/tools.js';
-import { nextLedgerId, readLedger, writeLedger, type LedgerEntry } from '../store/ledger.js';
-import { namespaceFor } from '../store/units.js';
+import { addLedgerEntry, readLedger, readLedgerEntry, updateLedgerEntry, type LedgerEntry } from '../store/ledger.js';
+import { typedNamespace } from '../store/namespace.js';
+import { toolNamespace } from '../store/units.js';
 
 function repoOf(ctx: ToolContext, repo?: string): string {
-  return repo ?? namespaceFor(ctx.cwd);
+  return repo === undefined ? toolNamespace(ctx) : typedNamespace(repo, ctx.vault);
 }
 
 function line(e: LedgerEntry): string {
   return `- ${e.id} [${e.kind}, ${e.status}] ${e.text}${e.origin_unit ? ` (from ${e.origin_unit})` : ''}${e.last_checked_unit ? ` — last checked by ${e.last_checked_unit}` : ''}`;
 }
 
-/** Locate an entry across the current repo ledger (entries are keyed per repo). */
+/** Locate an entry in the current repo ledger (entries are keyed per repo). */
 function findEntry(ctx: ToolContext, entryId: string): { repo: string; entry: LedgerEntry } | null {
   const repo = repoOf(ctx);
-  const entry = readLedger(ctx.vault, repo).entries.find((e) => e.id === entryId);
+  const entry = readLedgerEntry(ctx.vault, repo, entryId);
   return entry ? { repo, entry } : null;
-}
-
-function save(ctx: ToolContext, repo: string, entry: LedgerEntry): void {
-  const ledger = readLedger(ctx.vault, repo);
-  ledger.entries = ledger.entries.map((e) => (e.id === entry.id ? entry : e));
-  writeLedger(ctx.vault, repo, ledger);
 }
 
 export const ledgerTool = defineTool({
@@ -40,10 +35,7 @@ export const ledgerTool = defineTool({
       }),
       handler: async (input, ctx) => {
         const repo = repoOf(ctx, input.repo);
-        const ledger = readLedger(ctx.vault, repo);
-        const entry: LedgerEntry = { id: nextLedgerId(ledger), repo, kind: input.kind, text: input.text, origin_unit: input.id ?? null, created_at: ctx.now().toISOString(), status: 'open' };
-        ledger.entries.push(entry);
-        writeLedger(ctx.vault, repo, ledger);
+        const entry = addLedgerEntry(ctx, repo, { repo, kind: input.kind, text: input.text, origin_unit: input.id ?? null, created_at: ctx.now().toISOString(), status: 'open' });
         return result(`Added ${entry.id} to the ${repo} ledger.`, envelope(true, `${entry.id} added`, { repo, entry }));
       },
     }),
@@ -60,26 +52,27 @@ export const ledgerTool = defineTool({
 
     recheck: action({
       describe: 'Mark an entry rechecked against a unit, with an optional note.',
-      schema: z.object({ entry: z.string().describe('Ledger entry id (L-n).'), id: z.string().describe('Unit that rechecked it.'), note: z.string().optional() }),
+      schema: z.object({ entry: z.string().describe('Ledger entry id (L-XXXXXX).'), id: z.string().describe('Unit that rechecked it.'), note: z.string().optional() }),
       handler: async (input, ctx) => {
         const found = findEntry(ctx, input.entry);
         if (!found) return fail(`ledger recheck: no entry ${input.entry} in ${repoOf(ctx)}`);
         if (found.entry.status === 'closed') return fail(`ledger recheck: ${input.entry} is closed`);
-        const notes = [...(found.entry.notes ?? []), ...(input.note ? [`${input.id}: ${input.note}`] : [])];
-        const entry: LedgerEntry = { ...found.entry, status: 'rechecked', last_checked_unit: input.id, notes };
-        save(ctx, found.repo, entry);
+        const entry = updateLedgerEntry(ctx, found.repo, found.entry.id, {
+          status: 'rechecked',
+          last_checked_unit: input.id,
+          ...(input.note ? { notes: [`${input.id}: ${input.note}`] } : {}),
+        });
         return result(`${entry.id} rechecked by ${input.id}.`, envelope(true, `${entry.id} rechecked`, { repo: found.repo, entry }));
       },
     }),
 
     close: action({
       describe: 'Close an entry with a reason; closed entries no longer need rechecking.',
-      schema: z.object({ entry: z.string().describe('Ledger entry id (L-n).'), reason: z.string().min(1) }),
+      schema: z.object({ entry: z.string().describe('Ledger entry id (L-XXXXXX).'), reason: z.string().min(1) }),
       handler: async (input, ctx) => {
         const found = findEntry(ctx, input.entry);
         if (!found) return fail(`ledger close: no entry ${input.entry} in ${repoOf(ctx)}`);
-        const entry: LedgerEntry = { ...found.entry, status: 'closed', closed_reason: input.reason };
-        save(ctx, found.repo, entry);
+        const entry = updateLedgerEntry(ctx, found.repo, found.entry.id, { status: 'closed', closed_reason: input.reason });
         return result(`${entry.id} closed: ${input.reason}.`, envelope(true, `${entry.id} closed`, { repo: found.repo, entry }));
       },
     }),

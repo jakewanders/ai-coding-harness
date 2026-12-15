@@ -4,9 +4,9 @@ import path from 'node:path';
 import type { ConfigError } from '../contracts/header.js';
 import { DEFAULTS } from './defaults.js';
 import type { HarnessConfig } from './schema.js';
-import { discoverKits, type Kit } from '../kits/discover.js';
+import { discoverKitsDetailed, type Discovery, type InvalidKit, type Kit } from '../kits/discover.js';
 import { validateLayer } from './validate.js';
-import { documentError, lineOfPath, parseYamlDocument, type LocatedDocument } from './yaml.js';
+import { documentError, parseYamlDocument } from './yaml.js';
 
 export type { ConfigError } from '../contracts/header.js';
 export type { HarnessConfig } from './schema.js';
@@ -27,6 +27,10 @@ export interface LoadedConfig {
   errors: ConfigError[];
   /** Kits discovered from the merged `kits` list (empty when none). */
   kits: Kit[];
+  /** Kits named in config but found on no search path. */
+  missingKits: string[];
+  /** Kits found whose kit.yaml or rules.yaml failed to load, each with its error. */
+  invalidKits: InvalidKit[];
   /** Deprecated keys upgraded in memory, one note each. */
   deprecations?: string[];
 }
@@ -134,14 +138,15 @@ export function loadConfig(opts: LoadOptions): LoadedConfig {
   const first = mergeLayers(DEFAULTS, explicit, user, repo);
   const names = first.config.kits ?? [];
   const home = env.HARNESS_HOME || os.homedir();
-  const discovery = names.length ? discoverKits(names, env, home, opts.pluginRoot ?? process.cwd()) : [];
-  const missing = names.filter((n) => !discovery.some((k) => k.name === n));
-  const kitLayers = [...discovery.map((k) => ({ fragment: k.fragment, file: path.join(k.dir, 'kit.yaml') })), ...explicit];
+  const { kits, invalid, missing }: Discovery = names.length
+    ? discoverKitsDetailed(names, env, home, opts.pluginRoot ?? process.cwd())
+    : { kits: [], invalid: [], missing: [] };
+  const kitLayers = [...kits.map((k) => ({ fragment: k.fragment, file: path.join(k.dir, 'kit.yaml') })), ...explicit];
   const merged = mergeLayers(DEFAULTS, kitLayers, user, repo);
-  const errors = [...merged.errors];
+  const errors = [...merged.errors, ...invalid.map((k) => k.error)];
   for (const name of missing) {
     errors.push({ file: repo.report.file ?? user.report.file ?? 'config', path: 'kits', line: null, message: `kit "${name}" not found on the kit search path (HARNESS_KIT_PATHS, ~/.harness/kits, plugin cache, ../ai-coding-harness-kits/kits)` });
   }
   const deprecations = merged.layers.flatMap((l) => l.deprecations ?? []);
-  return { config: merged.config, layers: merged.layers, errors, kits: discovery, ...(deprecations.length ? { deprecations } : {}) };
+  return { config: merged.config, layers: merged.layers, errors, kits, missingKits: missing, invalidKits: invalid, ...(deprecations.length ? { deprecations } : {}) };
 }

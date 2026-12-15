@@ -6,6 +6,7 @@ import type { BriefContext, BriefRenderer } from '../registry/stages.js';
 import { parseRequirement, type Requirement } from '../spec/requirement.js';
 import { readIndex, searchIndex } from '../store/index.js';
 import { openEntries, readLedger } from '../store/ledger.js';
+import { own } from '../store/own.js';
 
 export type StageSection = 'requirement' | 'plan' | 'review' | 'commands' | 'decisions' | 'ledger';
 
@@ -68,7 +69,7 @@ function reviewSection(ctx: BriefContext): string[] {
 
 function commandsSection(ctx: BriefContext): string[] {
   const repo = ctx.state?.repo ?? ctx.header.repo;
-  const configured = ctx.config.config.repos?.[repo]?.commands ?? {};
+  const configured = own(ctx.config.config.repos, repo)?.commands ?? {};
   const entries = Object.entries(configured).filter(([, v]) => typeof v === 'string' && v.trim());
   const lines = ['## Repo commands', ''];
   if (entries.length) {
@@ -88,7 +89,7 @@ function decisionsSection(ctx: BriefContext): string[] {
   const req = md === null ? null : parseRequirement(md);
   const query = [req?.title ?? '', ...(req?.criteria.map((c) => c.text) ?? [])].join(' ').trim();
   if (!query) return [...lines, 'Nothing to search yet (no requirement).'];
-  const hits = searchIndex(readIndex(ctx.vault), query, { repo: ctx.state?.repo ?? ctx.header.repo, limit: 3 }).filter((h) => h.id !== ctx.state?.id);
+  const hits = searchIndex(readIndex(ctx.vault, ctx.env), query, { repo: ctx.state?.repo ?? ctx.header.repo, limit: 3 }).filter((h) => h.id !== ctx.state?.id);
   if (!hits.length) return [...lines, 'No related digests found; `recall search` with other terms if you suspect prior work.'];
   for (const h of hits) {
     lines.push(`- ${h.id}: ${h.summary}`);
@@ -125,9 +126,12 @@ export function stageBrief(info: StageInfo, ctx: BriefContext, body: string[] = 
   lines.push('## Produces', '', ...info.outputs.map((o) => `- ${o}`), '');
   const calls = info.calls(id);
   if (calls.length) lines.push('## Calls', '', '```harness', ...calls, '```', '');
+  lines.push('## Next', '');
+  if (info.name === 'wrap_up') {
+    lines.push('Finish with `unit report` for wrap_up, outcome done. It releases the claim, so make it the last write; no stage follows.');
+    return lines.join('\n');
+  }
   lines.push(
-    '## Next',
-    '',
     `When this stage is complete, call \`unit advance\` with id \`${id}\`. If it refuses, follow the remedies it lists,`,
     `then call \`unit brief\` with id \`${id}\` for the next stage's brief.`,
   );

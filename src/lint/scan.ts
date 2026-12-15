@@ -8,7 +8,7 @@ export interface LintHit {
 }
 
 /** Directories whose contents are never part of the shipped vocabulary scan. */
-const SHIPPED_DIRS = ['src', 'skills', 'hooks', 'examples'];
+const SHIPPED_DIRS = ['src', 'skills', 'hooks', 'examples', 'board'];
 const SHIPPED_FILES = ['README.md'];
 const EXCLUDED_DIRS = new Set(['dist', 'node_modules', 'docs', 'test']);
 
@@ -45,7 +45,7 @@ function walk(dir: string, out: string[]): void {
 }
 
 /**
- * Every shipped file under `root`: src/, skills/, hooks/, examples/, plus
+ * Every shipped file under `root`: src/, skills/, hooks/, examples/, board/, plus
  * README.md. Excludes dist/, node_modules/, docs/, test/ at any depth.
  * Missing directories are ignored.
  */

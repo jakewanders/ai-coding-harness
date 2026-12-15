@@ -2,10 +2,10 @@ import { describe, expect, it } from 'vitest';
 import { cluster, jaccard, predictFiles } from '../../src/conductor/cluster.js';
 import { dispatch } from '../../src/registry/tools.js';
 import { stageEntry } from '../../src/registry/stages.js';
-import { readState } from '../../src/store/state.js';
-import { unitDirFor } from '../../src/store/units.js';
 import { unitTool } from '../../src/tools/unit.js';
+import { startAnother } from '../helpers/claims.js';
 import { makeCtx } from '../helpers/ctx.js';
+import { stateOf } from '../helpers/units.js';
 import { makeRepo } from '../helpers/git.js';
 
 describe('predictFiles', () => {
@@ -49,15 +49,16 @@ describe('cluster', () => {
 describe('unit link', () => {
   it('records batch siblings symmetrically', async () => {
     const ctx = makeCtx({ cwd: makeRepo({ 'README.md': 'x' }) });
-    for (const id of ['CV-1', 'CV-2', 'CV-3']) await dispatch(unitTool, { action: 'start', source: 'ticket', ref: id }, ctx);
+    await dispatch(unitTool, { action: 'start', source: 'ticket', ref: 'CV-1' }, ctx);
+    for (const id of ['CV-2', 'CV-3']) await startAnother(ctx, { source: 'ticket', ref: id });
     const r = await dispatch(unitTool, { action: 'link', id: 'CV-1', related: ['CV-2', 'CV-3'] }, ctx);
     expect(r.envelope.ok).toBe(true);
-    expect(readState(unitDirFor(ctx, 'CV-1')).siblings).toEqual(['CV-2', 'CV-3']);
-    expect(readState(unitDirFor(ctx, 'CV-2')).siblings).toEqual(['CV-1', 'CV-3']);
-    expect(readState(unitDirFor(ctx, 'CV-3')).siblings).toEqual(['CV-1', 'CV-2']);
+    expect(stateOf(ctx, 'CV-1').siblings).toEqual(['CV-2', 'CV-3']);
+    expect(stateOf(ctx, 'CV-2').siblings).toEqual(['CV-1', 'CV-3']);
+    expect(stateOf(ctx, 'CV-3').siblings).toEqual(['CV-1', 'CV-2']);
     const again = await dispatch(unitTool, { action: 'link', id: 'CV-2', related: ['CV-3'] }, ctx);
     expect(again.envelope.ok).toBe(true);
-    expect(readState(unitDirFor(ctx, 'CV-2')).siblings).toEqual(['CV-1', 'CV-3']);
+    expect(stateOf(ctx, 'CV-2').siblings).toEqual(['CV-1', 'CV-3']);
     const missing = await dispatch(unitTool, { action: 'link', id: 'CV-1', related: ['CV-9'] }, ctx);
     expect(missing.envelope.ok).toBe(false);
   });

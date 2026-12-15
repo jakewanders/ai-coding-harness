@@ -10,6 +10,14 @@ function isPlainObject(v: unknown): v is Raw {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
 
+/**
+ * Top-level keys that were removed rather than renamed. A layer carrying one
+ * is a config error with this pointer, not a silent upgrade.
+ */
+export const REMOVED_KEYS: Record<string, string> = {
+  store: '"store" was replaced by "team" (see README "Team setup")',
+};
+
 /** Stage ids renamed in the stage-vocabulary change. */
 export const LEGACY_STAGE_IDS: Record<string, string> = { scope: 'define', verify: 'walkthrough', publish: 'pr', close: 'wrap_up' };
 

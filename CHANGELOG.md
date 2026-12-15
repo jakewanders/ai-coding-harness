@@ -2,6 +2,65 @@
 
 ## Unreleased
 
+### Breaking: team store; new store layout, `store:` replaced by `team:`, no import of old vaults
+- State now lives in a git-backed **team store** (`~/.harness/team` by default, `team.path`)
+  as append-only JSON event files and write-once documents, replayed in git history order.
+  The old vault layout (`state.json` per unit, sequential `L-<n>` ledger ids) is not read
+  and not imported: start from a fresh store. Ledger ids are now `L-<6 random base32>`.
+- The `store:` config section is removed and is an error pointing at the README's "Team
+  setup". The user layer's `team:` section has `remote` (null: solo), `path`,
+  `poll_seconds` (30) and `stale_after_minutes` (120).
+- Full run logs, drafts and worktree paths stay on the machine (`~/.harness/local`); run
+  summaries are capped at 300 characters. Every event and document passes the
+  personal-data and credential scan before it is committed.
+- One `repos:` key or ticket `repo` that cannot be a repo namespace now rejects that whole
+  config layer. A key spelled differently from its namespace is read as the namespace, and
+  `system doctor` notes it.
+- Remote urls with a literal `%`, a query, credentials or an unusual scheme (anything but
+  https, http, ssh, git and the plain `host:path` form) fall back to a local namespace, so
+  those checkouts do not share units with teammates. In team mode a local namespace is
+  per person: `local/<hash of your email>/<dir>`.
+
+### Added: team collaboration
+- The network rule changes: the engine talks to the network only to sync the team store
+  with git (`git fetch`, `git pull`, `git push`, never a force-push); it never calls
+  trackers, code hosts or chat.
+- `harness` command line (`npm link` from a clone): `harness team init|join|status|sync`,
+  `harness board` and `harness demo`. Exit codes: 0 ok, 1 failure (not joined included),
+  2 usage error.
+- Claims: `unit claim`, `release`, `depend` and `check`. A claim goes stale after 120
+  minutes without its holder's activity. Start, claim, advance and depend check for
+  conflicts and refuse with `needs_confirmation` and an `acknowledge` token; repeating the
+  call with the token makes the `pre-unit` hook ask the user (never the holder; a token call
+  it cannot check asks too). Edits and `git commit` in a unit someone else holds ask too,
+  including a commit behind an env prefix, a wrapper such as `sudo` or `env`, a path to
+  git, or `&`. SessionStart gives a team summary; the stop line names
+  the holder and unsynced changes.
+- Writes commit locally and push in the background; claims push in the foreground and are
+  tentative while the remote cannot be reached. A claim queued behind a push already
+  running on this machine is reported as saved and syncing shortly, not as offline.
+- Foreground network calls, each git call capped at 10 s: `unit start` and `unit claim`
+  fetch (always) and then push the claim, so a hanging remote can stall them about 20 s;
+  `unit advance` fetches (at most once per 15 s) and pushes the claim when it takes it;
+  `unit check`, the SessionStart hook and `harness team status` fetch at most once per
+  15 s; any call on a tentative claim fetches first. The server's 30 s timer starts a
+  detached `team sync` that fetches and pushes pending commits, using the plugin's own
+  `dist/cli.js`.
+- Sync refuses incoming history that changes or deletes files, adds symlinks or git
+  attribute files, or rewrites history, and reports it until it is fixed upstream.
+- `harness board`: a read-only local page (127.0.0.1, port 4477) with Projects, project
+  board and People views. It fetches the team store but never pushes. `--json` prints one
+  snapshot, whose `syncedAt` is the last successful pull. With no store it serves an empty
+  board and says so. Ctrl+C, SIGTERM and a closing terminal (SIGHUP) stop it and the demo.
+- `harness demo`: a two-machine walkthrough in a temp folder that ends by serving the
+  board; `--no-open` serves it without opening the browser.
+- `system doctor` replaces its store section with a Team section: remote (credentials
+  hidden), identity, changes not synced yet, last fetch tried, write lock, any sync
+  refusal, and "not joined" when `team.remote` is set without a clone; either one makes the
+  report not healthy. Its proposed `repos:` key is the namespace the tools use, also in team
+  mode without an origin.
+- `team sync` on a machine with no team store fails (exit 1) and names the missing folder.
+
 ### Fixed: `pr_recorded` is now enforced
 - The `pr_recorded` gate was registered on `wrap_up`, the terminal stage, which is never left,
   so nothing enforced it and a unit could close with no recorded pull request. Gates on the

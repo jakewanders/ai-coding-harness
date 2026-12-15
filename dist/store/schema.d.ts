@@ -28,6 +28,7 @@ export declare const CommitRecordSchema: z.ZodObject<{
     message: z.ZodString;
     at: z.ZodString;
     cycle: z.ZodNumber;
+    files: z.ZodOptional<z.ZodArray<z.ZodString>>;
 }, z.core.$strip>;
 export declare const PrRecordSchema: z.ZodObject<{
     url: z.ZodString;
@@ -90,6 +91,7 @@ export declare const ReportSchema: z.ZodObject<{
     }>>;
     artifacts: z.ZodRecord<z.ZodString, z.ZodString>;
     at: z.ZodString;
+    late: z.ZodOptional<z.ZodBoolean>;
 }, z.core.$strip>;
 export declare const UnitStateSchema: z.ZodObject<{
     schema: z.ZodLiteral<2>;
@@ -148,6 +150,7 @@ export declare const UnitStateSchema: z.ZodObject<{
         message: z.ZodString;
         at: z.ZodString;
         cycle: z.ZodNumber;
+        files: z.ZodOptional<z.ZodArray<z.ZodString>>;
     }, z.core.$strip>>;
     runs: z.ZodArray<z.ZodObject<{
         id: z.ZodString;
@@ -188,7 +191,6 @@ export declare const UnitStateSchema: z.ZodObject<{
         idle_gaps_ms: z.ZodNumber;
     }, z.core.$strip>>;
     answers: z.ZodRecord<z.ZodString, z.ZodString>;
-    challenge_passed: z.ZodBoolean;
     created_at: z.ZodString;
     updated_at: z.ZodString;
     reports: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodArray<z.ZodObject<{
@@ -208,23 +210,35 @@ export declare const UnitStateSchema: z.ZodObject<{
         }>>;
         artifacts: z.ZodRecord<z.ZodString, z.ZodString>;
         at: z.ZodString;
+        late: z.ZodOptional<z.ZodBoolean>;
+        answered: z.ZodOptional<z.ZodArray<z.ZodString>>;
     }, z.core.$strip>>>>;
     reviews: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodEnum<{
         needs_attention: "needs_attention";
         not_ready: "not_ready";
         ship: "ship";
     }>>>;
-    bot: z.ZodOptional<z.ZodObject<{
-        round: z.ZodNumber;
-        status: z.ZodString;
-        threads: z.ZodArray<z.ZodObject<{
-            id: z.ZodString;
-            author: z.ZodString;
-            body: z.ZodString;
-            path: z.ZodOptional<z.ZodString>;
-            line: z.ZodOptional<z.ZodNumber>;
-            resolved: z.ZodBoolean;
-        }, z.core.$strip>>;
-    }, z.core.$strip>>;
     siblings: z.ZodOptional<z.ZodArray<z.ZodString>>;
+    claim: z.ZodOptional<z.ZodNullable<z.ZodObject<{
+        id: z.ZodOptional<z.ZodString>;
+        email: z.ZodString;
+        name: z.ZodString;
+        agent: z.ZodString;
+        at: z.ZodString;
+        acknowledged: z.ZodArray<z.ZodString>;
+        takeover_of: z.ZodNullable<z.ZodString>;
+    }, z.core.$strip>>>;
+    depends: z.ZodOptional<z.ZodArray<z.ZodString>>;
+    awaiting_answer: z.ZodOptional<z.ZodBoolean>;
+    last_activity: z.ZodOptional<z.ZodArray<z.ZodObject<{
+        email: z.ZodString;
+        agent: z.ZodString;
+        at: z.ZodString;
+    }, z.core.$strip>>>;
+    history: z.ZodOptional<z.ZodArray<z.ZodString>>;
+    docs: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodString>>;
+    created_by: z.ZodOptional<z.ZodObject<{
+        email: z.ZodString;
+        name: z.ZodString;
+    }, z.core.$strip>>;
 }, z.core.$strip>;

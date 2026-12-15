@@ -3,11 +3,11 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { dispatch } from '../../src/registry/tools.js';
 import { parseRequirement, renderRequirement } from '../../src/spec/requirement.js';
-import { readState } from '../../src/store/state.js';
-import { unitDirFor } from '../../src/store/units.js';
 import { specTool } from '../../src/tools/spec.js';
 import { unitTool } from '../../src/tools/unit.js';
+import { startAnother } from '../helpers/claims.js';
 import { makeCtx } from '../helpers/ctx.js';
+import { stateOf, unitDirFor } from '../helpers/units.js';
 import { makeRepo } from '../helpers/git.js';
 
 async function unitCtx(id = 'ABC-1') {
@@ -39,16 +39,16 @@ describe('spec record', () => {
     expect(md).toContain('# Login redirect is broken');
     expect(md).toContain('https://t.example.test/ABC-1');
     expect(md).toContain('Users loop forever.');
-    expect(readState(unitDirFor(ctx, 'ABC-1')).kind).toBe('bug');
+    expect(stateOf(ctx, 'ABC-1').kind).toBe('bug');
   });
 
   it('lets an explicit kind win and defaults to feature otherwise', async () => {
     const ctx = await unitCtx();
     await dispatch(specTool, { action: 'record', id: 'ABC-1', title: 'Crash on save', body: 'x', kind: 'chore' }, ctx);
-    expect(readState(unitDirFor(ctx, 'ABC-1')).kind).toBe('chore');
-    await dispatch(unitTool, { action: 'start', source: 'ticket', ref: 'ABC-2' }, ctx);
+    expect(stateOf(ctx, 'ABC-1').kind).toBe('chore');
+    await startAnother(ctx, { source: 'ticket', ref: 'ABC-2' });
     await dispatch(specTool, { action: 'record', id: 'ABC-2', title: 'Add export button', body: 'Nice to have.' }, ctx);
-    expect(readState(unitDirFor(ctx, 'ABC-2')).kind).toBe('feature');
+    expect(stateOf(ctx, 'ABC-2').kind).toBe('feature');
   });
 
   it('fails for an unknown unit', async () => {
@@ -58,14 +58,34 @@ describe('spec record', () => {
   });
 });
 
+describe('spec and the outgoing screen', () => {
+  it('returns a failed envelope naming the findings, records nothing, and restores the working copy', async () => {
+    const ctx = makeCtx({ cwd: makeRepo({ 'README.md': 'x' }) });
+    await dispatch(unitTool, { action: 'start', source: 'ticket', ref: 'SC-1' }, ctx);
+    await dispatch(specTool, { action: 'record', id: 'SC-1', title: 'Clean', body: 'Fine.' }, ctx);
+    const before = stateOf(ctx, 'SC-1');
+    const file = path.join(unitDirFor(ctx, 'SC-1'), 'requirement.md');
+    const clean = fs.readFileSync(file, 'utf8');
+    const r = await dispatch(specTool, { action: 'record', id: 'SC-1', title: 'Leaky', body: '-----BEGIN RSA PRIVATE KEY-----\nabc\n' }, ctx);
+    expect(r.envelope.ok).toBe(false);
+    expect(r.envelope.summary).toMatch(/refused to write to the team store/);
+    expect(r.envelope.summary).toMatch(/private key/);
+    expect((r.envelope.data as { screen: string[] }).screen.length).toBeGreaterThan(0);
+    expect(fs.readFileSync(file, 'utf8')).toBe(clean);
+    expect(stateOf(ctx, 'SC-1').history).toEqual(before.history);
+    const next = await dispatch(specTool, { action: 'criteria', id: 'SC-1', set: ['works'] }, ctx);
+    expect(next.envelope.ok).toBe(true);
+  });
+});
+
 describe('spec pin', () => {
   it('writes source.md and marks the source pinned', async () => {
     const ctx = await unitCtx();
-    expect(readState(unitDirFor(ctx, 'ABC-1')).source.pinned).toBe(false);
+    expect(stateOf(ctx, 'ABC-1').source.pinned).toBe(false);
     const r = await dispatch(specTool, { action: 'pin', id: 'ABC-1', text: 'verbatim ticket text', ref: 'ABC-1' }, ctx);
     expect(r.envelope.ok).toBe(true);
     expect(fs.readFileSync(path.join(unitDirFor(ctx, 'ABC-1'), 'source.md'), 'utf8')).toBe('verbatim ticket text');
-    expect(readState(unitDirFor(ctx, 'ABC-1')).source).toEqual({ kind: 'ticket', ref: 'ABC-1', pinned: true });
+    expect(stateOf(ctx, 'ABC-1').source).toEqual({ kind: 'ticket', ref: 'ABC-1', pinned: true });
   });
 });
 

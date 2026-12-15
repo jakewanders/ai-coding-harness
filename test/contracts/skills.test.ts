@@ -85,15 +85,36 @@ describe('skills', () => {
     }
   });
 
-  it('standing-rules holds the four blueprint rules plus the role rule', () => {
+  it('standing-rules holds the four blueprint rules plus the role and confirmation rules', () => {
     const text = fs.readFileSync(path.join(sharedDir, 'standing-rules.md'), 'utf8');
     const rules = text.split('\n').filter((l) => /^\d+\.\s/.test(l));
-    expect(rules).toHaveLength(5);
+    expect(rules).toHaveLength(6);
+    expect(text).toMatch(/needs_confirmation/);
+    expect(text).toMatch(/acknowledge/);
+    expect(text).toMatch(/only if the user says/i);
     expect(text).toMatch(/scope/i);
     expect(text).toMatch(/cross-check/i);
     expect(text).toMatch(/remote refs/i);
     expect(text).toMatch(/approval/i);
     expect(text).toMatch(/unwired/i);
+  });
+
+  it('confirmation speaks of actions, and etiquette lets a subagent return the warnings (R45)', () => {
+    const rules = fs.readFileSync(path.join(sharedDir, 'standing-rules.md'), 'utf8');
+    expect(rules).toMatch(/for an action without that parameter/);
+    const etiquette = fs.readFileSync(path.join(sharedDir, 'subagent-etiquette.md'), 'utf8');
+    expect(etiquette).toMatch(/needs_confirmation.*return.*warnings.*conductor/i);
+  });
+
+  it('define records blocking links, hands unfinished ones to the conductor and reports the warnings (P4, R43, R62)', () => {
+    const { text } = skills.find((x) => x.name === 'define')!;
+    expect(extractToolCalls(text)).toContainEqual({ tool: 'unit', action: 'depend' });
+    expect(text).toMatch(/blocking links/i);
+    expect(text).toMatch(/don't guess/i);
+    expect(text).toMatch(/warnings.*define report's summary/i);
+    expect(text).toMatch(/needs_confirmation[\s\S]*subagent-etiquette[\s\S]*return its warnings to the conductor/i);
+    expect(text).not.toMatch(/doesn't block or wait/i);
+    expect(text).not.toMatch(/unit depend[^\n]*repeat the call/i);
   });
 
   it('severity defines the four levels', () => {

@@ -3,7 +3,7 @@ import type { HarnessConfig } from './schema.js';
 /** Built-in defaults; the bottom configuration layer. */
 export const DEFAULTS: HarnessConfig = {
   schema: 1,
-  store: { path: '~/.harness/vault', remote: null },
+  team: { remote: null, path: '~/.harness/team', poll_seconds: 30, stale_after_minutes: 120 },
   roles: {
     tracker: { fetch: [], comment: [], transition_hint: [], create: [] },
     codehost: { open_pr: [], read_threads: [], comment: [], resolve_thread: [], attach: [] },

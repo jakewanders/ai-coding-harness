@@ -14,17 +14,6 @@ export function documentError(located, file) {
     const message = err.message.split('\n')[0] ?? err.message;
     return { file, path: '', line, message: `YAML syntax error: ${message}` };
 }
-/**
- * Parse YAML text. On success returns the plain value; on a syntax error
- * returns a ConfigError with the line filled from the parser's line counter.
- */
-export function parseYamlLocated(text, file) {
-    const located = parseYamlDocument(text);
-    const error = documentError(located, file);
-    if (error)
-        return { error };
-    return { value: located.doc.toJS() ?? {} };
-}
 function isMap(node) {
     return typeof node === 'object' && node !== null && 'items' in node && Array.isArray(node.items);
 }

@@ -33,8 +33,11 @@ team ritual.
 
 ## 2. The one load-bearing design decision
 
-**The engine never talks to the outside world.** It holds no API clients, no tokens for
-ticket systems or code hosts, and it never posts anything anywhere. Every interaction with
+**The engine talks to the network only to sync the team store with git; it never calls
+trackers, code hosts or chat.** Its only network traffic is `git fetch`, `git pull` and
+`git push` on the team store (never a force-push), and only when a team remote is
+configured. It holds no API clients, no tokens for ticket systems or code hosts, and it
+never posts anything anywhere. Every interaction with
 an external system — fetching a ticket, opening a PR, reading review threads, posting a
 comment — is performed by the *assistant* using whatever tools its own session already has
 (MCP tools, CLIs). The engine's role is threefold:
@@ -102,28 +105,50 @@ compatibility lines. Write that test on day one.
   *demote* gates, never invent stricter ones silently — and every demotion is named in the
   PR description so a fast run admits what it did not prove.
 
-## 4. Persistence: the record store
+## 4. Persistence: the event store
 
-All state lives in one local directory (git-initialized) whose location is configurable:
+All shared state lives in one git repository, the **team store**. Each machine keeps its
+own clone (location configurable); with no team remote the clone is local-only and sync
+reports itself skipped rather than pretending. There is one code path either way.
 
-- Per work unit: a state file (schema-versioned), the pinned source, the normalized
-  requirement context, related-PR context, the plan, per-cycle review reports, commit
-  records, run outputs (full logs on disk, compact summaries in state), drafted outbound
-  posts, and a running human-readable history log.
-- Cross-unit: a keyword index over story summaries (for "have we decided this before?"
+- **Append-only events.** Every change to a work unit or ledger entry is a new
+  schema-versioned JSON event file (`<repo namespace>/units/<id>/events/<event id>.json`,
+  `<repo namespace>/ledger/<entry id>/events/...`). Event ids are a UTC timestamp, a short
+  actor hash and random hex, so they are unique without coordination. Files are only ever
+  added, so concurrent writers never conflict.
+- **Write-once documents.** The pinned source, requirement, plan, per-cycle review reports
+  and digest are documents written beside the event that references them
+  (`units/<id>/docs/<name>/<event id>.md`). A new version is a new file; the latest by
+  event order wins.
+- **State is replayed.** A unit's state is rebuilt by replaying its events in git history
+  order, never by their timestamps, so a machine with a skewed clock cannot reorder a
+  race. Malformed or newer-schema event files are skipped and reported, not fatal. Replayed
+  state and the keyword index are a rebuildable local cache.
+- **Writing.** A machine-wide write lock (stale after 60 s) serializes the local commit of
+  each event; it is never held across network calls. A detached background process then
+  pushes, rebasing and retrying on rejection. Offline, commits stay local and show as
+  unsynced. Claims push in the foreground, because a claim is only real once others see it.
+- **Reading.** Decisions that need fresh data fetch first (throttled per machine); a
+  running session also fetches on a timer. Incoming history is validated before it is
+  applied: only new plain files at layout paths, no edits, deletions, symlinks or git
+  attribute files, and no rewritten history. A bad range is refused whole and reported.
+- **What never leaves the machine.** Full run logs, drafted outbound posts and checkout
+  paths stay in a local folder next to the clone. Run summaries in events are capped, and
+  every outgoing event and document passes the personal-data and credential scan first.
+- **Cross-unit.** A keyword index over story summaries (for "have we decided this before?"
   lookups), and a per-repository **carry-forward ledger** — standing asks and past
   landings that outlive any single ticket, so deferred work is re-verified on the next
   ticket instead of forgotten.
 
 Portability requirements, learned the hard way — build them in from the start:
 
-- Namespace unit directories by repository (mirroring how the ledger is keyed).
+- Namespace unit directories by repository (mirroring how the ledger is keyed), derived
+  from the remote url by an allowlist; anything unusual or credential-bearing falls back
+  to a local, per-person namespace.
 - Never persist machine-absolute paths: serialize home-relative, expand on read.
-- Schema-version the state file and migrate old shapes on read, transparently.
-- Support an optional git remote for the store so state follows the user across machines;
-  without one, sync operations report themselves skipped rather than pretending.
-- Keep the test suite hermetic: tests must stub the store path and never touch the real
-  one.
+- Schema-version every event and skip, rather than crash on, a shape you do not know.
+- Keep the test suite hermetic: tests must stub the store path, use local bare
+  repositories as remotes, and never touch the real store or the network.
 
 ## 5. The dynamic/static split for instructions
 

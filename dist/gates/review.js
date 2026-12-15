@@ -1,5 +1,3 @@
-import fs from 'node:fs';
-import path from 'node:path';
 import { defineGate, registerGate } from '../registry/gates.js';
 export const reviewVerdictShip = registerGate(defineGate({
     id: 'review_verdict_ship',
@@ -9,10 +7,10 @@ export const reviewVerdictShip = registerGate(defineGate({
     check: (ctx) => {
         let verdict = ctx.state.reviews?.[ctx.state.cycle];
         if (!verdict) {
-            const file = path.join(ctx.unitDir, 'reviews', `cycle-${ctx.state.cycle}.json`);
-            if (fs.existsSync(file)) {
+            const text = ctx.readDoc?.(`reviews/cycle-${ctx.state.cycle}.json`) ?? null;
+            if (text !== null) {
                 try {
-                    verdict = JSON.parse(fs.readFileSync(file, 'utf8')).verdict;
+                    verdict = JSON.parse(text).verdict;
                 }
                 catch { /* unreadable review file counts as missing */ }
             }

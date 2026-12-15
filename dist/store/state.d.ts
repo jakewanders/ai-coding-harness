@@ -1,10 +1,11 @@
 import type { EvidenceKind } from '../evidence/kinds.js';
 import { STATE_SCHEMA } from './schema.js';
 export { STATE_SCHEMA };
-export { appendHistory } from './history.js';
 export type StageName = 'define' | 'build' | 'review' | 'walkthrough' | 'pr' | 'wrap_up';
 export type UnitKind = 'feature' | 'bug' | 'chore' | 'unknown';
-export type SourceKind = 'ticket' | 'pr' | 'url' | 'file' | 'conversation' | 'text';
+/** Where a unit comes from; `unit start` takes exactly these. */
+export declare const SOURCE_KINDS: readonly ['ticket', 'pr', 'url', 'file', 'conversation', 'text'];
+export type SourceKind = (typeof SOURCE_KINDS)[number];
 export type ReviewVerdict = 'ship' | 'needs_attention' | 'not_ready';
 export interface RunRecord {
     id: string;
@@ -21,6 +22,7 @@ export interface CommitRecord {
     message: string;
     at: string;
     cycle: number;
+    files?: string[];
 }
 export interface Thread {
     id: string;
@@ -59,6 +61,10 @@ export interface Report {
     verdict?: ReviewVerdict;
     artifacts: Record<string, string>;
     at: string;
+    /** A build report that arrived after `vcs commit` moved the unit to review (R61). Kept, never routed on. */
+    late?: boolean;
+    /** Set by replay, never by an event: the questions answered after this report was recorded. */
+    answered?: string[];
 }
 export interface UnitState {
     schema: 2;
@@ -83,22 +89,36 @@ export interface UnitState {
     pr: PrRecord | null;
     timers: TimerRecord[];
     answers: Record<string, string>;
-    challenge_passed: boolean;
     created_at: string;
     updated_at: string;
     reports?: Record<string, Report[]>;
     reviews?: Record<number, ReviewVerdict>;
-    bot?: {
-        round: number;
-        status: string;
-        threads: Thread[];
-    };
     /** Batch siblings: other unit ids run in the same batch group. */
     siblings?: string[];
+    claim?: {
+        id?: string;
+        email: string;
+        name: string;
+        agent: string;
+        at: string;
+        acknowledged: string[];
+        takeover_of: string | null;
+    } | null;
+    depends?: string[];
+    /** True while the current stage's or a flow's latest report is blocked with questions not all answered. */
+    awaiting_answer?: boolean;
+    /** Latest event per (email, agent). */
+    last_activity?: {
+        email: string;
+        agent: string;
+        at: string;
+    }[];
+    history?: string[];
+    /** Doc name to its store-relative file. */
+    docs?: Record<string, string>;
+    created_by?: {
+        email: string;
+        name: string;
+    };
 }
-export declare const STATE_FILE = "state.json";
 export declare function createState(init: Pick<UnitState, 'id' | 'repo' | 'tracked' | 'source' | 'mode' | 'base_branch'>, now?: () => Date): UnitState;
-/** Read state.json, migrating an old schema in memory and writing it back. */
-export declare function readState(dir: string): UnitState;
-/** Validate and write state.json with home-relative paths and a fresh updated_at. */
-export declare function writeState(dir: string, s: UnitState, now?: () => Date): void;

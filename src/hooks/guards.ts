@@ -9,16 +9,24 @@ import { currentBranch, git, gitRoot } from '../git/exec.js';
 import { resolveMode, UnknownModeError } from '../modes.js';
 import { resolveGates, transitionAllowed, type ResolvedGate } from '../registry/gates.js';
 import { nextStageFor } from '../registry/stages.js';
+import { own } from '../store/own.js';
 import { vaultRoot } from '../store/paths.js';
 import type { StageName } from '../store/state.js';
+import type { SyncMode } from '../team/wiring.js';
+import { readSharedDoc } from '../store/workdir.js';
+import { shownFields } from '../text/safe.js';
 import type { HookPayload } from './adapter.js';
+import { KEY_ASSIGNMENT, KEY_WORDS, LONG_TOKEN, PEM } from './credentials.js';
 import { resolveUnitRecord, type ResolvedUnit } from './resolve-unit.js';
+import { preBashTeam, preEdit, preUnit, stopTeamParts } from './team.js';
 
 export interface GuardDeps {
   env: NodeJS.ProcessEnv;
   now: () => Date;
   vault?: string;
   config?: LoadedConfig;
+  /** How a heartbeat's commit syncs; `background` (a detached push) when absent. Tests use `off`. */
+  syncMode?: SyncMode;
 }
 
 export type GuardOutcome = 'block' | 'warn' | 'pass' | 'silent';
@@ -33,6 +41,8 @@ export interface PreBashResult {
   block: boolean;
   messages: string[];
   guards: GuardReport[];
+  /** Why to ask the person before the command runs (§7.5), or null. A block wins over it. */
+  ask: string | null;
 }
 
 export const OVERSIZE_BYTES = 5 * 1024 * 1024;
@@ -42,10 +52,6 @@ const GIT_PUSH = /\bgit\b[^|;&]*\bpush\b/;
 const PR_CREATE = /\b(pr|pull-request|pull_request|merge-request|mr)\s+create\b|\bpull-request\b|\bmerge-request\b/;
 const UNIT_ADVANCE = /\bunit\s+advance\b/;
 
-const PEM = /-----BEGIN [A-Z ]*PRIVATE KEY-----/;
-const KEY_ASSIGNMENT = /\b(api[_-]?key|secret|token|password|passwd|pwd|private[_-]?key|access[_-]?key)\b[^\n]{0,40}[=:]\s*['"`]?([A-Za-z0-9_\-/+=.]{20,})/i;
-const LONG_TOKEN = /\b(?:[A-Fa-f0-9]{40,}|[A-Za-z0-9+/]{40,}={0,2})\b/;
-const KEY_WORDS = /\b(key|secret|token|password|passwd|credential)\b/i;
 
 interface Ctx {
   payload: HookPayload;
@@ -78,7 +84,7 @@ function modeFor(ctx: Ctx) {
 
 async function gatesFor(ctx: Ctx, stage: StageName): Promise<ResolvedGate[]> {
   const unit = ctx.unit!;
-  return resolveGates(stage, { state: unit.state, config: ctx.config.config, unitDir: unit.dir, worktree: unit.state.worktree, cwd: ctx.payload.cwd, vault: ctx.vault }, modeFor(ctx));
+  return resolveGates(stage, { state: unit.state, config: ctx.config.config, unitDir: unit.dir, worktree: unit.state.worktree, cwd: ctx.payload.cwd, vault: ctx.vault, readDoc: (name) => readSharedDoc(ctx.vault, unit.state, name) }, modeFor(ctx));
 }
 
 function gateLines(gates: ResolvedGate[]): string[] {
@@ -161,7 +167,7 @@ const transitionPreview: Guard = async (ctx) => {
   const mode = modeFor(ctx);
   const stage = ctx.unit.state.stage;
   const gates = await gatesFor(ctx, stage);
-  const next = nextStageFor(stage, { skip: mode.skip_stages, browserUi: Boolean(ctx.config.config.repos?.[ctx.unit.state.repo]?.capabilities?.browser_ui) });
+  const next = nextStageFor(stage, { skip: mode.skip_stages, browserUi: Boolean(own(ctx.config.config.repos, ctx.unit.state.repo)?.capabilities?.browser_ui) });
   return { id: 'transition_preview', outcome: 'warn', message: [`${ctx.unit.id}: leaving ${stage}${next ? ` for ${next}` : ''} depends on:`, ...(gates.length ? gateLines(gates) : ['- no gates'])].join('\n') };
 };
 
@@ -170,8 +176,8 @@ const GUARDS: Guard[] = [noBypassFlags, protectedBranch, credentialScan, oversiz
 function buildCtx(payload: HookPayload, deps: GuardDeps): Ctx {
   const root = gitRoot(payload.cwd);
   const config = deps.config ?? loadConfig({ cwd: payload.cwd, env: deps.env });
-  const vault = deps.vault ?? vaultRoot(deps.env, config.config.store?.path);
-  const unit = root ? resolveUnitRecord(payload.cwd, vault) : null;
+  const vault = deps.vault ?? vaultRoot(deps.env, config.config.team?.path);
+  const unit = root ? resolveUnitRecord(payload.cwd, vault, deps.env, config) : null;
   return { payload, deps, command: payload.command ?? '', root, config, vault, unit, staged: null };
 }
 
@@ -187,13 +193,26 @@ export async function runPreBash(payload: HookPayload, deps: GuardDeps): Promise
     }
   }
   const messages = guards.filter((g) => g.message && (g.outcome === 'block' || g.outcome === 'warn')).map((g) => `${g.id}: ${g.message}`);
-  return { block: guards.some((g) => g.outcome === 'block'), messages, guards };
+  const ask = preBashTeam(payload, deps, { config: ctx.config, vault: ctx.vault, unit: ctx.unit });
+  return { block: guards.some((g) => g.outcome === 'block'), messages, guards, ask };
 }
 
-/** Stop hook: the one-line status of the unit implied by the branch, or nothing. */
+/** Edit, Write and MultiEdit (§7.5): ask when the edited file's unit is held by someone else now; heartbeat. */
+export async function runPreEdit(payload: HookPayload, deps: GuardDeps): Promise<{ ask: string | null }> {
+  return { ask: preEdit(payload, deps) };
+}
+
+/** The harness unit tool (§7.5, R65): ask on a start, claim, advance or depend call carrying a token; heartbeat. */
+export async function runPreUnit(payload: HookPayload, deps: GuardDeps): Promise<{ ask: string | null }> {
+  return { ask: preUnit(payload, deps) };
+}
+
+/** Stop hook: the one-line status of the unit implied by the branch, with its holder and unsynced events, or nothing. */
 export async function runStop(payload: HookPayload, deps: GuardDeps): Promise<{ message: string }> {
   const ctx = buildCtx(payload, deps);
   if (!ctx.unit) return { message: '' };
   const s = ctx.unit.state;
-  return { message: `${s.id} · ${s.stage} · cycle ${s.cycle} · ${s.mode} · ${s.branch ?? 'no branch'}` };
+  const team = stopTeamParts(payload.cwd, payload, ctx.unit, { vault: ctx.vault, config: ctx.config }, deps);
+  const { mode, branch } = shownFields(s); // teammate-set: cleaned and capped
+  return { message: [s.id, s.stage, `cycle ${s.cycle}`, mode, branch ?? 'no branch', ...team].join(' · ') };
 }

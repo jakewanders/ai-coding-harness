@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { defaultBranch, gitRoot, remoteUrl } from '../git/exec.js';
-import { repoNamespace } from '../store/paths.js';
+import { defaultBranch, gitRoot, mainCheckoutRoot, remoteUrl } from '../git/exec.js';
+import { localDirSegment, repoNamespace } from '../store/paths.js';
 
 export interface Guess {
   field: string;
@@ -176,7 +176,8 @@ function readMakefile(root: string, g: Guesses): void {
  */
 export function inferProfile(cwd: string): InferredProfile {
   const root = gitRoot(cwd) ?? path.resolve(cwd);
-  const namespace = repoNamespace(gitRoot(cwd) ? remoteUrl(root) : null, path.basename(root));
+  // Same derivation as namespaceFor: a linked worktree takes its folder name from the main checkout.
+  const namespace = repoNamespace(gitRoot(cwd) ? remoteUrl(root) : null, localDirSegment(path.basename(mainCheckoutRoot(cwd) ?? root)));
   const g = new Guesses();
 
   if (gitRoot(cwd)) {

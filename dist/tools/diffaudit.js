@@ -7,8 +7,7 @@ import '../gates/index.js';
 import { baseRefFor, diffAgainst, fetchOrigin } from '../git/diff.js';
 import { gitRoot } from '../git/exec.js';
 import { action, defineTool, fail, result } from '../registry/tools.js';
-import { appendHistory, writeState } from '../store/state.js';
-import { loadUnit } from '../store/units.js';
+import { loadUnit, note, record as recordEvents, requireClaim } from '../store/units.js';
 function withUnit(ctx, id, fn) {
     const unit = loadUnit(ctx, id);
     if (!unit)
@@ -38,6 +37,7 @@ export const diffauditTool = defineTool({
             describe: 'Run every rule over the diff (default: worktree vs remote base) and record the diffaudit review column.',
             schema: z.object({ id: z.string().describe('Unit id.'), diff: z.string().optional().describe('Unified diff; defaults to the worktree against the remote base.') }),
             handler: async (input, ctx) => withUnit(ctx, input.id, (unit, worktree) => {
+                requireClaim(ctx, unit);
                 const diff = diffFor(input.diff, unit, worktree);
                 if ('error' in diff)
                     return fail(`diffaudit run: ${diff.error}`);
@@ -45,8 +45,7 @@ export const diffauditTool = defineTool({
                 const findings = runRules(rules, diff);
                 const column = { column: 'diffaudit', findings: findings.map((f) => ({ severity: f.severity, text: f.text, path: f.path, line: f.line })) };
                 const record = { kind: 'review_column', cycle: unit.state.cycle, recorded_at: ctx.now().toISOString(), payload: column };
-                writeState(unit.dir, { ...unit.state, evidence: [...unit.state.evidence, record] }, ctx.now);
-                appendHistory(unit.dir, `diffaudit: ${findings.length} finding(s) from ${rules.length} rule(s)`, ctx.now);
+                recordEvents(ctx, unit, [{ type: 'evidence.recorded', data: { record } }, note(`diffaudit: ${findings.length} finding(s) from ${rules.length} rule(s)`)]);
                 const serious = findings.filter((f) => f.severity === 'blocker' || f.severity === 'major').length;
                 const text = findings.length ? findings.map((f) => `- [${f.severity}] ${f.path}:${f.line} ${f.text}`).join('\n') : `No findings from ${rules.length} rule(s).`;
                 return result(text, envelope(serious === 0, `${findings.length} finding(s), ${serious} serious`, { id: unit.id, rules: rules.length, findings }));

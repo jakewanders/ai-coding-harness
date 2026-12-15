@@ -1,5 +1,8 @@
+import { createHash } from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
+import { slugify } from './ids.js';
+import { namespaceSegments, parseRemote } from './remote.js';
 /** Home directory used for `~` handling: HARNESS_HOME wins, then the OS home. */
 export function defaultHome(env = process.env) {
     return env.HARNESS_HOME || os.homedir();
@@ -22,21 +25,33 @@ export function expandHome(p, home = defaultHome()) {
     return p;
 }
 /**
- * Vault location: env HARNESS_VAULT, then the configured store path, then
- * `~/.harness/vault` under HARNESS_HOME (or the OS home).
+ * Team store location: env HARNESS_VAULT, then the configured `team.path`,
+ * then `~/.harness/team` under HARNESS_HOME (or the OS home).
  */
-export function vaultRoot(env = process.env, storePath) {
+export function vaultRoot(env = process.env, teamPath) {
     if (env.HARNESS_VAULT)
         return env.HARNESS_VAULT;
     const home = defaultHome(env);
-    if (storePath)
-        return expandHome(storePath, home);
-    return path.join(home, '.harness', 'vault');
+    if (teamPath)
+        return expandHome(teamPath, home);
+    return path.join(home, '.harness', 'team');
+}
+/**
+ * The `<dir>` segment of a `local/...` namespace (R21): the folder name when it
+ * is already a slug, else its slug (or `repo` when nothing survives) plus the
+ * first 6 hex of sha256 over the raw name, so lossy slugs never collide
+ * (`My Repo` -> `my-repo-<hash>`, `日本` -> `repo-<hash>`).
+ */
+export function localDirSegment(folder) {
+    const slug = slugify(folder);
+    if (slug === folder)
+        return slug;
+    return `${slug || 'repo'}-${createHash('sha256').update(folder, 'utf8').digest('hex').slice(0, 6)}`;
 }
 /**
  * `<host>/<owner>/<name>` from an origin remote url (ssh scp-style, ssh://,
  * https://, with or without `.git`), or `local/<dirName>` when there is no
- * remote or it cannot be parsed.
+ * remote or it cannot be parsed safely. Every segment is store-safe, see remote.ts (R50, R54).
  */
 export function repoNamespace(remoteUrl, dirName) {
     const fallback = `local/${dirName}`;
@@ -45,31 +60,77 @@ export function repoNamespace(remoteUrl, dirName) {
     const url = remoteUrl.trim();
     if (!url)
         return fallback;
-    let host;
-    let repoPath;
-    const scp = /^(?:[\w.-]+@)?([\w.-]+):(?!\/\/)(.+)$/.exec(url);
-    if (scp) {
-        host = scp[1];
-        repoPath = scp[2];
-    }
-    else {
-        const full = /^[a-z][a-z0-9+.-]*:\/\/(?:[^@/]+@)?([\w.-]+)(?::\d+)?\/(.+)$/i.exec(url);
-        if (full) {
-            host = full[1];
-            repoPath = full[2];
-        }
-    }
-    if (!host || !repoPath)
+    const remote = parseRemote(url);
+    if (!remote)
         return fallback;
-    const segments = repoPath
-        .replace(/\.git\/?$/, '')
+    const segments = remote.repoPath
+        .replace(/\.git\/?$/i, '')
         .split('/')
         .filter((s) => s.length > 0);
     if (segments.length < 2)
         return fallback;
-    return [host.toLowerCase(), ...segments].join('/');
+    return fromSegments(remote.host, segments);
 }
-/** Directory holding a unit's records inside the vault. */
-export function unitDir(vault, ns, id) {
-    return path.join(vault, ns, 'units', id);
+/** Lower case (R51) over the store-safe segments of a host and its repo path (R50). */
+function fromSegments(host, segments) {
+    return namespaceSegments(host.toLowerCase(), segments).join('/').toLowerCase();
+}
+/**
+ * One namespace segment as the store takes it (R57): ASCII letters, digits, `.`, `_` and `-`, not starting with a
+ * dot; or an ssh home, `~` and 8 lowercase hex (R72).
+ */
+const NAMESPACE_SEGMENT = /^(?:(?!\.)[A-Za-z0-9._-]+|~[0-9a-f]{8})$/;
+/**
+ * A repo namespace usable as a store path: `/`-separated segments that each
+ * match NAMESPACE_SEGMENT, so none is empty, `.`, `..` or `.git` in any case.
+ * Checked at the store boundary before anything is created.
+ */
+export function isSafeNamespace(ns) {
+    return typeof ns === 'string' && ns.length > 0 && ns.length <= 1000 && ns.split('/').every((seg) => NAMESPACE_SEGMENT.test(seg));
+}
+/** What a namespace is, for a refusal. */
+export const NAMESPACE_RULE = 'a namespace is a host or `local` followed by at least one path segment, like `example.com/acme/web`, with no empty, `.`, `..` or `.git` segment';
+/**
+ * The one spelling of a typed namespace (R51, R55): the segment rules of a
+ * namespace derived from a remote, then lower case, so a `repos:` key, a
+ * ticket rule's repo or a `repo` input written like the url
+ * (`dev.azure.com/org/project/_git/repo`, `example.test/My Project/web`) names
+ * the same repo as its clones. Idempotent: a derived or `local/...` namespace
+ * is returned unchanged. Null when the value cannot be one: fewer than two
+ * segments, an empty segment, or a segment that is or decodes to `.`, `..` or
+ * `.git` in any case (R57). The accepted cost: on a case-sensitive host, two
+ * repos whose paths differ only in case share a namespace.
+ */
+export function canonicalNamespace(ns) {
+    const parts = ns.replace(/\/+$/, '').split('/');
+    if (parts.length < 2 || parts.some((p) => p === '' || hostile(p)))
+        return null;
+    const out = fromSegments(parts[0], parts.slice(1));
+    return isSafeNamespace(out) ? out : null;
+}
+/** A typed segment that names the store's own git data or a relative step, also once decoded. */
+function hostile(segment) {
+    let decoded = segment;
+    try {
+        decoded = decodeURIComponent(segment);
+    }
+    catch {
+        // kept as typed
+    }
+    return [segment, decoded].some((s) => s.split(/[/\\]/).some((p) => p === '.' || p === '..' || p.toLowerCase() === '.git'));
+}
+/** Local (never shared) data root: HARNESS_LOCAL, else `<home>/.harness/local`. */
+export function localRoot(env = process.env) {
+    if (env.HARNESS_LOCAL)
+        return env.HARNESS_LOCAL;
+    return path.join(defaultHome(env), '.harness', 'local');
+}
+/**
+ * Local cache root (never committed): HARNESS_CACHE, else a sibling of the
+ * local root, which is `<home>/.harness/cache` by default.
+ */
+export function cacheRoot(env = process.env) {
+    if (env.HARNESS_CACHE)
+        return env.HARNESS_CACHE;
+    return path.join(path.dirname(localRoot(env)), 'cache');
 }

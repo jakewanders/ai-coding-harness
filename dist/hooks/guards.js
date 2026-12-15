@@ -9,17 +9,18 @@ import { currentBranch, git, gitRoot } from '../git/exec.js';
 import { resolveMode, UnknownModeError } from '../modes.js';
 import { resolveGates, transitionAllowed } from '../registry/gates.js';
 import { nextStageFor } from '../registry/stages.js';
+import { own } from '../store/own.js';
 import { vaultRoot } from '../store/paths.js';
+import { readSharedDoc } from '../store/workdir.js';
+import { shownFields } from '../text/safe.js';
+import { KEY_ASSIGNMENT, KEY_WORDS, LONG_TOKEN, PEM } from './credentials.js';
 import { resolveUnitRecord } from './resolve-unit.js';
+import { preBashTeam, preEdit, preUnit, stopTeamParts } from './team.js';
 export const OVERSIZE_BYTES = 5 * 1024 * 1024;
 const GIT_COMMIT = /\bgit\b[^|;&]*\bcommit\b/;
 const GIT_PUSH = /\bgit\b[^|;&]*\bpush\b/;
 const PR_CREATE = /\b(pr|pull-request|pull_request|merge-request|mr)\s+create\b|\bpull-request\b|\bmerge-request\b/;
 const UNIT_ADVANCE = /\bunit\s+advance\b/;
-const PEM = /-----BEGIN [A-Z ]*PRIVATE KEY-----/;
-const KEY_ASSIGNMENT = /\b(api[_-]?key|secret|token|password|passwd|pwd|private[_-]?key|access[_-]?key)\b[^\n]{0,40}[=:]\s*['"`]?([A-Za-z0-9_\-/+=.]{20,})/i;
-const LONG_TOKEN = /\b(?:[A-Fa-f0-9]{40,}|[A-Za-z0-9+/]{40,}={0,2})\b/;
-const KEY_WORDS = /\b(key|secret|token|password|passwd|credential)\b/i;
 function stagedDiff(ctx) {
     if (ctx.staged === null) {
         const r = ctx.root ? git(['diff', '--cached', '--unified=0'], ctx.root) : { ok: false, stdout: '' };
@@ -40,7 +41,7 @@ function modeFor(ctx) {
 }
 async function gatesFor(ctx, stage) {
     const unit = ctx.unit;
-    return resolveGates(stage, { state: unit.state, config: ctx.config.config, unitDir: unit.dir, worktree: unit.state.worktree, cwd: ctx.payload.cwd, vault: ctx.vault }, modeFor(ctx));
+    return resolveGates(stage, { state: unit.state, config: ctx.config.config, unitDir: unit.dir, worktree: unit.state.worktree, cwd: ctx.payload.cwd, vault: ctx.vault, readDoc: (name) => readSharedDoc(ctx.vault, unit.state, name) }, modeFor(ctx));
 }
 function gateLines(gates) {
     return gates.map((g) => `- ${g.id} [${g.severity}] ${g.status}${g.remedy ? ` — ${g.remedy}` : ''}`);
@@ -134,15 +135,15 @@ const transitionPreview = async (ctx) => {
     const mode = modeFor(ctx);
     const stage = ctx.unit.state.stage;
     const gates = await gatesFor(ctx, stage);
-    const next = nextStageFor(stage, { skip: mode.skip_stages, browserUi: Boolean(ctx.config.config.repos?.[ctx.unit.state.repo]?.capabilities?.browser_ui) });
+    const next = nextStageFor(stage, { skip: mode.skip_stages, browserUi: Boolean(own(ctx.config.config.repos, ctx.unit.state.repo)?.capabilities?.browser_ui) });
     return { id: 'transition_preview', outcome: 'warn', message: [`${ctx.unit.id}: leaving ${stage}${next ? ` for ${next}` : ''} depends on:`, ...(gates.length ? gateLines(gates) : ['- no gates'])].join('\n') };
 };
 const GUARDS = [noBypassFlags, protectedBranch, credentialScan, oversizeFile, piiSinkWarn, commitGate, prGate, transitionPreview];
 function buildCtx(payload, deps) {
     const root = gitRoot(payload.cwd);
     const config = deps.config ?? loadConfig({ cwd: payload.cwd, env: deps.env });
-    const vault = deps.vault ?? vaultRoot(deps.env, config.config.store?.path);
-    const unit = root ? resolveUnitRecord(payload.cwd, vault) : null;
+    const vault = deps.vault ?? vaultRoot(deps.env, config.config.team?.path);
+    const unit = root ? resolveUnitRecord(payload.cwd, vault, deps.env, config) : null;
     return { payload, deps, command: payload.command ?? '', root, config, vault, unit, staged: null };
 }
 /** Run every pre-bash guard in order; any block wins, warnings are collected. */
@@ -158,13 +159,24 @@ export async function runPreBash(payload, deps) {
         }
     }
     const messages = guards.filter((g) => g.message && (g.outcome === 'block' || g.outcome === 'warn')).map((g) => `${g.id}: ${g.message}`);
-    return { block: guards.some((g) => g.outcome === 'block'), messages, guards };
+    const ask = preBashTeam(payload, deps, { config: ctx.config, vault: ctx.vault, unit: ctx.unit });
+    return { block: guards.some((g) => g.outcome === 'block'), messages, guards, ask };
 }
-/** Stop hook: the one-line status of the unit implied by the branch, or nothing. */
+/** Edit, Write and MultiEdit (§7.5): ask when the edited file's unit is held by someone else now; heartbeat. */
+export async function runPreEdit(payload, deps) {
+    return { ask: preEdit(payload, deps) };
+}
+/** The harness unit tool (§7.5, R65): ask on a start, claim, advance or depend call carrying a token; heartbeat. */
+export async function runPreUnit(payload, deps) {
+    return { ask: preUnit(payload, deps) };
+}
+/** Stop hook: the one-line status of the unit implied by the branch, with its holder and unsynced events, or nothing. */
 export async function runStop(payload, deps) {
     const ctx = buildCtx(payload, deps);
     if (!ctx.unit)
         return { message: '' };
     const s = ctx.unit.state;
-    return { message: `${s.id} · ${s.stage} · cycle ${s.cycle} · ${s.mode} · ${s.branch ?? 'no branch'}` };
+    const team = stopTeamParts(payload.cwd, payload, ctx.unit, { vault: ctx.vault, config: ctx.config }, deps);
+    const { mode, branch } = shownFields(s); // teammate-set: cleaned and capped
+    return { message: [s.id, s.stage, `cycle ${s.cycle}`, mode, branch ?? 'no branch', ...team].join(' · ') };
 }

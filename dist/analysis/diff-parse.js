@@ -59,7 +59,3 @@ export function parseDiff(unified) {
     }
     return files;
 }
-/** Added text of every file joined, for keyword analyses. */
-export function addedText(files) {
-    return files.flatMap((f) => f.added.map((l) => l.text)).join('\n');
-}

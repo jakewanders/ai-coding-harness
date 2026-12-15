@@ -25,7 +25,6 @@ export const FindingSeveritySchema = z.enum(SEVERITIES_FINDING);
 
 export const PII_SINKS = ['log', 'storage', 'analytics', 'error_body', 'other'] as const;
 export const REVIEW_COLUMNS = ['criteria_forward', 'criteria_reverse', 'adversarial', 'diffaudit', 'ledger', 'browser'] as const;
-export type ReviewColumn = (typeof REVIEW_COLUMNS)[number];
 
 const nonEmpty = z.string().min(1);
 
@@ -135,7 +134,3 @@ export const EVIDENCE_KINDS: Record<EvidenceKind, EvidenceKindDef> = {
     remedy: 'record review_column with { column, findings: [{ severity, text, path?, line? }] }',
   },
 };
-
-export function isEvidenceKind(s: string): s is EvidenceKind {
-  return (EVIDENCE_KIND_NAMES as readonly string[]).includes(s);
-}

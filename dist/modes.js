@@ -1,4 +1,5 @@
 import { SEVERITY_RANK, allGates } from './registry/gates.js';
+import { own } from './store/own.js';
 export class UnknownModeError extends Error {
     mode;
     constructor(mode) {
@@ -33,7 +34,7 @@ function isBuiltIn(name) {
 export function resolveMode(name, config, seen = []) {
     if (seen.includes(name))
         throw new Error(`mode inheritance cycle: ${[...seen, name].join(' -> ')}`);
-    const custom = config.modes?.[name];
+    const custom = own(config.modes, name);
     const builtIn = isBuiltIn(name) ? BUILT_IN_MODES[name] : null;
     if (!custom && !builtIn)
         throw new UnknownModeError(name);

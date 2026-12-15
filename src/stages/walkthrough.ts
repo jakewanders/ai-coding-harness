@@ -5,6 +5,7 @@ import { credentialNames, selectEnvironment } from '../config/environments.js';
 import { inferProfile } from '../config/infer.js';
 import type { BriefContext, BriefRenderer } from '../registry/stages.js';
 import { parseRequirement } from '../spec/requirement.js';
+import { own } from '../store/own.js';
 import { stageBrief, type StageInfo } from './_shared.js';
 
 export const info: StageInfo = {
@@ -23,7 +24,7 @@ export const info: StageInfo = {
 
 function e2eCommand(ctx: BriefContext): string | null {
   const repo = ctx.state?.repo ?? ctx.header.repo;
-  const configured = ctx.config.config.repos?.[repo]?.commands?.e2e?.trim();
+  const configured = own(ctx.config.config.repos, repo)?.commands?.e2e?.trim();
   if (configured) return configured;
   const dir = ctx.state?.worktree ?? ctx.cwd ?? null;
   return dir ? inferProfile(dir).guesses.find((g) => g.field === 'commands.e2e')?.value ?? null : null;

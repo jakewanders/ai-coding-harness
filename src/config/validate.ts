@@ -1,6 +1,7 @@
 import type { z } from 'zod';
 import type { ConfigError } from '../contracts/header.js';
-import { upgradeLegacyConfig } from './legacy.js';
+import { NAMESPACE_RULE, canonicalNamespace } from '../store/paths.js';
+import { REMOVED_KEYS, upgradeLegacyConfig } from './legacy.js';
 import { HarnessConfigSchema, type HarnessConfig } from './schema.js';
 import { lineOfPath, type LocatedDocument } from './yaml.js';
 
@@ -50,6 +51,57 @@ export function validKeysAt(root: z.ZodTypeAny, segments: Array<string | number>
   return d.type === 'object' && d.shape ? Object.keys(d.shape) : undefined;
 }
 
+// ---- namespaces (R51, R55) ---------------------------------------------------
+
+type Canonical = { config: HarnessConfig; notes: string[] } | { error: ConfigError };
+
+/**
+ * One layer with every namespace it names canonicalized, so layers merge on one
+ * key. A key spelled other than its namespace (beyond letter case) is kept with
+ * a note naming what it is read as. An error when a key cannot be a namespace,
+ * or when two `repos:` keys name the same repo.
+ */
+function canonicalizeLayer(config: HarnessConfig, file: string, located: LocatedDocument | null): Canonical {
+  const out = { ...config };
+  const notes: string[] = [];
+  const error = (segments: Array<string | number>, message: string): Canonical => ({
+    error: { file, path: segments.join('.'), line: located ? lineOfPath(located, segments) : null, message },
+  });
+  const canonical = (typed: string, where: string): string | { bad: true } => {
+    const ns = canonicalNamespace(typed);
+    if (ns === null) return { bad: true };
+    if (ns !== typed.toLowerCase()) notes.push(`${where} "${typed}" is read as ${ns}`);
+    return ns;
+  };
+  if (config.repos) {
+    const typed = new Map<string, string>();
+    const repos: NonNullable<HarnessConfig['repos']> = {};
+    for (const [key, profile] of Object.entries(config.repos)) {
+      const ns = canonical(key, 'repos key');
+      if (typeof ns !== 'string') return error(['repos', key], `repos key "${key}" is not a repo namespace: ${NAMESPACE_RULE}`);
+      const first = typed.get(ns);
+      if (first !== undefined) return error(['repos', key], `repos keys "${first}" and "${key}" name the same repo (${ns}); keep one`);
+      typed.set(ns, key);
+      repos[ns] = profile;
+    }
+    out.repos = repos;
+  }
+  if (config.tickets) {
+    const tickets: NonNullable<HarnessConfig['tickets']> = [];
+    for (const [i, rule] of config.tickets.entries()) {
+      if (!rule.repo) {
+        tickets.push(rule);
+        continue;
+      }
+      const ns = canonical(rule.repo, `tickets[${i}].repo`);
+      if (typeof ns !== 'string') return error(['tickets', i, 'repo'], `"${rule.repo}" is not a repo namespace: ${NAMESPACE_RULE}`);
+      tickets.push({ ...rule, repo: ns });
+    }
+    out.tickets = tickets;
+  }
+  return { config: out, notes };
+}
+
 // ---- layer validation ---------------------------------------------------------
 
 function issueToError(issue: z.core.$ZodIssue, file: string, located: LocatedDocument | null): ConfigError {
@@ -73,7 +125,7 @@ function issueToError(issue: z.core.$ZodIssue, file: string, located: LocatedDoc
   };
 }
 
-/** Validate one layer's raw value. Returns the typed config or a single ConfigError. */
+/** Validate one layer's raw value. Returns the typed config, its namespaces canonical, or a single ConfigError. */
 export function validateLayer(raw: unknown, file: string, located: LocatedDocument | null): { config: HarnessConfig; deprecations?: string[] } | { error: ConfigError } {
   if (!isPlainObject(raw)) {
     return { error: { file, path: '', line: located ? lineOfPath(located, []) : null, message: 'config must be a mapping' } };
@@ -88,12 +140,27 @@ export function validateLayer(raw: unknown, file: string, located: LocatedDocume
       },
     };
   }
+  const removed = Object.keys(REMOVED_KEYS).find((key) => key in raw);
+  if (removed) {
+    return {
+      error: {
+        file,
+        path: removed,
+        line: located ? lineOfPath(located, [removed]) : null,
+        message: REMOVED_KEYS[removed]!,
+        valid_keys: validKeysAt(HarnessConfigSchema, []),
+      },
+    };
+  }
   const upgraded = upgradeLegacyConfig(raw);
   const result = HarnessConfigSchema.safeParse(upgraded.raw);
   if (!result.success) {
     const issue = result.error.issues[0]!;
     return { error: issueToError(issue, file, located) };
   }
-  return upgraded.notes.length ? { config: result.data, deprecations: upgraded.notes.map((n) => `${file}: ${n}`) } : { config: result.data };
+  const canonical = canonicalizeLayer(result.data, file, located);
+  if ('error' in canonical) return canonical;
+  const notes = [...upgraded.notes, ...canonical.notes];
+  return notes.length ? { config: canonical.config, deprecations: notes.map((n) => `${file}: ${n}`) } : { config: canonical.config };
 }
 

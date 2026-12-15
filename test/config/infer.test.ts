@@ -1,8 +1,10 @@
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { inferProfile, type Guess } from '../../src/config/infer.js';
-import { makeRepo } from '../helpers/git.js';
+import { namespaceFor } from '../../src/store/unit-store.js';
+import { makeRepo, runGit } from '../helpers/git.js';
 import { makeTmpDir } from '../helpers/tmp.js';
+import { localDirSegment } from '../../src/store/paths.js';
 
 function find(guesses: Guess[], field: string): Guess | undefined {
   return guesses.find((g) => g.field === field);
@@ -81,11 +83,19 @@ describe('inferProfile', () => {
     expect(find(make.guesses, 'commands.check')).toMatchObject({ value: 'make check' });
   });
 
+  it('gives a linked worktree the namespace of its main checkout', () => {
+    const main = makeRepo({ a: '1' });
+    const linked = path.join(makeTmpDir('infer-wt'), 'other-folder');
+    runGit(['worktree', 'add', '-q', '-b', 'wt', linked], main);
+    expect(inferProfile(linked).namespace).toBe(namespaceFor(main));
+    expect(inferProfile(linked).namespace).toBe(inferProfile(main).namespace);
+  });
+
   it('namespaces a repo without a remote under local/', () => {
     const repo = makeRepo({ 'a': '1' });
     const { namespace } = inferProfile(repo);
     expect(namespace.startsWith('local/')).toBe(true);
-    expect(namespace).toBe(`local/${path.basename(repo)}`);
+    expect(namespace).toBe(`local/${localDirSegment(path.basename(repo))}`);
   });
 
   it('derives the namespace from the remote when present', () => {
@@ -97,7 +107,7 @@ describe('inferProfile', () => {
     const dir = makeTmpDir('harness-empty');
     const result = inferProfile(dir);
     expect(result.guesses).toEqual([]);
-    expect(result.namespace).toBe(`local/${path.basename(dir)}`);
+    expect(result.namespace).toBe(`local/${localDirSegment(path.basename(dir))}`);
   });
 
   it('never guesses a field twice', () => {

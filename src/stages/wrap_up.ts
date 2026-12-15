@@ -11,6 +11,7 @@ export const info: StageInfo = {
     `digest write { "id": "${id}", "summary": "<one paragraph>", "decisions": ["<decision>"], "tags": ["<tag>"] }`,
     `digest wrapup { "id": "${id}" }`,
     `vcs cleanup { "id": "${id}" }`,
+    `unit report { "id": "${id}", "stage": "wrap_up", "outcome": "done", "summary": "<what shipped>" }`,
   ],
 };
 

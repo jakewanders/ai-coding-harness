@@ -44,8 +44,3 @@ export function parseDiff(unified: string): Hunkfile[] {
   }
   return files;
 }
-
-/** Added text of every file joined, for keyword analyses. */
-export function addedText(files: Hunkfile[]): string {
-  return files.flatMap((f) => f.added.map((l) => l.text)).join('\n');
-}

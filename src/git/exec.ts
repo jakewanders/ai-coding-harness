@@ -7,14 +7,17 @@ export interface GitResult {
   stderr: string;
 }
 
-/** Run git synchronously in `cwd`. Never throws; a missing binary reports ok: false. */
-export function git(args: string[], cwd: string): GitResult {
+/**
+ * Run git synchronously in `cwd`. Never throws; a missing binary reports ok: false.
+ * `env` is merged over `process.env`.
+ */
+export function git(args: string[], cwd: string, env?: NodeJS.ProcessEnv): GitResult {
   try {
     const r = spawnSync('git', args, {
       cwd,
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
-      env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' },
+      env: { ...process.env, ...env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' },
     });
     if (r.error) return { ok: false, stdout: '', stderr: r.error.message };
     return { ok: r.status === 0, stdout: (r.stdout ?? '').trim(), stderr: (r.stderr ?? '').trim() };
@@ -27,6 +30,20 @@ export function git(args: string[], cwd: string): GitResult {
 export function gitRoot(cwd: string): string | null {
   const r = git(['rev-parse', '--show-toplevel'], cwd);
   return r.ok && r.stdout ? path.resolve(r.stdout) : null;
+}
+
+/**
+ * Top-level directory of the main checkout. From a linked worktree this is the
+ * checkout that owns the repository, not the worktree folder; elsewhere it is
+ * gitRoot. Falls back to gitRoot when the common git dir is not a `.git` folder.
+ */
+export function mainCheckoutRoot(cwd: string): string | null {
+  const root = gitRoot(cwd);
+  if (!root) return null;
+  const c = git(['rev-parse', '--git-common-dir'], root);
+  if (!c.ok || !c.stdout) return root;
+  const common = path.resolve(root, c.stdout);
+  return path.basename(common) === '.git' ? path.dirname(common) : root;
 }
 
 /** The `origin` remote url, or null when there is no origin. */

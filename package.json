@@ -5,6 +5,9 @@
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
+  "bin": {
+    "harness": "dist/cli.js"
+  },
   "engines": {
     "node": ">=22"
   },
@@ -12,6 +15,7 @@
     "dist",
     "skills",
     "hooks",
+    "board",
     "examples",
     ".claude-plugin",
     ".mcp.json",
@@ -19,7 +23,8 @@
   ],
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json && npm run typecheck:test",
+    "typecheck:test": "tsc -p tsconfig.test.json",
     "test": "vitest run",
     "check:dist": "node dist/scripts/check-dist.js",
     "gen:tools": "npm run build && node dist/scripts/gen-tools.js"

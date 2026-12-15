@@ -9,9 +9,12 @@ export { ROLE_NAMES } from '../contracts/header.js';
 const str = z.string();
 const strList = z.array(z.string());
 export const SeverityValue = z.enum(['block', 'warn', 'off']);
-export const StoreSchema = z.object({
-    path: str.optional(),
+/** Team store: the shared git remote, where its clone lives, and the board's timing. */
+export const TeamSchema = z.object({
     remote: str.nullable().optional(),
+    path: str.optional(),
+    poll_seconds: z.number().int().positive().optional(),
+    stale_after_minutes: z.number().int().positive().optional(),
 }).strict();
 export const RolesSchema = z.object({
     tracker: z.object({ fetch: strList.optional(), comment: strList.optional(), transition_hint: strList.optional(), create: strList.optional() }).strict().optional(),
@@ -86,7 +89,7 @@ export const DiffauditRuleSchema = z.object({
 }).strict();
 export const HarnessConfigSchema = z.object({
     schema: z.literal(1).optional(),
-    store: StoreSchema.optional(),
+    team: TeamSchema.optional(),
     roles: RolesSchema.optional(),
     repos: z.record(str, RepoSchema).optional(),
     environments: z.array(EnvironmentSchema).optional(),

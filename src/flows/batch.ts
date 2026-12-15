@@ -8,7 +8,7 @@ export const render: BriefRenderer = () => [
   '',
   '## Steps',
   '',
-  '1. Start every unit from its ticket. For each, dispatch the define stage exactly as the conductor would (`unit brief` with `quiet: true`, `unit report`, `unit route`) and stop after it; ask the define subagent to end requirement.md with a `Files:` line naming the paths it expects the build to touch.',
+  '1. Start every unit from its ticket; each start claims it, so from the second one on expect `needs_confirmation` and ask the user before repeating it with `acknowledge`. For each, dispatch the define stage exactly as the conductor would (`unit brief` with `quiet: true`, `unit report`, `unit route`) and stop after it; ask the define subagent to end requirement.md with a `Files:` line naming the paths it expects the build to touch.',
   `2. Predict each unit's files from that Files: line and any backticked paths in requirement.md (plus plan.md when one exists). Cluster the units: two units share a group when the Jaccard overlap of their predicted files is at least ${OVERLAP_THRESHOLD}; overlap is transitive.`,
   '3. **Approval checkpoint.** Show the proposed grouping to the user as a table (group → ids → shared files) and wait for explicit approval or edits. Do not start any group before approval.',
   '4. Link the members of each group with `unit link` so every state lists its batch siblings; briefs and PR bodies can then cross-reference them.',

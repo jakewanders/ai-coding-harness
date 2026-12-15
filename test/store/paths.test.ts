@@ -1,6 +1,7 @@
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { expandHome, homeRelative, repoNamespace, unitDir, vaultRoot } from '../../src/store/paths.js';
+import { cacheRoot, expandHome, homeRelative, localDirSegment, repoNamespace, vaultRoot } from '../../src/store/paths.js';
 
 describe('homeRelative / expandHome', () => {
   it('collapses a path under home to ~/ and expands it back', () => {
@@ -34,14 +35,14 @@ describe('vaultRoot', () => {
     expect(vaultRoot({ HARNESS_VAULT: '/v1', HARNESS_HOME: '/h' }, '/v2')).toBe('/v1');
   });
 
-  it('then the configured store path, expanding ~', () => {
+  it('then the configured team path, expanding ~', () => {
     expect(vaultRoot({ HARNESS_HOME: '/h' }, '/v2')).toBe('/v2');
     expect(vaultRoot({ HARNESS_HOME: '/h' }, '~/store')).toBe('/h/store');
   });
 
-  it('then ~/.harness/vault under HARNESS_HOME', () => {
-    expect(vaultRoot({ HARNESS_HOME: '/h' })).toBe('/h/.harness/vault');
-    expect(vaultRoot({ HARNESS_HOME: '/h' }, null)).toBe('/h/.harness/vault');
+  it('then ~/.harness/team under HARNESS_HOME', () => {
+    expect(vaultRoot({ HARNESS_HOME: '/h' })).toBe('/h/.harness/team');
+    expect(vaultRoot({ HARNESS_HOME: '/h' }, null)).toBe('/h/.harness/team');
   });
 
   it('reads process.env by default', () => {
@@ -65,8 +66,34 @@ describe('repoNamespace', () => {
   });
 });
 
-describe('unitDir', () => {
-  it('joins vault, namespace, units and id', () => {
-    expect(unitDir('/v', 'example.test/o/n', 'ABC-1')).toBe('/v/example.test/o/n/units/ABC-1');
+describe('cacheRoot', () => {
+  it('is HARNESS_CACHE, else a sibling of the local root', () => {
+    expect(cacheRoot({ HARNESS_CACHE: '/c', HARNESS_HOME: '/h' })).toBe('/c');
+    expect(cacheRoot({ HARNESS_HOME: '/h' })).toBe('/h/.harness/cache');
+    expect(cacheRoot({ HARNESS_HOME: '/h', HARNESS_LOCAL: '/x/local' })).toBe('/x/cache');
+  });
+});
+
+describe('localDirSegment', () => {
+  const DOC_SEGMENT = /^[A-Za-z0-9._-]+$/;
+  const h6 = (raw: string) => createHash('sha256').update(raw, 'utf8').digest('hex').slice(0, 6);
+
+  it('keeps a name that is already a slug and hashes a lossy one', () => {
+    expect(localDirSegment('proj')).toBe('proj');
+    expect(localDirSegment('My Repo+2')).toBe(`my-repo-2-${h6('My Repo+2')}`);
+    expect(localDirSegment('+++')).toBe(`repo-${h6('+++')}`);
+  });
+
+  it('non-Latin folder names get distinct namespaces', () => {
+    const segs = ['日本', 'Проект', '+++'].map(localDirSegment);
+    expect(new Set(segs).size).toBe(3);
+    for (const seg of segs) expect(seg).toMatch(DOC_SEGMENT);
+  });
+
+  it('case and punctuation variants do not collide', () => {
+    const segs = ['My Repo', 'my-repo', 'my_repo'].map(localDirSegment);
+    expect(new Set(segs).size).toBe(3);
+    expect(localDirSegment('my-repo')).toBe('my-repo');
+    for (const seg of segs) expect(seg).toMatch(DOC_SEGMENT);
   });
 });

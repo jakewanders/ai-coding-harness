@@ -1,5 +1,3 @@
-import fs from 'node:fs';
-import path from 'node:path';
 import { z } from 'zod';
 import { envelope } from '../contracts/envelope.js';
 import { EVIDENCE_KINDS, EVIDENCE_KIND_NAMES } from '../evidence/kinds.js';
@@ -8,8 +6,9 @@ import { resolveMode, UnknownModeError, type ModeDef } from '../modes.js';
 import { resolveGates, type ResolvedGate } from '../registry/gates.js';
 import { isCoreStage, CORE_ORDER } from '../registry/stages.js';
 import { action, defineTool, fail, result, type ToolContext, type ToolResult } from '../registry/tools.js';
-import { appendHistory, writeState, type EvidenceRecord, type StageName } from '../store/state.js';
-import { loadUnit, type LoadedUnit } from '../store/units.js';
+import type { EvidenceRecord, StageName } from '../store/state.js';
+import { loadUnit, note, record, requireClaim, withDocs, type LoadedUnit } from '../store/units.js';
+import { readSharedDoc } from '../store/workdir.js';
 import { requiredColumns } from '../review/columns.js';
 import { latestPerColumn, synthesize, type ReviewColumnRecord } from '../review/synthesize.js';
 
@@ -29,7 +28,7 @@ export function modeFor(unit: LoadedUnit, ctx: ToolContext): ModeDef {
 }
 
 export async function gatesForUnit(unit: LoadedUnit, ctx: ToolContext, stage: StageName): Promise<ResolvedGate[]> {
-  return resolveGates(stage, { state: unit.state, config: ctx.config.config, unitDir: unit.dir, worktree: unit.state.worktree, cwd: ctx.cwd, vault: ctx.vault }, modeFor(unit, ctx));
+  return resolveGates(stage, { state: unit.state, config: ctx.config.config, unitDir: unit.dir, worktree: unit.state.worktree, cwd: ctx.cwd, vault: ctx.vault, readDoc: (name) => readSharedDoc(ctx.vault, unit.state, name) }, modeFor(unit, ctx));
 }
 
 function gateLine(g: ResolvedGate): string {
@@ -49,16 +48,16 @@ export const evidenceTool = defineTool({
       }),
       handler: async (input, ctx) =>
         withUnit(ctx, input.id, (unit) => {
+          requireClaim(ctx, unit);
           const def = EVIDENCE_KINDS[input.kind];
           const parsed = def.schema.safeParse(input.payload);
           if (!parsed.success) {
             const issues = parsed.error.issues.map((i) => `${i.path.join('.') || '(root)'}: ${i.message}`).join('; ');
             return fail(`evidence ${input.kind} rejected (${issues}); ${def.remedy}`, { kind: input.kind, issues: parsed.error.issues, remedy: def.remedy });
           }
-          const record: EvidenceRecord = { kind: input.kind, cycle: unit.state.cycle, recorded_at: ctx.now().toISOString(), payload: parsed.data };
-          writeState(unit.dir, { ...unit.state, evidence: [...unit.state.evidence, record] }, ctx.now);
-          appendHistory(unit.dir, `evidence recorded: ${input.kind} (cycle ${unit.state.cycle})`, ctx.now);
-          return result(`Recorded ${input.kind} for ${unit.id} (cycle ${unit.state.cycle}).`, envelope(true, `${input.kind} recorded`, { id: unit.id, kind: input.kind, cycle: unit.state.cycle, count: unit.state.evidence.length + 1 }));
+          const rec: EvidenceRecord = { kind: input.kind, cycle: unit.state.cycle, recorded_at: ctx.now().toISOString(), payload: parsed.data };
+          const after = record(ctx, unit, [{ type: 'evidence.recorded', data: { record: rec } }, note(`evidence recorded: ${input.kind} (cycle ${unit.state.cycle})`)]);
+          return result(`Recorded ${input.kind} for ${unit.id} (cycle ${unit.state.cycle}).`, envelope(true, `${input.kind} recorded`, { id: unit.id, kind: input.kind, cycle: unit.state.cycle, count: after.state.evidence.length }));
         }),
     }),
 
@@ -110,6 +109,7 @@ export const evidenceTool = defineTool({
       schema: z.object({ id: z.string().describe('Unit id.') }),
       handler: async (input, ctx) =>
         withUnit(ctx, input.id, (unit) => {
+          requireClaim(ctx, unit);
           const mode = modeFor(unit, ctx);
           const records = unit.state.evidence
             .filter((e) => e.kind === 'review_column' && e.cycle === unit.state.cycle)
@@ -118,10 +118,12 @@ export const evidenceTool = defineTool({
           const required = requiredColumns({ config: ctx.config.config, repo: unit.state.repo, mode });
           const synthesis = synthesize(columns, required);
           const review = { cycle: unit.state.cycle, ...synthesis, columns: columns.map((c) => ({ column: c.column, findings: c.findings.length })), at: ctx.now().toISOString() };
-          fs.mkdirSync(path.join(unit.dir, 'reviews'), { recursive: true });
-          fs.writeFileSync(path.join(unit.dir, 'reviews', `cycle-${unit.state.cycle}.json`), JSON.stringify(review, null, 2) + '\n');
-          writeState(unit.dir, { ...unit.state, reviews: { ...(unit.state.reviews ?? {}), [unit.state.cycle]: synthesis.verdict } }, ctx.now);
-          appendHistory(unit.dir, `review synthesized for cycle ${unit.state.cycle}: ${synthesis.verdict}`, ctx.now);
+          withDocs(unit.dir, { [`reviews/cycle-${unit.state.cycle}.json`]: JSON.stringify(review, null, 2) + '\n' }, () =>
+            record(ctx, unit, [
+              { type: 'review.verdict', data: { cycle: unit.state.cycle, verdict: synthesis.verdict } },
+              note(`review synthesized for cycle ${unit.state.cycle}: ${synthesis.verdict}`),
+            ]),
+          );
           const counts = Object.entries(synthesis.counts).map(([k, v]) => `${k} ${v}`).join(', ');
           const lines = [`Cycle ${unit.state.cycle}: ${synthesis.verdict} (${counts}).`];
           if (synthesis.missing_columns.length) lines.push(`Missing required columns: ${synthesis.missing_columns.join(', ')}.`);

@@ -1,3 +1,4 @@
+import { own } from '../store/own.js';
 /** Threads grouped by file path (threads without a path under "(general)"), paths sorted. */
 export function groupThreads(threads) {
     const groups = new Map();
@@ -19,11 +20,11 @@ export function renderReplies(threads, decisions) {
     for (const [file, list] of groupThreads(open)) {
         lines.push(`## ${file}`, '');
         for (const t of list) {
-            const d = decisions[t.id];
+            const d = own(decisions, t.id);
             lines.push(`### ${label(t)}`, '', `> ${t.body.replace(/\n/g, '\n> ')}`, '', `Decision: ${d?.action ?? 'reply'}`, '', d?.text ?? '<draft your reply here>', '');
         }
     }
-    const resolve = open.filter((t) => decisions[t.id]?.action === 'fix').map((t) => t.id);
+    const resolve = open.filter((t) => own(decisions, t.id)?.action === 'fix').map((t) => t.id);
     lines.push(`Resolve on the host: ${resolve.length ? resolve.join(', ') : 'none yet'} (after the batched commit lands).`, '');
     return lines.join('\n');
 }

@@ -1,6 +1,8 @@
 import type { ModeDef } from '../modes.js';
 import { nextStageFor } from '../registry/stages.js';
 import type { Report, ReviewVerdict, StageName, UnitState } from '../store/state.js';
+import { MAX_BUILD_FAILURES, MAX_OTHER_FAILURES, MAX_REVIEW_CYCLES } from './limits.js';
+import { stageReports, unanswered } from './questions.js';
 
 export type Decision = 'proceed' | 'retry' | 'blocked' | 'done';
 
@@ -11,18 +13,17 @@ export interface Route {
   questions: string[];
 }
 
-export const MAX_REVIEW_CYCLES = 4;
-export const MAX_BUILD_FAILURES = 2;
-export const MAX_OTHER_FAILURES = 1;
+export { MAX_BUILD_FAILURES, MAX_OTHER_FAILURES, MAX_REVIEW_CYCLES };
 
 function reportsFor(state: UnitState, stage: StageName): Report[] {
-  return (state.reports?.[stage] ?? []).filter((r) => r.cycle === state.cycle);
+  return stageReports(state, stage);
 }
 
 /**
  * Decide what the conductor does next from the unit's reports for the
  * current stage and cycle. Pure: never mutates the state. A review verdict
- * other than ship sends the unit back to build (retry) while cycle < 4.
+ * other than ship sends the unit back to build (retry) while cycle < 4. A blocked
+ * report whose questions are all answered dispatches the same stage again (R44).
  */
 export function routeNext(state: UnitState, mode: ModeDef, browserUi = false): Route {
   const stage = state.stage;
@@ -33,7 +34,9 @@ export function routeNext(state: UnitState, mode: ModeDef, browserUi = false): R
   if (!latest) return { next: stage, decision: 'proceed', questions: [] };
 
   if (latest.outcome === 'blocked') {
-    return { next: stage, decision: 'blocked', questions: latest.questions.length ? latest.questions : [`${stage} reported blocked: ${latest.summary}`] };
+    if (!latest.questions.length) return { next: stage, decision: 'blocked', questions: [`${stage} reported blocked: ${latest.summary}`] };
+    const open = unanswered(latest);
+    return { next: stage, decision: open.length ? 'blocked' : 'proceed', questions: open };
   }
 
   if (latest.outcome === 'failed') {

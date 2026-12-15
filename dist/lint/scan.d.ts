@@ -10,7 +10,7 @@ export interface LintHit {
  */
 export declare function scanFiles(files: string[], deny: RegExp[], allowMarker: string): LintHit[];
 /**
- * Every shipped file under `root`: src/, skills/, hooks/, examples/, plus
+ * Every shipped file under `root`: src/, skills/, hooks/, examples/, board/, plus
  * README.md. Excludes dist/, node_modules/, docs/, test/ at any depth.
  * Missing directories are ignored.
  */

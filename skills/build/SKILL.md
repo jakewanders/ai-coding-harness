@@ -47,4 +47,4 @@ vcs commit { "id": "<id>", "message": "<id>: <what changed>" }
 
 ## Done when
 
-`vcs commit` reports a sha and the unit is at review.
+`vcs commit` reports a sha and the unit is at review. Your closing `unit report` for stage build still lands there, until review reports.

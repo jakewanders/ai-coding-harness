@@ -9,11 +9,11 @@ import '../../src/gates/index.js';
 import { resolveMode } from '../../src/modes.js';
 import { resolveGates, type GateContext } from '../../src/registry/gates.js';
 import { dispatch } from '../../src/registry/tools.js';
-import { createState, readState, writeState, type EvidenceRecord, type UnitState } from '../../src/store/state.js';
-import { unitDirFor } from '../../src/store/units.js';
+import { createState, type EvidenceRecord, type UnitState } from '../../src/store/state.js';
 import { specTool } from '../../src/tools/spec.js';
 import { unitTool } from '../../src/tools/unit.js';
 import { makeCtx } from '../helpers/ctx.js';
+import { moveTo, stateOf, unitDirFor } from '../helpers/units.js';
 import { makeRepo } from '../helpers/git.js';
 import { makeTmpDir } from '../helpers/tmp.js';
 
@@ -101,7 +101,7 @@ describe('walkthrough brief', () => {
     const repo = makeRepo({ 'README.md': 'x' });
     const probe = makeCtx({ cwd: repo });
     await dispatch(unitTool, { action: 'start', source: 'ticket', ref: 'VF-2' }, probe);
-    const ns = readState(unitDirFor(probe, 'VF-2')).repo;
+    const ns = stateOf(probe, 'VF-2').repo;
     fs.writeFileSync(path.join(repo, '.harness.yaml'), yaml.replace('__NS__', ns));
     const home = process.env.HARNESS_HOME!;
     fs.mkdirSync(path.join(home, '.harness'), { recursive: true });
@@ -110,7 +110,7 @@ describe('walkthrough brief', () => {
     await dispatch(specTool, { action: 'record', id: 'VF-2', title: 'Export button', body: 'Add export.' }, ctx);
     await dispatch(specTool, { action: 'criteria', id: 'VF-2', set: ['Button visible on the orders page', 'CSV downloads with all rows'] }, ctx);
     const dir = unitDirFor(ctx, 'VF-2');
-    writeState(dir, { ...readState(dir), stage: 'walkthrough' });
+    moveTo(ctx, 'VF-2', 'walkthrough');
     const r = await dispatch(unitTool, { action: 'brief', id: 'VF-2', stage: 'walkthrough', quiet: true }, ctx);
     expect(r.envelope.ok).toBe(true);
     expect(r.text).toContain('AC-1: Button visible on the orders page');

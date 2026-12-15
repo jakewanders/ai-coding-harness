@@ -1,6 +1,6 @@
 import type { ConfigError } from '../contracts/header.js';
 import type { HarnessConfig } from './schema.js';
-import { type Kit } from '../kits/discover.js';
+import { type InvalidKit, type Kit } from '../kits/discover.js';
 export type { ConfigError } from '../contracts/header.js';
 export type { HarnessConfig } from './schema.js';
 export { MIGRATION_NOTE, validKeysAt, validateLayer } from './validate.js';
@@ -18,6 +18,10 @@ export interface LoadedConfig {
     errors: ConfigError[];
     /** Kits discovered from the merged `kits` list (empty when none). */
     kits: Kit[];
+    /** Kits named in config but found on no search path. */
+    missingKits: string[];
+    /** Kits found whose kit.yaml or rules.yaml failed to load, each with its error. */
+    invalidKits: InvalidKit[];
     /** Deprecated keys upgraded in memory, one note each. */
     deprecations?: string[];
 }

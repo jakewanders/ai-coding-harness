@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import { envelope } from '../../src/contracts/envelope.js';
-import { defineTool, describeTool, dispatch, toolInputSchema, result } from '../../src/registry/tools.js';
+import { action, defineTool, describeTool, dispatch, toolInputSchema, result } from '../../src/registry/tools.js';
 import { systemTool } from '../../src/tools/system.js';
-import { ensureVault } from '../../src/store/vault.js';
+import { ensureStore } from '../../src/store/log.js';
 import { VERSION } from '../../src/index.js';
 import { makeCtx } from '../helpers/ctx.js';
 
@@ -11,16 +11,16 @@ const fake = defineTool({
   name: 'fake',
   description: 'A fake tool for tests.',
   actions: {
-    greet: {
+    greet: action({
       describe: 'Say hello.',
       schema: z.object({ name: z.string(), loud: z.boolean().optional() }),
       handler: async (input, ctx) => result(`hi ${input.name}`, envelope(true, 'greeted', { name: input.name, at: ctx.now().toISOString() })),
-    },
-    count: {
+    }),
+    count: action({
       describe: 'Count things.',
       schema: z.object({ n: z.number().int().min(1) }),
       handler: async (input) => result(`${input.n}`, envelope(true, 'counted', { n: input.n })),
-    },
+    }),
   },
 });
 
@@ -96,7 +96,7 @@ describe('system tool', () => {
     const ctx = makeCtx();
     const missing = await dispatch(systemTool, { action: 'health' }, ctx);
     expect(missing.envelope.data).toEqual({ vault: 'missing', node: process.version });
-    ensureVault(ctx.vault);
+    ensureStore(ctx.vault);
     const ok = await dispatch(systemTool, { action: 'health' }, ctx);
     expect(ok.envelope.data).toEqual({ vault: 'ok', node: process.version });
   });

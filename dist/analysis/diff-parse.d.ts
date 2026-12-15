@@ -10,5 +10,3 @@ export interface Hunkfile {
 }
 /** Parse a unified diff into per-file added/removed lines with line numbers. */
 export declare function parseDiff(unified: string): Hunkfile[];
-/** Added text of every file joined, for keyword analyses. */
-export declare function addedText(files: Hunkfile[]): string;
