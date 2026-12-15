@@ -25,6 +25,8 @@ const PAGES = {
     '/board.js': { file: 'board.js', type: 'text/javascript; charset=utf-8' },
 };
 const SNAPSHOT = '/api/snapshot';
+/** The one query the snapshot route reads: every done unit gets a card (R88). Anything else is the default view. */
+const ALL_QUERY = 'all=1';
 const REFRESH = '/api/refresh';
 const UNIT = '/api/unit/';
 /** The hash a board opens on: one project's board, else the projects page. Each segment is url-encoded. */
@@ -76,18 +78,22 @@ export async function startBoard(opts) {
     // Sync state the server owns: the last successful pull, and the last pull's error.
     let syncedAt = null;
     let pullError = null;
-    let cache = null;
+    // One cached snapshot per view: the default (old done units left out) and every done unit (R88).
+    const caches = new Map();
     let builds = 0;
-    const current = () => {
+    const current = (all = false) => {
+        const view = all ? 'all' : 'default';
         const key = storeKey(opts.storeRoot);
         const now = Date.now();
+        let cache = caches.get(view);
         if (!cache || cache.key !== key || now - cache.at >= Math.max(MIN_REBUILD_MS, intervalMs)) {
             const snapshot = buildSnapshot(opts.storeRoot, {
                 now: new Date(now), staleMinutes: opts.staleMinutes, intervalSeconds: opts.intervalSeconds,
-                ...(opts.doneDays === undefined ? {} : { doneDays: opts.doneDays }),
+                ...(all ? { doneDays: null } : opts.doneDays === undefined ? {} : { doneDays: opts.doneDays }),
             });
             builds++;
             cache = { key, at: now, snapshot };
+            caches.set(view, cache);
         }
         return { ...cache.snapshot, syncedAt, syncError: pullError ?? cache.snapshot.syncError };
     };
@@ -142,7 +148,10 @@ export async function startBoard(opts) {
         const host = (req.headers.host ?? '').toLowerCase();
         if (!hosts().has(host))
             return text(res, 403, 'Forbidden: this board answers only on its own address.');
-        const route = (req.url ?? '').split('?')[0];
+        const url = req.url ?? '';
+        const mark = url.indexOf('?');
+        const route = mark < 0 ? url : url.slice(0, mark);
+        const query = mark < 0 ? '' : url.slice(mark + 1);
         const method = req.method ?? '';
         if (route === REFRESH) {
             if (method !== 'POST')
@@ -169,7 +178,7 @@ export async function startBoard(opts) {
             return send(res, 200, page.type, body);
         }
         if (route === SNAPSHOT)
-            return json(res, current());
+            return json(res, current(query === ALL_QUERY));
         if (route.startsWith(UNIT)) {
             const parts = route.slice(UNIT.length).split('/');
             let decoded;

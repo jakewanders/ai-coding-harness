@@ -104,6 +104,114 @@ describe('board page (static)', () => {
   });
 });
 
+describe('board page logic (fix round 1)', () => {
+  // board.js starts itself only when a document exists, so its pure helpers load in node.
+  // A computed specifier: the page is plain JavaScript with no type declarations to resolve.
+  const load = async (): Promise<Record<string, any>> => import(new URL('../../board/board.js', import.meta.url).href);
+
+  /** A stand-in for DOM nodes: just what the focus helpers touch. */
+  function fakeView(keys: string[]) {
+    let focused: string | null = null;
+    const nodes = keys.map((k) => ({
+      getAttribute: (name: string) => (name === 'data-focus' ? k : null),
+      focus: () => { focused = k; },
+      closest(sel: string) { return sel === '[data-focus]' ? this : null; },
+    }));
+    return { root: { querySelectorAll: (sel: string) => (sel === '[data-focus]' ? nodes : []) }, nodes, focused: () => focused };
+  }
+
+  it('a re-render puts focus back on the element with the same key, and moves nothing when nothing was focused (I1)', async () => {
+    const { focusKeyOf, refocus } = await load();
+    const before = fakeView(['heading', 'project:example.test/acme/web', 'card:x']);
+    const key = focusKeyOf(before.nodes[1]);
+    expect(key).toBe('project:example.test/acme/web');
+    const after = fakeView(['heading', 'project:example.test/acme/api', 'project:example.test/acme/web']);
+    expect(refocus(after.root, key)).toBe(true);
+    expect(after.focused()).toBe('project:example.test/acme/web');
+    // Focus on <body> (or anything without a key) is no key: nothing moves.
+    expect(focusKeyOf({ closest: () => null })).toBeNull();
+    expect(focusKeyOf(null)).toBeNull();
+    const idle = fakeView(['heading']);
+    expect(refocus(idle.root, null)).toBe(false);
+    expect(idle.focused()).toBeNull();
+  });
+
+  it('every link and button the views build carries a focus key (I1)', () => {
+    const { js } = page();
+    // An element's props run from its tag to its first child, the next el( call.
+    const built = [...js.matchAll(/el\(\s*'(?:a|button)',\s*\{/g)].map((m) => js.slice(m.index!, js.indexOf('el(', m.index! + 3)));
+    expect(built.length).toBeGreaterThan(2);
+    for (const props of built) expect(props, props).toMatch(/'data-focus'/);
+    expect(js).toMatch(/el\('h1', \{[^}]*'data-focus'/);
+  });
+
+  it('parses the routes, the older-done list of a project included (R88)', async () => {
+    const { parseRoute, doneHref, projectHref } = await load();
+    expect(parseRoute('')).toEqual({ view: 'projects' });
+    expect(parseRoute('#/')).toEqual({ view: 'projects' });
+    expect(parseRoute('#/project/example.test/acme/web')).toEqual({ view: 'project', ns: 'example.test/acme/web' });
+    expect(parseRoute('#/project/example.test/acme/web/done')).toEqual({ view: 'done', ns: 'example.test/acme/web' });
+    // A project whose own name ends in "done" is that project, not a list.
+    expect(parseRoute('#/project/example.test/acme/done', new Set(['example.test/acme/done']))).toEqual({ view: 'project', ns: 'example.test/acme/done' });
+    expect(parseRoute('#/people')).toEqual({ view: 'people', ns: null });
+    expect(parseRoute('#/people/example.test/acme/web')).toEqual({ view: 'people', ns: 'example.test/acme/web' });
+    expect(parseRoute('#/project/%E0%A4%A')).toEqual({ view: 'projects' });
+    expect(doneHref('example.test/a b/web')).toBe(`${projectHref('example.test/a b/web')}/done`);
+    expect(doneHref('example.test/a b/web')).toBe('#/project/example.test/a%20b/web/done');
+  });
+
+  it('word tables ignore inherited keys (m2)', async () => {
+    const { labelOf, stageWord, warningWord } = await load();
+    expect(labelOf('waiting_on_human')).toBe('Waiting on owner');
+    for (const key of ['__proto__', 'constructor', 'toString', 'hasOwnProperty']) {
+      expect(labelOf(key)).toBe(key);
+      expect(stageWord(key)).toBe(key);
+      expect(warningWord(key)).toBe(key);
+    }
+    expect(stageWord('wrap_up')).toBe('wrap up');
+    expect(warningWord('stale_claim')).toBe('Took over a stale claim');
+  });
+
+  it('an older answer never overwrites a newer one (m3)', async () => {
+    const { sequencer } = await load();
+    const seq = sequencer();
+    const first = seq.next();
+    const second = seq.next();
+    expect(seq.accept(second)).toBe(true);
+    expect(seq.accept(first)).toBe(false);
+    expect(seq.accept(seq.next())).toBe(true);
+  });
+
+  it('the strip places the current stage by the card stageIndex (m4)', async () => {
+    const { stageAt } = await load();
+    expect(stageAt({ stage: 'review', stageIndex: 2 })).toBe(2);
+    expect(stageAt({ stage: 'unknown', stageIndex: 4 })).toBe(4);
+    expect(stageAt({ stage: 'build', stageIndex: -1 })).toBe(1);
+    expect(stageAt({ stage: 'nope', stageIndex: 9 })).toBe(0);
+  });
+
+  it('board.js never sets a style attribute or inline style (m7)', () => {
+    const { js } = page();
+    expect(js).not.toMatch(/\.style\b/);
+    expect(js).not.toMatch(/['"]style['"]\s*[:,]/);
+    expect(js).not.toMatch(/setAttribute\(\s*['"]style/);
+  });
+
+  it('a hash change with the panel open forgets the panel before closing it, so focus goes to the new heading (m1)', () => {
+    const { js } = page();
+    expect(js).toMatch(/hashchange', \(\) => \{\s*state\.panel = null;\s*closePanel\(\);/);
+  });
+
+  it('uses the snapshot doneDays and links to the older done units (R87, R88)', () => {
+    const { js } = page();
+    expect(js).not.toMatch(/DONE_DAYS/);
+    expect(js).toMatch(/doneDays/);
+    expect(js).toMatch(/\/api\/snapshot\?all=1/);
+    expect(js).toContain('Show ${plural(hidden, \'older done unit\')}');
+    expect(js).toContain('Finished by ');
+  });
+});
+
 describe('board page (served)', () => {
   const get = (url: string, p: string): Promise<{ status: number; type: string; body: string }> =>
     new Promise((resolve, reject) => {

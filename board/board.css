@@ -243,7 +243,12 @@ main { padding: 20px 24px 32px; outline: none; }
 .cards { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
 
 .none { margin: 4px 2px; font-size: 13px; color: var(--muted); }
-.more { margin: 10px 2px 0; font-size: 13px; color: var(--muted); }
+.more { display: inline-block; margin: 10px 2px 0; font-size: 13px; font-weight: 600; text-underline-offset: 3px; }
+.more:hover { color: var(--muted); }
+
+/* A project's done units, newest first */
+.back { display: inline-block; margin: -6px 0 16px; font-size: 14px; font-weight: 600; text-underline-offset: 3px; }
+.done-list { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
 
 /* Cards: index cards pinned to the felt. */
 
@@ -429,6 +434,7 @@ main { padding: 20px 24px 32px; outline: none; }
   .columns, .people-head { grid-template-columns: 1fr; }
   .people-head { display: none; }
   .columns { gap: 20px; }
+  .done-list { grid-template-columns: 1fr; }
   .person .cell-label {
     position: static;
     width: auto;

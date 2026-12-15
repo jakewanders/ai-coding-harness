@@ -264,6 +264,39 @@ describe('startBoard', () => {
   });
 });
 
+describe('GET /api/snapshot?all=1 (R88)', () => {
+  it('lists every done unit; the default view leaves old ones out', async () => {
+    const root = soloStore();
+    const old = new Date(Date.now() - 40 * 86_400_000);
+    appendEvents(root, [
+      ev('OLD', 'unit.created', created, old),
+      ev('OLD', 'stage.advanced', { to: 'wrap_up' }, old),
+      ev('OLD', 'report.recorded', { report: { stage: 'wrap_up', cycle: 0, outcome: 'done', summary: 's', questions: [], artifacts: {}, at: old.toISOString() } }, old),
+      ev('OLD', 'claim.released', { reason: 'done' }, old),
+    ]);
+    addUnit(root, 'SIT-1');
+    const b = await board({ storeRoot: root });
+    const plain = await snapshot(b.url);
+    expect(plain.cards.map((c) => c.id)).toEqual(['SIT-1']);
+    expect(plain.doneDays).toBe(14);
+    expect(plain.projects[0]!.counts.done).toBe(1);
+    const r = await request(b.url, { path: '/api/snapshot?all=1' });
+    expect(r.status).toBe(200);
+    expect(r.headers['content-security-policy']).toMatch(/^default-src 'self'/);
+    const all = JSON.parse(r.body) as Snapshot;
+    expect(all.cards.map((c) => c.id).sort()).toEqual(['OLD', 'SIT-1']);
+    expect(all.doneDays).toBeNull();
+    expect(all.cards.find((c) => c.id === 'OLD')!.finishedBy).toEqual({ email: jake.email, name: 'Jake Nelson' });
+    // Any other query is the default view; the default view is unchanged by an all request.
+    for (const q of ['?all=0', '?all=true', '?x=1', '?all=1&all=1']) {
+      expect((JSON.parse((await request(b.url, { path: `/api/snapshot${q}` })).body) as Snapshot).cards.map((c) => c.id), q).toEqual(['SIT-1']);
+    }
+    expect((await snapshot(b.url)).cards.map((c) => c.id)).toEqual(['SIT-1']);
+    // The same Host check applies.
+    expect((await request(b.url, { path: '/api/snapshot?all=1', headers: { host: 'evil.test' } })).status).toBe(403);
+  });
+});
+
 describe('board security', () => {
   it('refuses a Host that is not this server (DNS rebinding)', async () => {
     const b = await board({ storeRoot: soloStore() });

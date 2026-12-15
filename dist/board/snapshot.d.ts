@@ -16,12 +16,19 @@ export interface Card {
     signal: string | null;
     acknowledged: string[];
     unsynced: boolean;
+    /** On a done card, who ended the claim: the last release or wrap_up done report, else the holder (R87). Else null. */
+    finishedBy: {
+        email: string;
+        name: string;
+    } | null;
 }
 export interface Snapshot {
     team: string | null;
     syncedAt: string | null;
     syncError: string | null;
     intervalSeconds: number;
+    /** Done cards older than this many days are left out (they still count); null when every done unit has a card (R87, R88). */
+    doneDays: number | null;
     projects: Array<{
         ns: string;
         counts: Record<UnitStatus, number>;
@@ -36,8 +43,8 @@ export interface Snapshot {
 export interface SnapshotOptions {
     now: Date;
     staleMinutes: number;
-    /** Done cards older than this many days are left out (they still count). Default 14. */
-    doneDays?: number;
+    /** Done cards older than this many days are left out (they still count). Default 14; null keeps every done card. */
+    doneDays?: number | null;
     /** How often the server pulls the team repo. Default `team.poll_seconds`'s default. */
     intervalSeconds?: number;
 }

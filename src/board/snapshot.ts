@@ -9,6 +9,7 @@ import { TEAM_FILE, readLedgerEvents, readNamespaceEvents, storeHead, trackedFil
 import { replayUnit } from '../store/replay.js';
 import { storeEnv } from '../store/repo.js';
 import { STAGE_NAMES } from '../store/schema.js';
+import type { HarnessEvent } from '../store/events.js';
 import type { ReviewVerdict, StageName, UnitState } from '../store/state.js';
 import { readSharedDocPrefix } from '../store/workdir.js';
 import { list } from '../team/check.js';
@@ -19,18 +20,22 @@ import { safeText } from '../text/safe.js';
 export interface Card {
   id: string; project: string; title: string; status: UnitStatus; stage: StageName; stageIndex: number; cycle: number
   owner: { email: string; name: string } | null; lastActivityAt: string | null; signal: string | null; acknowledged: string[]; unsynced: boolean
+  /** On a done card, who ended the claim: the last release or wrap_up done report, else the holder (R87). Else null. */
+  finishedBy: { email: string; name: string } | null
 }
 
 export interface Snapshot {
   team: string | null; syncedAt: string | null; syncError: string | null; intervalSeconds: number
+  /** Done cards older than this many days are left out (they still count); null when every done unit has a card (R87, R88). */
+  doneDays: number | null
   projects: Array<{ ns: string; counts: Record<UnitStatus, number> }>; cards: Card[]; people: Array<{ email: string; name: string }>; skipped: number
 }
 
 export interface SnapshotOptions {
   now: Date;
   staleMinutes: number;
-  /** Done cards older than this many days are left out (they still count). Default 14. */
-  doneDays?: number;
+  /** Done cards older than this many days are left out (they still count). Default 14; null keeps every done card. */
+  doneDays?: number | null;
   /** How often the server pulls the team repo. Default `team.poll_seconds`'s default. */
   intervalSeconds?: number;
 }
@@ -84,6 +89,7 @@ export function buildSnapshot(storeRoot: string, opts: SnapshotOptions): Snapsho
     syncedAt: null,
     syncError: null,
     intervalSeconds: opts.intervalSeconds ?? DEFAULTS.team!.poll_seconds!,
+    doneDays: opts.doneDays === undefined ? DONE_DAYS : opts.doneDays,
     projects: [],
     cards: [],
     people: [],
@@ -100,11 +106,12 @@ export function buildSnapshot(storeRoot: string, opts: SnapshotOptions): Snapsho
 
   const pending = pendingUnits(storeRoot);
   const names = new Map<string, { name: string; at: number }>();
-  const cutoff = now.getTime() - (opts.doneDays ?? DONE_DAYS) * MS_PER_DAY;
+  const cutoff = snapshot.doneDays === null ? -Infinity : now.getTime() - snapshot.doneDays * MS_PER_DAY;
 
   for (const ns of namespaces(storeRoot, snapshot)) {
     snapshot.skipped += readLedgerEvents(storeRoot, ns).skipped.length;
     const states = new Map<string, UnitState>();
+    const events = new Map<string, HarnessEvent[]>();
     for (const [id, read] of readNamespaceEvents(storeRoot, ns)) {
       snapshot.skipped += read.skipped.length;
       if (!isSafeId(id)) {
@@ -116,6 +123,7 @@ export function buildSnapshot(storeRoot: string, opts: SnapshotOptions): Snapsho
         const { state, skipped } = replayUnit(read.events, { repo: ns, unit: id });
         snapshot.skipped += skipped.length;
         if (state) states.set(id, state);
+        events.set(id, read.events);
       } catch {
         snapshot.skipped += read.events.length;
       }
@@ -126,7 +134,12 @@ export function buildSnapshot(storeRoot: string, opts: SnapshotOptions): Snapsho
       const status = deriveStatus(state, states, now, staleMinutes);
       counts[status]++;
       if (status === 'done' && (finishedAt(state, now) ?? now.getTime()) < cutoff) continue;
-      snapshot.cards.push(cardFor(storeRoot, ns, id, state, status, states, pending, now, staleMinutes));
+      const card = cardFor(storeRoot, ns, id, state, status, states, pending, now, staleMinutes);
+      if (status === 'done') {
+        const email = state.claim?.email ?? finisherOf(events.get(id) ?? [], ns, id);
+        if (email !== null) card.finishedBy = { email, name: '' };
+      }
+      snapshot.cards.push(card);
     }
     snapshot.projects.push({ ns, counts });
   }
@@ -135,12 +148,17 @@ export function buildSnapshot(storeRoot: string, opts: SnapshotOptions): Snapsho
   snapshot.cards.sort((a, b) => byText(a.project, b.project) || STATUS_ORDER.indexOf(a.status) - STATUS_ORDER.indexOf(b.status) || byText(a.id, b.id));
   const people = new Map<string, string>();
   for (const card of snapshot.cards) {
-    if (!card.owner) continue;
-    card.owner.name = personName(names, card.owner.email);
-    people.set(card.owner.email, card.owner.name);
+    for (const who of [card.owner, card.finishedBy]) {
+      if (!who) continue;
+      who.name = personName(names, who.email);
+      people.set(who.email, who.name);
+    }
   }
   snapshot.people = [...people].map(([email, name]) => ({ email, name })).sort((a, b) => byText(a.name, b.name) || byText(a.email, b.email));
-  for (const card of snapshot.cards) if (card.owner) card.owner.email = safeText(card.owner.email, MAX_EMAIL);
+  for (const card of snapshot.cards) {
+    if (card.owner) card.owner.email = safeText(card.owner.email, MAX_EMAIL);
+    if (card.finishedBy) card.finishedBy.email = safeText(card.finishedBy.email, MAX_EMAIL);
+  }
   for (const p of snapshot.people) p.email = safeText(p.email, MAX_EMAIL);
   return snapshot;
 }
@@ -184,6 +202,32 @@ function personName(names: Map<string, { name: string; at: number }>, email: str
   return safeText(names.get(email)?.name ?? '', MAX_NAME) || safeText(email.split('@')[0] ?? '', MAX_NAME) || 'someone';
 }
 
+/**
+ * Who ended a released unit's claim (R87): the holder just before the last release that replay honoured (one that
+ * cleared a claim; a stray release from someone else ends nothing). Without one, whoever reported wrap_up done.
+ * Replays a prefix of the unit's events at most twice per release tried, and only for done cards with no holder.
+ */
+function finisherOf(events: HarnessEvent[], ns: string, id: string): string | null {
+  const at = { repo: ns, unit: id };
+  const holderAfter = (n: number): string | null => {
+    try {
+      return replayUnit(events.slice(0, n), at).state?.claim?.email ?? null;
+    } catch {
+      return null;
+    }
+  };
+  for (let i = events.length - 1; i >= 0; i--) {
+    if (events[i]!.type !== 'claim.released') continue;
+    const before = holderAfter(i);
+    if (before !== null && holderAfter(i + 1) === null) return before;
+  }
+  for (let i = events.length - 1; i >= 0; i--) {
+    const report = events[i]!.type === 'report.recorded' ? (events[i]!.data as { report?: { stage?: unknown; outcome?: unknown } }).report : undefined;
+    if (report?.stage === 'wrap_up' && report.outcome === 'done') return events[i]!.actor.email;
+  }
+  return null;
+}
+
 /** When a done unit finished: its latest done report (wrap_up, or a finished flow's), clamped to now. */
 function finishedAt(state: UnitState, now: Date): number | null {
   let latest: number | null = null;
@@ -223,6 +267,7 @@ function cardFor(
     signal: signalOf(state, status, states, unsynced, now, staleMinutes),
     acknowledged: (claim?.acknowledged ?? []).slice(0, MAX_ACKS).map((a) => safeText(a, MAX_ACK)),
     unsynced,
+    finishedBy: null,
   };
 }
 

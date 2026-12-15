@@ -1,26 +1,29 @@
 // The team board page (§7.6). Plain ES module, no dependencies. Reads /api/snapshot every 10 seconds and when the
 // tab comes back, opens a unit's timeline from /api/unit/<ns>/<id>, and asks for a pull with POST /api/refresh.
 // Every string in a snapshot was written by a teammate, so the DOM is built with createElement and textContent only.
+// The pure helpers are exported, and the page starts itself only where there is a document.
 
 const POLL_MS = 10_000;
 const TICK_MS = 1_000;
-/** Done cards older than this many days are left out of the snapshot (they still count). */
-const DONE_DAYS = 14;
+
+/** A lookup table with no inherited keys, so "__proto__" or "toString" from a snapshot finds nothing. */
+const table = (entries) => Object.assign(Object.create(null), entries);
+const lookup = (words, key) => (Object.hasOwn(words, key) ? words[key] : String(key ?? ''));
 
 /** Status labels, in board order (STATUS_ORDER). */
-const LABELS = {
+const LABELS = table({
   ready: 'Ready',
   in_progress: 'In progress',
   waiting_on_human: 'Waiting on owner',
   blocked: 'Blocked',
   stale: 'Stale',
   done: 'Done',
-};
+});
 const ORDER = Object.keys(LABELS);
 const STAGES = ['define', 'build', 'review', 'walkthrough', 'pr', 'wrap_up'];
-const STAGE_WORDS = { pr: 'PR', wrap_up: 'wrap up' };
+const STAGE_WORDS = table({ pr: 'PR', wrap_up: 'wrap up' });
 /** The pre-start warnings someone accepted, in plain words (check.ts codes). */
-const WARNING_WORDS = {
+const WARNING_WORDS = table({
   claimed_by_other: 'Someone else held it',
   stale_claim: 'Took over a stale claim',
   same_person_parallel: 'Another of their sessions was on it',
@@ -28,13 +31,89 @@ const WARNING_WORDS = {
   file_overlap: 'Its files overlap other work in flight',
   multiple_claims: 'They already held other units',
   waiting_on_you: 'Questions were waiting on them',
-};
-const warningWord = (code) => WARNING_WORDS[code] ?? String(code);
+});
+
+export const labelOf = (status) => lookup(LABELS, status);
+export const stageWord = (stage) => lookup(STAGE_WORDS, stage);
+export const warningWord = (code) => lookup(WARNING_WORDS, code);
+
+/** Where the strip puts the current stage: the card's stageIndex, else its stage name, else the first dot. */
+export function stageAt(card) {
+  const i = card.stageIndex;
+  if (Number.isInteger(i) && i >= 0 && i < STAGES.length) return i;
+  return Math.max(0, STAGES.indexOf(card.stage));
+}
+
+/** Numbers requests, so an answer that arrives after a newer one is dropped. */
+export function sequencer() {
+  let issued = 0;
+  let applied = 0;
+  return {
+    next: () => ++issued,
+    accept(n) {
+      if (n <= applied) return false;
+      applied = n;
+      return true;
+    },
+  };
+}
+
+// ---------- focus ----------
+
+/** The stable key of the element holding focus (its own or an ancestor's data-focus), or null. */
+export function focusKeyOf(node) {
+  const keyed = node?.closest?.('[data-focus]') ?? null;
+  return keyed ? keyed.getAttribute('data-focus') : null;
+}
+
+/** Focus the element under `root` with this key. Nothing moves for a null key or when no element has it. */
+export function refocus(root, key) {
+  if (key === null || key === undefined) return false;
+  for (const node of root.querySelectorAll('[data-focus]')) {
+    if (node.getAttribute('data-focus') === key) {
+      node.focus();
+      return true;
+    }
+  }
+  return false;
+}
+
+// ---------- routes ----------
+
+const encodeNs = (ns) => ns.split('/').map(encodeURIComponent).join('/');
+export const projectHref = (ns) => `#/project/${encodeNs(ns)}`;
+export const doneHref = (ns) => `${projectHref(ns)}/done`;
+const peopleHref = (ns) => (ns ? `#/people/${encodeNs(ns)}` : '#/people');
+
+/**
+ * `#/`, `#/project/<ns>`, `#/project/<ns>/done`, `#/people`, `#/people/<ns>`; each ns segment is url-encoded. A
+ * project whose own name ends in "done" (one of `projects`) is that project, not its list of done units.
+ */
+export function parseRoute(hash, projects = new Set()) {
+  const parts = String(hash ?? '').replace(/^#\/?/, '').split('/').filter((p) => p !== '');
+  let rest;
+  try {
+    rest = parts.slice(1).map((p) => decodeURIComponent(p));
+  } catch {
+    return { view: 'projects' };
+  }
+  const ns = rest.join('/');
+  if (parts[0] === 'project' && ns) {
+    if (rest.length > 1 && rest.at(-1) === 'done' && !projects.has(ns)) return { view: 'done', ns: rest.slice(0, -1).join('/') };
+    return { view: 'project', ns };
+  }
+  if (parts[0] === 'people') return { view: 'people', ns: ns || null };
+  return { view: 'projects' };
+}
+
+// ---------- page ----------
 
 const $ = (id) => document.getElementById(id);
 
 const state = {
   snapshot: null,
+  /** Every done unit too (/api/snapshot?all=1), loaded only for a project's done list. */
+  all: null,
   /** When the page last got a snapshot from the local server. */
   loadedAt: null,
   /** The local server itself didn't answer. */
@@ -43,9 +122,9 @@ const state = {
   seen: new Map(),
   changed: new Set(),
   panel: null,
+  requests: sequencer(),
+  allRequests: sequencer(),
 };
-
-// ---------- DOM helpers ----------
 
 /** An element with text and attributes set as properties or attributes, never as markup. */
 function el(tag, props = {}, ...children) {
@@ -65,10 +144,10 @@ function el(tag, props = {}, ...children) {
 }
 
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
-const stageWord = (stage) => STAGE_WORDS[stage] ?? String(stage ?? '');
 const pad = (n) => String(n).padStart(2, '0');
 const clock = (date) => `${pad(date.getHours())}:${pad(date.getMinutes())}`;
-const keyOf = (card) => `${card.project}\u0000${card.id}`;
+const keyOf = (card) => `card:${card.project}\u0000${card.id}`;
+const currentRoute = () => parseRoute(location.hash, new Set((state.snapshot?.projects ?? []).map((p) => p.ns)));
 
 /** "12 seconds ago", "3 minutes ago", "2 hours ago", "4 days ago". */
 function ago(ms) {
@@ -101,36 +180,36 @@ function when(iso) {
   return `${d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}, ${clock(d)}`;
 }
 
-// ---------- routes ----------
-
-/** `#/`, `#/project/<ns>`, `#/people`, `#/people/<ns>`; each ns segment is url-encoded. */
-function parseRoute(hash) {
-  const parts = hash.replace(/^#\/?/, '').split('/').filter((p) => p !== '');
-  let rest;
-  try {
-    rest = parts.slice(1).map((p) => decodeURIComponent(p)).join('/');
-  } catch {
-    return { view: 'projects' };
-  }
-  if (parts[0] === 'project' && rest) return { view: 'project', ns: rest };
-  if (parts[0] === 'people') return { view: 'people', ns: rest || null };
-  return { view: 'projects' };
-}
-
-const encodeNs = (ns) => ns.split('/').map(encodeURIComponent).join('/');
-const projectHref = (ns) => `#/project/${encodeNs(ns)}`;
-const peopleHref = (ns) => (ns ? `#/people/${encodeNs(ns)}` : '#/people');
-
 // ---------- data ----------
 
+/** The snapshot, plus every done unit while a project's done list is open. Late answers are dropped. */
 async function load() {
+  const n = state.requests.next();
   try {
     const res = await fetch('/api/snapshot', { cache: 'no-store' });
     if (!res.ok) throw new Error(String(res.status));
-    apply(await res.json());
+    const snapshot = await res.json();
+    if (state.requests.accept(n)) apply(snapshot);
   } catch {
-    state.serverDown = true;
-    renderFreshness();
+    if (state.requests.accept(n)) {
+      state.serverDown = true;
+      renderFreshness();
+    }
+  }
+  if (currentRoute().view === 'done') await loadAll();
+}
+
+async function loadAll() {
+  const n = state.allRequests.next();
+  try {
+    const res = await fetch('/api/snapshot?all=1', { cache: 'no-store' });
+    if (!res.ok) throw new Error(String(res.status));
+    const snapshot = await res.json();
+    if (!state.allRequests.accept(n)) return;
+    state.all = snapshot;
+    if (currentRoute().view === 'done') render(false);
+  } catch {
+    // The default snapshot's banner already says when the server is down.
   }
 }
 
@@ -139,13 +218,18 @@ async function refreshNow() {
   if (button.getAttribute('aria-busy') === 'true') return;
   button.setAttribute('aria-busy', 'true');
   button.textContent = 'Refreshing';
+  const n = state.requests.next();
   try {
     const res = await fetch('/api/refresh', { method: 'POST', cache: 'no-store', headers: { 'X-Harness-Board': '1' } });
     if (!res.ok) throw new Error(String(res.status));
-    apply(await res.json());
+    const snapshot = await res.json();
+    if (state.requests.accept(n)) apply(snapshot);
+    if (currentRoute().view === 'done') await loadAll();
   } catch {
-    state.serverDown = true;
-    renderFreshness();
+    if (state.requests.accept(n)) {
+      state.serverDown = true;
+      renderFreshness();
+    }
   } finally {
     button.removeAttribute('aria-busy');
     button.textContent = 'Refresh now';
@@ -153,7 +237,7 @@ async function refreshNow() {
 }
 
 /** What a card shows, for spotting a change between refreshes. Activity time alone doesn't count. */
-const looks = (c) => JSON.stringify([c.title, c.status, c.stage, c.cycle, c.signal, c.owner?.email ?? null, c.unsynced, c.acknowledged]);
+const looks = (c) => JSON.stringify([c.title, c.status, c.stage, c.cycle, c.signal, c.owner?.email ?? null, c.finishedBy?.email ?? null, c.unsynced, c.acknowledged]);
 
 function apply(snapshot) {
   const first = state.snapshot === null;
@@ -221,10 +305,9 @@ function renderNav(route) {
   board.hidden = !ns;
   if (ns) board.href = projectHref(ns);
   people.href = peopleHref(route.view === 'projects' ? null : ns);
-  const current = route.view === 'projects' ? projects : route.view === 'project' ? board : people;
+  const current = route.view === 'projects' ? projects : route.view === 'people' ? people : board;
   current.setAttribute('aria-current', 'page');
-  const team = state.snapshot?.team ?? '';
-  $('team').textContent = team;
+  $('team').textContent = state.snapshot?.team ?? '';
 }
 
 // ---------- pieces ----------
@@ -232,36 +315,47 @@ function renderNav(route) {
 /** The six-dot stage strip: stages passed are filled, the current one is ringed in its status color. */
 function strip(card) {
   const done = card.status === 'done';
-  const at = Math.max(0, STAGES.indexOf(card.stage));
+  const at = stageAt(card);
   const dots = el('span', { class: 'dots', 'aria-hidden': 'true' });
   STAGES.forEach((stage, i) => {
     const kind = done || i < at ? 'past' : i === at ? 'now' : 'next';
     dots.append(el('span', { class: `dot ${kind}`, title: stageWord(stage) }));
   });
-  const name = done ? 'finished' : stageWord(card.stage);
+  const name = done ? 'finished' : stageWord(STAGES[at]);
   const label = done ? 'All six stages finished' : `Stage ${at + 1} of 6, ${name}`;
   return el('span', { class: 'strip', role: 'img', 'aria-label': label }, dots, el('span', { class: 'stage-name', 'aria-hidden': 'true', text: name }));
 }
 
+/** The person line: the owner, or who finished a done unit (R87). In a person's row the row names them. */
+function personLine(c, inRow) {
+  const since = shortAgo(c.lastActivityAt);
+  if (c.owner) {
+    if (inRow) return since ? `Active ${since}` : null;
+    return since ? `${c.owner.name}, ${since}` : c.owner.name;
+  }
+  if (c.status === 'done' && c.finishedBy) {
+    if (inRow) return since ? `Finished ${since}` : 'Finished';
+    return since ? `Finished by ${c.finishedBy.name}, ${since}` : `Finished by ${c.finishedBy.name}`;
+  }
+  return null;
+}
+
 function card(c, opts = {}) {
   const key = keyOf(c);
-  const since = shortAgo(c.lastActivityAt);
-  // In a person's row the name is the row's heading, so the card says only when they were last active.
-  let owner = c.owner ? (since ? `${c.owner.name}, ${since}` : c.owner.name) : null;
-  if (opts.person && c.owner) owner = since ? `Active ${since}` : null;
+  const line = personLine(c, Boolean(opts.person));
   const acks = c.acknowledged ?? [];
   const button = el(
     'button',
     {
       type: 'button',
       class: `card st-${c.status}${state.changed.has(key) ? ' changed' : ''}`,
-      'data-key': key,
+      'data-focus': key,
       on: { click: (e) => openPanel(c, e.currentTarget) },
     },
     el('span', { class: 'card-id' }, c.id, opts.where ? el('span', { class: 'where', text: c.project }) : null),
     el('span', { class: 'card-title', text: c.title }),
     strip(c),
-    owner ? el('span', { class: 'owner', text: owner }) : null,
+    line ? el('span', { class: 'owner', text: line }) : null,
     c.signal ? el('span', { class: 'signal', text: c.signal }) : null,
     acks.length > 0 ? el('span', { class: 'ack', title: `Accepted: ${acks.map(warningWord).join('; ')}`, text: 'Started despite a warning' }) : null,
   );
@@ -273,7 +367,7 @@ function countTag(status, n) {
 }
 
 function head(title, sub) {
-  return el('div', { class: 'view-head' }, el('h1', { tabindex: '-1', text: title }), sub ? el('span', { class: 'sub', text: sub }) : null);
+  return el('div', { class: 'view-head' }, el('h1', { tabindex: '-1', 'data-focus': 'heading', text: title }), sub ? el('span', { class: 'sub', text: sub }) : null);
 }
 
 const emptyState = () => el('p', { class: 'empty', text: 'No work here yet. Start a unit from Claude Code with /harness:conductor.' });
@@ -283,14 +377,14 @@ const emptyState = () => el('p', { class: 'empty', text: 'No work here yet. Star
 function projectsView(s) {
   const out = [head('Projects', s.projects.length ? plural(s.projects.length, 'project') : null)];
   if (s.projects.length === 0) return [...out, emptyState()];
-  const thead = el('thead', {}, el('tr', {}, el('th', { scope: 'col', text: 'Project' }), ORDER.map((st) => el('th', { scope: 'col', class: `st st-${st}`, text: LABELS[st] }))));
+  const thead = el('thead', {}, el('tr', {}, el('th', { scope: 'col', text: 'Project' }), ORDER.map((st) => el('th', { scope: 'col', class: `st st-${st}`, text: labelOf(st) }))));
   const rows = s.projects.map((p) => {
     const href = projectHref(p.ns);
     return el(
       'tr',
       { on: { click: (e) => { if (!e.target.closest('a')) location.hash = href; } } },
-      el('th', { scope: 'row' }, el('a', { href, text: p.ns })),
-      ORDER.map((st) => el('td', { 'data-label': LABELS[st] }, countTag(st, p.counts?.[st] ?? 0))),
+      el('th', { scope: 'row' }, el('a', { href, 'data-focus': `project:${p.ns}`, text: p.ns })),
+      ORDER.map((st) => el('td', { 'data-label': labelOf(st) }, countTag(st, p.counts?.[st] ?? 0))),
     );
   });
   return [...out, el('table', { class: 'projects' }, el('caption', { class: 'sr-only', text: 'Units per project, by status' }), thead, el('tbody', {}, rows))];
@@ -307,18 +401,30 @@ function projectView(s, ns) {
     const mine = cards.filter((c) => c.status === st);
     const n = project.counts?.[st] ?? mine.length;
     const id = `col-${st}`;
-    const hidden = st === 'done' ? n - mine.length : 0;
+    const hidden = st === 'done' ? Math.max(0, n - mine.length) : 0;
+    const recent = s.doneDays ? `None in the last ${plural(s.doneDays, 'day')}` : 'None';
     columns.append(
       el(
         'section',
         { class: `col st-${st}`, 'aria-labelledby': id },
-        el('h2', { class: 'col-head', id }, el('span', { text: LABELS[st] }), countTag(st, n)),
-        mine.length ? el('ul', { class: 'cards' }, mine.map((c) => card(c))) : el('p', { class: 'none', text: hidden > 0 ? 'None in the last 14 days' : 'None' }),
-        hidden > 0 ? el('p', { class: 'more', text: `${hidden} more done over ${DONE_DAYS} days ago` }) : null,
+        el('h2', { class: 'col-head', id }, el('span', { text: labelOf(st) }), countTag(st, n)),
+        mine.length ? el('ul', { class: 'cards' }, mine.map((c) => card(c))) : el('p', { class: 'none', text: hidden > 0 ? recent : 'None' }),
+        hidden > 0 ? el('a', { class: 'more', href: doneHref(ns), 'data-focus': 'older-done', text: `Show ${plural(hidden, 'older done unit')}` }) : null,
       ),
     );
   }
   return [...out, columns];
+}
+
+/** Every done unit of one project, newest first (R88). */
+function doneView(all, ns) {
+  const back = el('a', { class: 'back', href: projectHref(ns), 'data-focus': 'back', text: 'Back to the board' });
+  if (!all) return [head(`Done in ${ns}`, null), back, el('p', { class: 'note', text: 'Loading every finished unit' })];
+  const finished = (c) => Date.parse(c.lastActivityAt ?? '') || 0;
+  const cards = all.cards.filter((c) => c.project === ns && c.status === 'done').sort((a, b) => finished(b) - finished(a));
+  const out = [head(`Done in ${ns}`, plural(cards.length, 'unit')), back];
+  if (cards.length === 0) return [...out, el('p', { class: 'empty', text: 'Nothing here has finished yet.' })];
+  return [...out, el('ul', { class: 'cards done-list', 'aria-label': `Done in ${ns}, newest first` }, cards.map((c) => card(c)))];
 }
 
 function peopleView(s, ns) {
@@ -326,20 +432,20 @@ function peopleView(s, ns) {
   const out = [head('People', ns ?? 'All projects')];
   if (cards.length === 0) return [...out, emptyState()];
   const rows = [];
-  const byOwner = new Map();
+  const byPerson = new Map();
   for (const c of cards) {
-    // Unclaimed holds work nobody has picked up; a finished unit has released its claim and belongs to no row.
-    if (!c.owner && c.status === 'done') continue;
-    const k = c.owner ? c.owner.email : '';
-    if (!byOwner.has(k)) byOwner.set(k, []);
-    byOwner.get(k).push(c);
+    // A done unit sits with whoever finished it (R87). Unclaimed holds only work nobody has picked up.
+    const k = c.owner ? c.owner.email : c.status === 'done' ? c.finishedBy?.email : '';
+    if (k === undefined) continue;
+    if (!byPerson.has(k)) byPerson.set(k, []);
+    byPerson.get(k).push(c);
   }
-  const people = s.people.filter((p) => byOwner.has(p.email)).map((p) => ({ name: p.name, cards: byOwner.get(p.email) }));
-  if (byOwner.has('')) people.push({ name: 'Unclaimed', cards: byOwner.get('') });
-  if (people.length === 0) return [...out, el('p', { class: 'empty', text: 'Nobody is working here right now. Finished units show on the project boards.' })];
+  const people = s.people.filter((p) => byPerson.has(p.email)).map((p) => ({ name: p.name, cards: byPerson.get(p.email) }));
+  if (byPerson.has('')) people.push({ name: 'Unclaimed', cards: byPerson.get('') });
+  if (people.length === 0) return [...out, emptyState()];
   people.forEach((p, i) => {
     const id = `person-${i}`;
-    const active = p.cards.filter((c) => c.status !== 'done').length;
+    const open = p.cards.filter((c) => c.status !== 'done').length;
     const columns = el('div', { class: 'columns' });
     for (const st of ORDER) {
       const mine = p.cards.filter((c) => c.status === st);
@@ -347,8 +453,8 @@ function peopleView(s, ns) {
         el(
           'div',
           { class: `cell st-${st}${mine.length ? '' : ' vacant'}` },
-          el('h3', { class: 'cell-label', text: LABELS[st] }),
-          mine.length ? el('ul', { class: 'cards', 'aria-label': `${p.name}, ${LABELS[st].toLowerCase()}` }, mine.map((c) => card(c, { where: !ns, person: true }))) : null,
+          el('h3', { class: 'cell-label', text: labelOf(st) }),
+          mine.length ? el('ul', { class: 'cards', 'aria-label': `${p.name}, ${labelOf(st).toLowerCase()}` }, mine.map((c) => card(c, { where: !ns, person: true }))) : null,
         ),
       );
     }
@@ -356,55 +462,59 @@ function peopleView(s, ns) {
       el(
         'section',
         { class: 'person', 'aria-labelledby': id },
-        el('div', { class: 'person-head' }, el('h2', { id, text: p.name }), el('span', { class: 'sub', text: plural(active, 'open unit') })),
+        el('div', { class: 'person-head' }, el('h2', { id, text: p.name }), el('span', { class: 'sub', text: plural(open, 'open unit') })),
         columns,
       ),
     );
   });
-  const legend = el('div', { class: 'people-head', 'aria-hidden': 'true' }, ORDER.map((st) => el('span', { class: `st-${st}`, text: LABELS[st] })));
+  const legend = el('div', { class: 'people-head', 'aria-hidden': 'true' }, ORDER.map((st) => el('span', { class: `st-${st}`, text: labelOf(st) })));
   return [...out, legend, ...rows];
 }
 
+const TITLES = {
+  project: (r) => r.ns,
+  done: (r) => `Done in ${r.ns}`,
+  people: (r) => `People${r.ns ? ` in ${r.ns}` : ''}`,
+  projects: () => 'Projects',
+};
+
 function render(routeChanged) {
   const s = state.snapshot;
-  const route = parseRoute(location.hash);
+  const route = currentRoute();
   renderNav(route);
   renderFreshness();
   if (!s) return;
 
-  // Keep keyboard focus on the same card across a re-render.
-  const focused = document.activeElement?.closest?.('[data-key]')?.getAttribute('data-key') ?? null;
+  // Whatever held focus inside the view gets it back after the rebuild, by its key; nothing focused, nothing moves.
   const view = $('view');
-  const parts = route.view === 'project' ? projectView(s, route.ns) : route.view === 'people' ? peopleView(s, route.ns) : projectsView(s);
+  const key = view.contains(document.activeElement) ? focusKeyOf(document.activeElement) : null;
+  const parts =
+    route.view === 'project' ? projectView(s, route.ns)
+    : route.view === 'done' ? doneView(state.all, route.ns)
+    : route.view === 'people' ? peopleView(s, route.ns)
+    : projectsView(s);
   view.replaceChildren(...parts);
-
-  const title = route.view === 'project' ? route.ns : route.view === 'people' ? `People${route.ns ? ` in ${route.ns}` : ''}` : 'Projects';
-  document.title = `${title}, team board`;
+  document.title = `${TITLES[route.view](route)}, team board`;
 
   const foot = $('foot');
   foot.hidden = !(s.skipped > 0);
   foot.textContent = s.skipped > 0 ? `${plural(s.skipped, 'event')} couldn't be read and ${s.skipped === 1 ? 'was' : 'were'} left out.` : '';
 
-  if (routeChanged) view.querySelector('h1')?.focus();
-  else if (focused) {
-    for (const b of view.querySelectorAll('[data-key]')) {
-      if (b.getAttribute('data-key') === focused) {
-        b.focus();
-        break;
-      }
-    }
-  }
+  if (routeChanged) refocus(view, 'heading');
+  else refocus(view, key);
 }
 
 // ---------- side panel ----------
 
 function facts(c) {
   const rows = [
-    ['Status', el('span', { class: `status-word st-${c.status}`, text: LABELS[c.status] ?? c.status })],
+    ['Status', el('span', { class: `status-word st-${c.status}`, text: labelOf(c.status) })],
     ['Stage', strip(c)],
     ['Project', c.project],
-    ['Owner', c.owner ? c.owner.name : 'Nobody has claimed it'],
   ];
+  if (c.owner) rows.push(['Owner', c.owner.name]);
+  else if (c.status === 'done' && c.finishedBy) rows.push(['Finished by', c.finishedBy.name]);
+  else rows.push(['Owner', 'Nobody has claimed it']);
   const since = shortAgo(c.lastActivityAt);
   if (since) rows.push(['Last active', since]);
   if (c.cycle > 1) rows.push(['Review round', String(c.cycle)]);
@@ -455,9 +565,8 @@ function onPanelClosed() {
   state.panel = null;
   if (!was) return;
   // Give focus back to the card that opened the panel, even if a refresh rebuilt it.
-  let target = was.trigger?.isConnected ? was.trigger : null;
-  if (!target) for (const b of document.querySelectorAll('[data-key]')) if (b.getAttribute('data-key') === was.key) target = b;
-  (target ?? $('main')).focus();
+  if (was.trigger?.isConnected) was.trigger.focus();
+  else if (!refocus($('view'), was.key)) $('main').focus();
 }
 
 /** Keep Tab inside the open panel, and let Escape close it. */
@@ -496,9 +605,12 @@ function start() {
   });
   $('panel-close').addEventListener('click', closePanel);
   $('refresh').addEventListener('click', refreshNow);
+  // The new view's heading takes focus: the panel is forgotten first, so closing it gives focus to no card.
   window.addEventListener('hashchange', () => {
+    state.panel = null;
     closePanel();
     render(true);
+    if (currentRoute().view === 'done') void loadAll();
   });
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') void load();
@@ -511,4 +623,4 @@ function start() {
   void load();
 }
 
-start();
+if (typeof document !== 'undefined') start();

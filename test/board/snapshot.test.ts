@@ -63,11 +63,11 @@ function doc(root: string, ns: string, id: string, name: string, content: string
 }
 
 /** Finish a unit: advance to wrap_up, report done there, release the claim. */
-function finish(root: string, ns: string, id: string, at: string): void {
+function finish(root: string, ns: string, id: string, at: string, actor: Actor = jake): void {
   appendEvents(root, [
-    ev(ns, id, 'stage.advanced', { to: 'wrap_up' }, at),
-    ev(ns, id, 'report.recorded', report('wrap_up', 'done', at), at),
-    ev(ns, id, 'claim.released', { reason: 'done' }, at),
+    ev(ns, id, 'stage.advanced', { to: 'wrap_up' }, at, actor),
+    ev(ns, id, 'report.recorded', report('wrap_up', 'done', at), at, actor),
+    ev(ns, id, 'claim.released', { reason: 'done' }, at, actor),
   ]);
 }
 
@@ -126,6 +126,41 @@ describe('buildSnapshot', () => {
     // The counts still cover every unit, so the page can link to the older ones.
     expect(s.projects).toEqual([{ ns: NS, counts: { ready: 0, in_progress: 0, waiting_on_human: 0, blocked: 0, stale: 0, done: 5 } }]);
     expect(buildSnapshot(root, { ...OPTS, doneDays: 25 }).cards.map((c) => c.id).sort()).toEqual(['EDGE', 'FUTURE', 'OLD', 'RECENT']);
+  });
+
+  it('carries doneDays, and who finished each done unit (R87)', () => {
+    const root = store();
+    unit(root, NS, 'D-1', { actor: maria, at: daysAgo(5) });
+    finish(root, NS, 'D-1', daysAgo(4), maria);
+    // Maria later goes by another name: the latest one is shown.
+    add(root, NS, 'D-1', 'activity', {}, daysAgo(1), { ...maria, name: 'Maria L.' });
+    // Jake starts it and lets go, Maria claims and finishes it: she ended the claim. A later stray release from
+    // Jake ends nothing (replay ignores it), so it does not make him the finisher.
+    unit(root, NS, 'D-2', { at: daysAgo(6), release: true });
+    add(root, NS, 'D-2', 'claim.taken', { acknowledged: [], takeover_of: null }, daysAgo(3), maria);
+    finish(root, NS, 'D-2', daysAgo(2), maria);
+    add(root, NS, 'D-2', 'claim.released', { reason: 'manual' }, daysAgo(1.5), jake);
+    // Reported done at wrap_up, not released yet: the holder still has the claim and counts as the finisher.
+    unit(root, NS, 'D-3', { at: daysAgo(2) });
+    add(root, NS, 'D-3', 'stage.advanced', { to: 'wrap_up' }, daysAgo(1));
+    add(root, NS, 'D-3', 'report.recorded', report('wrap_up', 'done', daysAgo(1)), daysAgo(1));
+    unit(root, NS, 'OPEN', { at: minsAgo(5) });
+    unit(root, NS, 'OLD', { at: daysAgo(41), actor: maria });
+    finish(root, NS, 'OLD', daysAgo(40), maria);
+
+    const s = buildSnapshot(root, OPTS);
+    expect(s.doneDays).toBe(14);
+    expect(card(s, 'D-1')).toMatchObject({ status: 'done', owner: null, finishedBy: { email: maria.email, name: 'Maria L.' } });
+    expect(card(s, 'D-2').finishedBy).toEqual({ email: maria.email, name: 'Maria L.' });
+    expect(card(s, 'D-3')).toMatchObject({ status: 'done', finishedBy: { email: jake.email, name: 'Jake Nelson' } });
+    expect(card(s, 'OPEN').finishedBy).toBeNull();
+    // Whoever finished a card is listed with the people, so the people view can give them a row.
+    expect(s.people.map((p) => p.email)).toEqual([jake.email, maria.email]);
+
+    const all = buildSnapshot(root, { ...OPTS, doneDays: null });
+    expect(all.doneDays).toBeNull();
+    expect(all.cards.map((c) => c.id)).toContain('OLD');
+    expect(buildSnapshot(root, { ...OPTS, doneDays: 25 }).doneDays).toBe(25);
   });
 
   it('counts per project per status', () => {
