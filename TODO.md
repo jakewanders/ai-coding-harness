@@ -3,6 +3,17 @@
 Open items from the team collaboration work on `feat/team-collaboration`.
 Nothing on this branch has been pushed.
 
+## Status, 9:40 AM EST, Tue Dec 15, 2026 (end of overnight run 6)
+
+Every task in the plan is done (Tasks 1-23), reviewed task by task, then reviewed as a whole branch (`619e4d3..c57fd75`). One fix wave followed (`074f1f2`, `eb3a580`), and its re-review is clean. Verified from a clean clone at `eb3a580`: 1,516 tests pass, `dist/` is fresh, and a two-machine end-to-end run passed 8 of 8. Nothing has been pushed or merged.
+
+For Jake:
+- [ ] Read the decisions made overnight: rulings R54-R93, in the ledger's "Run 6" section, each with why and its cost if wrong. The morning message summarizes them.
+- [ ] Decide R93: after a takeover, the old holder's writes are accepted for up to 15 s on a stale clone.
+- [ ] Decide what to do with the branch: push, open a PR, or keep it local.
+- [ ] Optional polish left out of scope: a `harness doctor` CLI, setting the team name on init, `system infer` in team mode, re-capturing the README worked example, and the deferred minors in the ledger.
+- [ ] Still open from before: EI4 (unused config keys).
+
 ## Status, 3:10 AM EST, Tue Dec 15, 2026 (overnight run 6)
 
 Phase 2 is closed at `76ee45e`. Jake delegated every open decision; each one is a ruling (R54-R74) in the ledger with its reason and its cost if wrong.

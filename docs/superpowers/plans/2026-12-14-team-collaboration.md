@@ -749,11 +749,11 @@ export function buildSnapshot(storeRoot: string, opts: { now: Date; staleMinutes
   6. Ada advances DEMO-1 to done.
 - Each step prints one plain sentence. At the end, unless `open` is false, it starts the board on Ada's clone and prints the URL.
 
-- [ ] **Step 1: Write failing tests:** `demo ends with DEMO-1 done and DEMO-2 ready` (run with `open: false`), and `demo leaves the real home untouched`.
-- [ ] **Step 2:** Run. Expected: FAIL.
-- [ ] **Step 3:** Implement.
-- [ ] **Step 4:** Run. Expected: PASS.
-- [ ] **Step 5:** Build, then commit: `feat(cli): harness demo`.
+- [x] **Step 1: Write failing tests:** `demo ends with DEMO-1 done and DEMO-2 ready` (run with `open: false`), and `demo leaves the real home untouched`.
+- [x] **Step 2:** Run. Expected: FAIL.
+- [x] **Step 3:** Implement.
+- [x] **Step 4:** Run. Expected: PASS.
+- [x] **Step 5:** Build, then commit: `feat(cli): harness demo`.
 
 ### Task 23: Doctor, README, blueprint and changelog
 
@@ -764,15 +764,15 @@ export function buildSnapshot(storeRoot: string, opts: { now: Date; staleMinutes
 **Interfaces:**
 - `DoctorReport.vault` is replaced by `team: { path: string; remote: string | null; identity: { email: string | null; name: string | null }; pending: number; lastFetch: string | null; lockHeld: boolean }`. It renders a "Team" section.
 
-- [ ] **Step 1:** Write failing test: `doctor reports team remote, identity, pending and lock`.
-- [ ] **Step 2:** Run. Expected: FAIL.
-- [ ] **Step 3:** Implement the doctor change. Then update the docs:
+- [x] **Step 1:** Write failing test: `doctor reports team remote, identity, pending and lock`.
+- [x] **Step 2:** Run. Expected: FAIL.
+- [x] **Step 3:** Implement the doctor change. Then update the docs:
   - README gets a "Team setup" section with the commands from §7.7 and a "Board" section.
   - The README status line and blueprint §2 change from "makes no network calls" to "talks to the network only to sync the team store with git; never calls trackers, code hosts or chat".
   - Blueprint §4 describes the event store.
   - CHANGELOG gets an "Unreleased" entry with **Breaking: new store layout, `store:` replaced by `team:`, no import of old vaults**.
-- [ ] **Step 4:** Run `npm run typecheck && npm test && npm run build && npm run check:dist`. Expected: all PASS, including the vocabulary lint.
-- [ ] **Step 5:** Commit: `docs: team setup, board, and the network rule`.
+- [x] **Step 4:** Run `npm run typecheck && npm test && npm run build && npm run check:dist`. Expected: all PASS, including the vocabulary lint.
+- [x] **Step 5:** Commit: `docs: team setup, board, and the network rule`.
 
 ---
 
