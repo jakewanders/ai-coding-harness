@@ -34,6 +34,14 @@ export declare function redactOutgoing<T extends {
  * rule, never the matched text. The event actor is not screened.
  */
 export declare function screenOutgoing(items: ScreenItem[]): ScreenResult;
+/** Most file names kept on one commit record. */
+export declare const MAX_COMMIT_FILES = 200;
+/**
+ * The repo paths that are safe to store: any name that would fail the outgoing
+ * screen (a credential-shaped or email-shaped name) is left out rather than
+ * failing the write, because git has already made the commit. Capped at MAX_COMMIT_FILES.
+ */
+export declare function screenedPaths(paths: string[]): string[];
 /** Lowercased name segments: split on `_ - .`, whitespace and camelCase; leading dashes dropped. */
 export declare function segments(name: string): string[];
 /** True for names like `access_token`, `apiKey`, `GITHUB_TOKEN`, `--token`. A bare `key` is not one. */

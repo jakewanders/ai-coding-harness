@@ -153,21 +153,17 @@ function readBlobs(root, specs) {
     return out;
 }
 /**
- * Read events under `dir` (absolute, or relative to root) in git history order
- * (topological, oldest first); within a commit, by id. Content comes from the
- * commit that added each file, so working-tree edits and uncommitted files are
- * ignored. Invalid files go to `skipped`. Throws if git log fails.
+ * Event files added under `rel`, in git history order (topological, oldest
+ * first); within a commit, by file name. Null when the store has no commits.
+ * `accept` picks which added files count.
  */
-export function readEvents(root, dir) {
-    const events = [];
-    const skipped = [];
+function listLogItems(root, rel, accept) {
     if (storeHead(root) === null) {
         const g = runGit(root, ['rev-parse', '--git-dir']);
         if (!g.ok)
             throw new Error(`not a usable git repository at ${root}: ${g.stderr}`);
-        return { events, skipped }; // no commits yet
+        return null; // no commits yet
     }
-    const rel = (path.isAbsolute(dir) ? path.relative(root, dir) : dir).split(path.sep).join('/');
     const r = runGit(root, [
         '-c', 'core.quotepath=off', 'log', '--reverse', '--topo-order', '--no-renames',
         '--format=%x00%H', '--name-only', '--diff-filter=A', '--', rel,
@@ -182,12 +178,17 @@ export function readEvents(root, dir) {
         const [sha, ...lines] = chunk.split('\n');
         const files = lines
             .map((l) => unquote(l.trim()))
-            .filter((l) => l.startsWith(prefix) && l.endsWith('.json'))
+            .filter((l) => l.startsWith(prefix) && l.endsWith('.json') && accept(l))
             .sort((a, b) => path.posix.basename(a).localeCompare(path.posix.basename(b)));
         for (const file of files)
             items.push({ sha: sha.trim(), file });
     }
-    const blobs = items.length ? readBlobs(root, items.map((it) => `${it.sha}:${it.file}`)) : [];
+    return items;
+}
+/** Parse and validate one stream's items (with their blobs, in the same order); duplicates of an event id are dropped. */
+function decodeItems(items, blobs) {
+    const events = [];
+    const skipped = [];
     const seen = new Set();
     items.forEach((it, i) => {
         const raw = blobs[i];
@@ -214,6 +215,45 @@ export function readEvents(root, dir) {
         events.push(p.data);
     });
     return { events, skipped };
+}
+const relOf = (root, dir) => (path.isAbsolute(dir) ? path.relative(root, dir) : dir).split(path.sep).join('/');
+/**
+ * Read events under `dir` (absolute, or relative to root) in git history order
+ * (topological, oldest first); within a commit, by id. Content comes from the
+ * commit that added each file, so working-tree edits and uncommitted files are
+ * ignored. Invalid files go to `skipped`. Throws if git log fails.
+ */
+export function readEvents(root, dir) {
+    const items = listLogItems(root, relOf(root, dir), () => true);
+    if (items === null)
+        return { events: [], skipped: [] };
+    return decodeItems(items, items.length ? readBlobs(root, items.map((it) => `${it.sha}:${it.file}`)) : []);
+}
+/**
+ * Read every unit's events under one namespace with a single `git log` and a
+ * single `git cat-file`, however many units there are. Each unit's result is
+ * exactly what readEvents returns for its events directory. Units with no
+ * event files are absent from the map.
+ */
+export function readNamespaceEvents(root, ns) {
+    const out = new Map();
+    const base = `${ns.replace(/\/+$/, '')}/units/`;
+    const unitOf = (file) => /^([^/]+)\/events\/[^/]+$/.exec(file.slice(base.length))?.[1] ?? null;
+    const items = listLogItems(root, base.slice(0, -1), (f) => unitOf(f) !== null);
+    if (!items || items.length === 0)
+        return out;
+    const blobs = readBlobs(root, items.map((it) => `${it.sha}:${it.file}`));
+    const groups = new Map();
+    items.forEach((it, i) => {
+        const unit = unitOf(it.file);
+        const g = groups.get(unit) ?? { items: [], blobs: [] };
+        g.items.push(it);
+        g.blobs.push(blobs[i]);
+        groups.set(unit, g);
+    });
+    for (const [unit, g] of groups)
+        out.set(unit, decodeItems(g.items, g.blobs));
+    return out;
 }
 /** The current commit of the store, or null when there are none. */
 export function storeHead(root) {

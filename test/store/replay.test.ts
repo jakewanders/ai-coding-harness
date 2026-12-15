@@ -240,3 +240,14 @@ describe('replayUnit awaiting_answer', () => {
     expect(UnitStateSchema.safeParse(replayUnit([created(), blockedRep('define', ['q'])]).state).success).toBe(true);
   });
 });
+
+describe('claim identity', () => {
+  it('records the id of the event that set the claim, and a new id on every taking', () => {
+    const first = created();
+    const taken = ev('claim.taken', { acknowledged: [], takeover_of: null }, { actor: bob });
+    const { state } = replayUnit([first, taken]);
+    expect(state?.claim).toMatchObject({ id: taken.id, email: 'bob@example.com' });
+    expect(replayUnit([first]).state?.claim?.id).toBe(first.id);
+    expect(UnitStateSchema.safeParse(state).success).toBe(true);
+  });
+});

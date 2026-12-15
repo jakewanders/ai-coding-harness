@@ -4,7 +4,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { Actor } from '../../src/team/identity.js';
 import { EVENT_SCHEMA, newEventId, type HarnessEvent } from '../../src/store/events.js';
-import { appendEvents, ensureStore, eventsDir, readEvents, storeHead } from '../../src/store/log.js';
+import { appendEvents, ensureStore, eventsDir, readEvents, readNamespaceEvents, storeHead } from '../../src/store/log.js';
 import { makeTmpDir } from '../helpers/tmp.js';
 
 const repoRoot = path.resolve(__dirname, '../..');
@@ -267,5 +267,43 @@ describe('readEvents', () => {
     // e1 is the parent of both branches, so it must come first; e2/e3 are siblings in either order.
     expect(ids[0]).toBe(e1.id);
     expect([...ids].sort()).toEqual([e1.id, e2.id, e3.id].sort());
+  });
+});
+
+describe('readNamespaceEvents', () => {
+  function seedStore(units: string[]) {
+    const root = makeTmpDir('log-t');
+    ensureStore(root);
+    const a = actor('a@x.io');
+    const b = actor('b@x.io', 'Bea');
+    let t = new Date('2026-12-14T09:00:00.000Z').getTime();
+    const next = () => new Date((t += 7));
+    for (const u of units) {
+      appendEvents(root, [ev(a, next(), u), ev(b, next(), u)]);
+      appendEvents(root, [ev(b, next(), u)]);
+    }
+    // one commit holding events for two units, and a malformed file, and a doc json that is not an event
+    appendEvents(root, [ev(a, next(), units[0]!), ev(a, next(), units[1]!)]);
+    fs.writeFileSync(path.join(eventsDir(root, NS, units[0]!), 'bad.json'), '{nope');
+    gitOut(root, 'add', '-A');
+    spawnSync('git', ['-c', 'user.name=x', '-c', 'user.email=x@x.io', 'commit', '-q', '-m', 'bad'], { cwd: root });
+    // history from another namespace must not leak in
+    appendEvents(root, [{ ...ev(a, next(), 'U-1'), repo: 'github.com/other/app' }]);
+    return root;
+  }
+
+  it('matches per-unit readEvents exactly', () => {
+    const root = seedStore(['U-1', 'U-2', 'U-3']);
+    const all = readNamespaceEvents(root, NS);
+    expect([...all.keys()].sort()).toEqual(['U-1', 'U-2', 'U-3']);
+    for (const [unit, got] of all) expect(got).toEqual(readEvents(root, eventsDir(root, NS, unit)));
+    expect(all.get('U-1')!.skipped).toHaveLength(1);
+  });
+
+  it('is empty for an empty store or an unknown namespace', () => {
+    const root = makeTmpDir('log-t');
+    ensureStore(root);
+    expect(readNamespaceEvents(root, NS).size).toBe(0);
+    expect(readNamespaceEvents(seedStore(['U-1', 'U-2']), 'nope/x').size).toBe(0);
   });
 });

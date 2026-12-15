@@ -7,6 +7,11 @@ export declare const STATUS_ORDER: readonly UnitStatus[];
 export declare function lastActivity(state: UnitState, email: string, agent?: string): string | null;
 /** True when the unit has a claim whose holder has had no event for more than `staleMinutes`. */
 export declare function isStale(state: UnitState, now: Date, staleMinutes: number): boolean;
+/**
+ * Minutes since the claim holder was last active (Infinity when no time can be trusted, or no claim).
+ * By default any session of the holder counts; `agentOnly` looks at the holding session alone.
+ */
+export declare function claimIdleMinutes(state: UnitState, now: Date, agentOnly?: boolean): number;
 export type ClaimRelation = 'none' | 'mine' | 'mine_resume' | 'mine_parallel' | 'other_active' | 'other_stale';
 /** How the actor relates to the unit's claim (§7.4a). */
 export declare function claimRelation(state: UnitState, actor: Actor, now: Date, staleMinutes: number): ClaimRelation;

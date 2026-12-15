@@ -32,7 +32,7 @@ function touchActivity(state: UnitState, ev: HarnessEvent): UnitState {
 }
 
 function claimFrom(ev: HarnessEvent, acknowledged: string[], takeoverOf: string | null): NonNullable<UnitState['claim']> {
-  return { email: ev.actor.email, name: ev.actor.name, agent: ev.actor.agent, at: ev.at, acknowledged, takeover_of: takeoverOf };
+  return { id: ev.id, email: ev.actor.email, name: ev.actor.name, agent: ev.actor.agent, at: ev.at, acknowledged, takeover_of: takeoverOf };
 }
 
 /** Reduce one event onto the state. Returns null (with a reason) when the event cannot apply. */

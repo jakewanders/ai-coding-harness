@@ -162,6 +162,10 @@ describe('vcs status and commit', () => {
     await dispatch(unitTool, { action: 'advance', id: 'VCS-1', to: 'build' }, ctx);
     const wt = stateOf(ctx, 'VCS-1').worktree!;
     fs.writeFileSync(path.join(wt, 'feature.txt'), 'new\n');
+    fs.mkdirSync(path.join(wt, 'src'));
+    fs.writeFileSync(path.join(wt, 'src', 'deep.ts'), 'export {};\n');
+    // A name that would fail the outgoing screen must not stop the record of a commit git already made.
+    fs.writeFileSync(path.join(wt, 'secret=AAAAAAAAAAAAAAAAAAAAAAAAAAAA.txt'), 'x\n');
 
     const status = await dispatch(vcsTool, { action: 'status', id: 'VCS-1' }, ctx);
     expect(status.envelope.ok).toBe(true);
@@ -187,6 +191,7 @@ describe('vcs status and commit', () => {
     expect(after.stage).toBe('review');
     expect(after.commits).toHaveLength(1);
     expect(after.commits[0]).toMatchObject({ message: 'VCS-1: add feature', cycle: 0 });
+    expect(after.commits[0]!.files).toEqual(['feature.txt', 'src/deep.ts']);
     expect(runGit(['log', '-1', '--format=%s'], wt)).toBe('VCS-1: add feature');
     expect(runGit(['status', '--porcelain'], wt)).toBe('');
 

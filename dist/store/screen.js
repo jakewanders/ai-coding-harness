@@ -66,6 +66,17 @@ export function screenOutgoing(items) {
     }
     return findings.length ? { ok: false, findings } : { ok: true };
 }
+/** Most file names kept on one commit record. */
+export const MAX_COMMIT_FILES = 200;
+/**
+ * The repo paths that are safe to store: any name that would fail the outgoing
+ * screen (a credential-shaped or email-shaped name) is left out rather than
+ * failing the write, because git has already made the commit. Capped at MAX_COMMIT_FILES.
+ */
+export function screenedPaths(paths) {
+    const kept = paths.filter((p) => p.length > 0 && p.length <= 500 && screenOutgoing([{ where: 'file', text: p, kind: 'data' }]).ok);
+    return kept.slice(0, MAX_COMMIT_FILES);
+}
 /** Lowercased name segments: split on `_ - .`, whitespace and camelCase; leading dashes dropped. */
 export function segments(name) {
     return name

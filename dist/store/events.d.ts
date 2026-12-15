@@ -157,6 +157,7 @@ export declare const EVENT_DATA_SCHEMAS: {
             message: z.ZodString;
             at: z.ZodString;
             cycle: z.ZodNumber;
+            files: z.ZodOptional<z.ZodArray<z.ZodString>>;
         }, z.core.$strip>;
     }, z.core.$strip>;
     'pr.recorded': z.ZodObject<{

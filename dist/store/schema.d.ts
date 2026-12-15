@@ -28,6 +28,7 @@ export declare const CommitRecordSchema: z.ZodObject<{
     message: z.ZodString;
     at: z.ZodString;
     cycle: z.ZodNumber;
+    files: z.ZodOptional<z.ZodArray<z.ZodString>>;
 }, z.core.$strip>;
 export declare const PrRecordSchema: z.ZodObject<{
     url: z.ZodString;
@@ -148,6 +149,7 @@ export declare const UnitStateSchema: z.ZodObject<{
         message: z.ZodString;
         at: z.ZodString;
         cycle: z.ZodNumber;
+        files: z.ZodOptional<z.ZodArray<z.ZodString>>;
     }, z.core.$strip>>;
     runs: z.ZodArray<z.ZodObject<{
         id: z.ZodString;
@@ -228,6 +230,7 @@ export declare const UnitStateSchema: z.ZodObject<{
     }, z.core.$strip>>;
     siblings: z.ZodOptional<z.ZodArray<z.ZodString>>;
     claim: z.ZodOptional<z.ZodNullable<z.ZodObject<{
+        id: z.ZodOptional<z.ZodString>;
         email: z.ZodString;
         name: z.ZodString;
         agent: z.ZodString;

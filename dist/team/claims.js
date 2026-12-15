@@ -31,6 +31,16 @@ export function isStale(state, now, staleMinutes) {
         return false;
     return idleMs(lastActivity(state, claim.email), claim.at, now) > staleMinutes * MS_PER_MIN;
 }
+/**
+ * Minutes since the claim holder was last active (Infinity when no time can be trusted, or no claim).
+ * By default any session of the holder counts; `agentOnly` looks at the holding session alone.
+ */
+export function claimIdleMinutes(state, now, agentOnly = false) {
+    const claim = state.claim;
+    if (!claim)
+        return Infinity;
+    return idleMs(lastActivity(state, claim.email, agentOnly ? claim.agent : undefined), claim.at, now) / MS_PER_MIN;
+}
 /** How the actor relates to the unit's claim (§7.4a). */
 export function claimRelation(state, actor, now, staleMinutes) {
     const claim = state.claim;

@@ -25,7 +25,7 @@ function touchActivity(state, ev) {
     return { ...state, last_activity: [...rest, { email: ev.actor.email, agent: ev.actor.agent, at: ev.at }] };
 }
 function claimFrom(ev, acknowledged, takeoverOf) {
-    return { email: ev.actor.email, name: ev.actor.name, agent: ev.actor.agent, at: ev.at, acknowledged, takeover_of: takeoverOf };
+    return { id: ev.id, email: ev.actor.email, name: ev.actor.name, agent: ev.actor.agent, at: ev.at, acknowledged, takeover_of: takeoverOf };
 }
 /** Reduce one event onto the state. Returns null (with a reason) when the event cannot apply. */
 function step(state, ev) {

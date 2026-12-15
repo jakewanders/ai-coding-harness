@@ -13,18 +13,27 @@ export declare function appendEvents(root: string, events: HarnessEvent[], docs?
     rel: string;
     content: string;
 }>, message?: string): void;
-/**
- * Read events under `dir` (absolute, or relative to root) in git history order
- * (topological, oldest first); within a commit, by id. Content comes from the
- * commit that added each file, so working-tree edits and uncommitted files are
- * ignored. Invalid files go to `skipped`. Throws if git log fails.
- */
-export declare function readEvents(root: string, dir: string): {
+type ReadResult = {
     events: HarnessEvent[];
     skipped: Array<{
         file: string;
         reason: string;
     }>;
 };
+/**
+ * Read events under `dir` (absolute, or relative to root) in git history order
+ * (topological, oldest first); within a commit, by id. Content comes from the
+ * commit that added each file, so working-tree edits and uncommitted files are
+ * ignored. Invalid files go to `skipped`. Throws if git log fails.
+ */
+export declare function readEvents(root: string, dir: string): ReadResult;
+/**
+ * Read every unit's events under one namespace with a single `git log` and a
+ * single `git cat-file`, however many units there are. Each unit's result is
+ * exactly what readEvents returns for its events directory. Units with no
+ * event files are absent from the map.
+ */
+export declare function readNamespaceEvents(root: string, ns: string): Map<string, ReadResult>;
 /** The current commit of the store, or null when there are none. */
 export declare function storeHead(root: string): string | null;
+export {};

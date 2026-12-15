@@ -53,7 +53,7 @@ describe('a unit flow on the event store', () => {
     expect(s.evidence.map((e) => [e.kind, e.cycle])).toEqual([['self_critique', 0], ['pii', 0]]);
     expect(s.runs).toHaveLength(1);
     expect(s.runs[0]).toMatchObject({ command: 'echo green', exit: 0, cycle: 0, summary: 'green' });
-    expect(s.commits).toEqual([{ sha, message: 'EF-1: add export', at, cycle: 0 }]);
+    expect(s.commits).toEqual([{ sha, message: 'EF-1: add export', at, cycle: 0, files: ['feature.txt'] }]);
     expect(s.timers.map((t) => [t.stage, t.ended_at])).toEqual([['define', at], ['build', at], ['review', null]]);
     expect(s.worktree).toBeNull();
     expect(s.history!.map((h) => h.replace(`${at} `, ''))).toEqual([

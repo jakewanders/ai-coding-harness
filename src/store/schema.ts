@@ -36,6 +36,8 @@ export const CommitRecordSchema = z.object({
   message: z.string(),
   at: iso,
   cycle: z.number().int().nonnegative(),
+  /** Repo-relative paths the commit changed. Absent on commits recorded before this field existed. */
+  files: z.array(z.string()).optional(),
 });
 
 export const PrRecordSchema = z.object({
@@ -106,6 +108,8 @@ export const UnitStateSchema = z.object({
   siblings: z.array(z.string()).optional(),
   claim: z
     .object({
+      /** Id of the event that set the claim; changes whenever the holder does. */
+      id: z.string().optional(),
       email: z.string(),
       name: z.string(),
       agent: z.string(),

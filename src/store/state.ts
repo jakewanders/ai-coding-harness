@@ -9,7 +9,7 @@ export type SourceKind = 'ticket' | 'pr' | 'url' | 'file' | 'conversation' | 'te
 export type ReviewVerdict = 'ship' | 'needs_attention' | 'not_ready';
 
 export interface RunRecord { id: string; command: string; exit: number; summary: string; log: string; started_at: string; ended_at: string; cycle?: number }
-export interface CommitRecord { sha: string; message: string; at: string; cycle: number }
+export interface CommitRecord { sha: string; message: string; at: string; cycle: number; files?: string[] }
 export interface Thread { id: string; author: string; body: string; path?: string; line?: number; resolved: boolean }
 export interface PrRecord { url: string; number: number | null; base: string; head: string; opened_at: string; threads: Thread[] }
 export interface TimerRecord { stage: StageName; started_at: string; ended_at: string | null; idle_gaps_ms: number }
@@ -32,7 +32,7 @@ export interface UnitState {
   bot?: { round: number; status: string; threads: Thread[] }
   /** Batch siblings: other unit ids run in the same batch group. */
   siblings?: string[]
-  claim?: { email: string; name: string; agent: string; at: string; acknowledged: string[]; takeover_of: string | null } | null
+  claim?: { id?: string; email: string; name: string; agent: string; at: string; acknowledged: string[]; takeover_of: string | null } | null
   depends?: string[]
   /** True while the latest report is blocked with questions and nothing has answered or moved past it. */
   awaiting_answer?: boolean

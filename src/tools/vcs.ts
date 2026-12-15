@@ -16,6 +16,7 @@ import { writeLocal } from '../store/local.js';
 import { homeRelative } from '../store/paths.js';
 import type { CommitRecord } from '../store/state.js';
 import { loadUnit, note, record, type LoadedUnit } from '../store/units.js';
+import { screenedPaths } from '../store/screen.js';
 import { readSharedDoc } from '../store/workdir.js';
 
 function setBranch(value: string | null): EventDraft {
@@ -188,7 +189,9 @@ export const vcsTool = defineTool({
           if (!commit.ok) return fail(`vcs commit: git commit failed: ${commit.stderr || commit.stdout}`);
           const sha = git(['rev-parse', 'HEAD'], dir).stdout;
           const at = ctx.now().toISOString();
-          const commitRec: CommitRecord = { sha, message: input.message, at, cycle: unit.state.cycle };
+          const changed = git(['diff-tree', '--no-commit-id', '--name-only', '-r', '--root', '-z', 'HEAD'], dir);
+          const files = screenedPaths(changed.ok ? changed.stdout.split('\0').filter(Boolean) : []);
+          const commitRec: CommitRecord = { sha, message: input.message, at, cycle: unit.state.cycle, files };
           const moved = unit.state.stage === 'build';
           const drafts: EventDraft[] = [{ type: 'commit.recorded', data: { commit: commitRec } }];
           if (branch && branch !== unit.state.branch) drafts.push(setBranch(branch));

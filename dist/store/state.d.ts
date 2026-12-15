@@ -20,6 +20,7 @@ export interface CommitRecord {
     message: string;
     at: string;
     cycle: number;
+    files?: string[];
 }
 export interface Thread {
     id: string;
@@ -95,6 +96,7 @@ export interface UnitState {
     /** Batch siblings: other unit ids run in the same batch group. */
     siblings?: string[];
     claim?: {
+        id?: string;
         email: string;
         name: string;
         agent: string;
