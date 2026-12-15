@@ -14,6 +14,7 @@ import { action, askUserLines, defineTool, fail, result, type ToolContext, type 
 import { selectDocs } from '../kits/select.js';
 import type { EventDraft } from '../store/events.js';
 import { startUnitId } from '../store/ids.js';
+import { foreignPullRepo } from '../store/pull-repo.js';
 import { ID_RULE, MAX_ID, isSafeId } from '../store/local.js';
 import { own } from '../store/own.js';
 import type { Report, SourceKind, StageName, UnitState } from '../store/state.js';
@@ -154,6 +155,11 @@ export const unitTool = defineTool({
       }),
       handler: async (input, ctx) => {
         const ns = toolNamespace(ctx);
+        // Its number would name this repo's pull of that number (closing review m8).
+        const foreign = input.source === 'pr' && input.ref ? foreignPullRepo(input.ref, ns) : null;
+        if (foreign) {
+          return fail(`unit start: ${safeText(input.ref!.trim(), 200)} is a pull request of ${foreign}, not of ${ns}; start it from a checkout of ${foreign}`);
+        }
         const id = startUnitId(input);
         if (input.source === 'file' && !input.ref && input.text === undefined) return fail('unit start: file sources need a ref (the path) or text');
         if (id === null) {
