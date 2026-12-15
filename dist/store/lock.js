@@ -138,8 +138,25 @@ export function withLock(file, fn, opts = {}) {
             throw new LockTimeoutError(file, held?.info?.pid ?? null);
         sleep(STEP_MS);
     }
+    /** Stamp the held lock with the current time, so a long but live holder never looks stale. */
+    const refresh = () => {
+        underGuard(file, Date.now() + 5_000, () => {
+            if (readLock(file)?.raw !== mine)
+                return; // not ours any more
+            const next = JSON.stringify({ pid: process.pid, at: Date.now() });
+            const tmp = `${file}.${process.pid}.tmp`;
+            try {
+                fs.writeFileSync(tmp, next);
+                fs.renameSync(tmp, file);
+                mine = next;
+            }
+            catch {
+                fs.rmSync(tmp, { force: true });
+            }
+        });
+    };
     try {
-        return fn();
+        return fn(refresh);
     }
     finally {
         // Release only if the file is still exactly ours, checked under the guard.

@@ -5,7 +5,7 @@ import path from 'node:path';
 import { git } from '../git/exec.js';
 import { EventSchema } from './events.js';
 import { withLock } from './lock.js';
-import { STORE_BOT as BOT, repairStore, storeEnv, storeRef } from './repo.js';
+import { STORE_BOT as BOT, repairStore, storeEnv, storeProblem, storeRef } from './repo.js';
 export const TEAM_FILE = 'harness-team.yaml';
 const TEAM_FILE_CONTENT = 'schema: 1\nname: null\n';
 const GIT_ENV = () => storeEnv();
@@ -20,7 +20,11 @@ const lockFile = writeLockFile;
 function authorArgs(who) {
     return ['-c', `user.name=${who.name}`, '-c', `user.email=${who.email}`, '-c', 'commit.gpgsign=false'];
 }
-/** Create the store directory, init git (branch main) when needed, and commit harness-team.yaml if absent. */
+/**
+ * Create the store directory, init git (branch main) when needed, and commit harness-team.yaml if absent. A git
+ * repository that already has commits but no harness-team.yaml is someone's project, not a store: refused,
+ * untouched (R76).
+ */
 export function ensureStore(root) {
     fs.mkdirSync(root, { recursive: true });
     if (!fs.existsSync(path.join(root, '.git'))) {
@@ -31,6 +35,9 @@ export function ensureStore(root) {
     const file = path.join(root, TEAM_FILE);
     if (fs.existsSync(file))
         return;
+    if (git(['rev-parse', '--verify', '-q', 'HEAD^{commit}'], root, GIT_ENV()).ok) {
+        throw new Error(`${root} is not a team store (a git repository with commits and no ${TEAM_FILE}); set HARNESS_VAULT or team.path to the team store`);
+    }
     withLock(lockFile(root), () => {
         if (fs.existsSync(file))
             return;
@@ -96,6 +103,9 @@ function holdsStreams(dir) {
  * A rebase left behind by a killed sync is undone first, so nothing is ever committed on a detached HEAD.
  */
 export function withWriteLock(root, fn) {
+    const problem = storeProblem(root);
+    if (problem)
+        throw new Error(`refused to write: ${problem}`);
     return withLock(lockFile(root), () => {
         repairStore(root);
         return fn((events, docs, message) => commitBatch(root, events, docs, message));

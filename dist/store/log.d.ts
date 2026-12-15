@@ -2,7 +2,11 @@ import { type HarnessEvent } from './events.js';
 export declare const TEAM_FILE = "harness-team.yaml";
 /** The store's write lock file. */
 export declare const writeLockFile: (root: string) => string;
-/** Create the store directory, init git (branch main) when needed, and commit harness-team.yaml if absent. */
+/**
+ * Create the store directory, init git (branch main) when needed, and commit harness-team.yaml if absent. A git
+ * repository that already has commits but no harness-team.yaml is someone's project, not a store: refused,
+ * untouched (R76).
+ */
 export declare function ensureStore(root: string): void;
 /** `<root>/<ns>/units/<unit>/events` */
 export declare function eventsDir(root: string, ns: string, unit: string): string;

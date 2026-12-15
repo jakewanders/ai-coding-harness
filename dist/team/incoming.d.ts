@@ -9,7 +9,8 @@ export type Verdict = {
 export declare function safeShow(text: string): string;
 /**
  * Whether `file` is a path the engine writes: an event or doc version of a unit, or a ledger event, under a
- * namespace the store accepts. A namespace may itself hold a `units` or `ledger` segment, so every split is tried.
+ * namespace the store accepts. A namespace may itself hold a `units` or `ledger` segment, so splits are tried left
+ * to right; the first that lands in an `events` or `docs` folder decides.
  */
 export declare function isLayoutPath(file: string): boolean;
 /**

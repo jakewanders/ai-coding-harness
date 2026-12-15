@@ -35,11 +35,13 @@ export declare function fetchThrottled(root: string, opts?: {
 export declare function pendingCount(root: string): number;
 /**
  * Push local commits to the team remote. A reject fetches, rebases (holding the write lock for that step only)
- * and retries. Never forces. Waits for a push already running on this machine instead of failing at once.
+ * and retries. Never forces. Waits a bounded time for a push already running on this machine; past that it
+ * reports the commits pending (ok, not pushed): the running one pushes them (R77).
  */
 export declare function pushWithRetry(root: string, opts?: {
     retries?: number;
     timeoutMs?: number;
+    lockWaitMs?: number;
 }): PushResult;
 /**
  * Ask for a background push after a local commit. The dirty flag is set first, then the push lock is tested: a
@@ -49,8 +51,10 @@ export declare function pushWithRetry(root: string, opts?: {
 export declare function kickBackgroundSync(root: string, cliPath: string): void;
 /**
  * The background sync: fetch (throttled), then, holding the push lock, push while the dirty flag is set, clearing
- * it before each push. After releasing the lock the flag is checked again, so a request made during the last push
- * is not lost. Exits at once when another sync holds the push lock: that one sees the flag.
+ * it before each push and refreshing the lock's stamp. One hold makes at most PUSHES_PER_HOLD pushes; after each
+ * release the flag is checked again and the loop takes the lock anew, so a request made during the last push is
+ * not lost and a waiting foreground push gets its turn (R77). Exits at once when another sync holds the push lock:
+ * that one sees the flag.
  */
 export declare function runSyncLoop(root: string): {
     ok: boolean;

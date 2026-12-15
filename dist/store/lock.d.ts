@@ -7,7 +7,7 @@ export declare class LockTimeoutError extends Error {
  * Run fn while holding an exclusive lock file. Synchronous and cross-process; not reentrant.
  * Stale locks (older than staleMs, or held by a dead pid) are broken.
  */
-export declare function withLock<T>(file: string, fn: () => T, opts?: {
+export declare function withLock<T>(file: string, fn: (refresh: () => void) => T, opts?: {
     staleMs?: number;
     waitMs?: number;
 }): T;

@@ -32,11 +32,13 @@ function decode(raw: string): string | null {
 
 /**
  * Whether `file` is a path the engine writes: an event or doc version of a unit, or a ledger event, under a
- * namespace the store accepts. A namespace may itself hold a `units` or `ledger` segment, so every split is tried.
+ * namespace the store accepts. A namespace may itself hold a `units` or `ledger` segment, so splits are tried left
+ * to right; the first that lands in an `events` or `docs` folder decides.
  */
 export function isLayoutPath(file: string): boolean {
   const parts = file.split('/');
-  for (let i = 1; i < parts.length - 2; i++) {
+  // A namespace is a host and at least one more segment.
+  for (let i = 2; i < parts.length - 2; i++) {
     const folder = parts[i];
     if (folder !== 'units' && folder !== 'ledger') continue;
     if (!isSafeNamespace(parts.slice(0, i).join('/')) || !isSafeId(parts[i + 1]!)) continue;
@@ -44,7 +46,11 @@ export function isLayoutPath(file: string): boolean {
     const last = rest.at(-1)!;
     if (!rest.every((seg) => FILE_SEGMENT.test(seg))) continue;
     if (rest.length === 2 && rest[0] === 'events' && last.endsWith('.json')) return true;
-    if (folder === 'units' && rest.length >= 3 && rest[0] === 'docs') return true;
+    // Docs as writers make them: `docs/<name>/<file>`, or `docs/reviews/<cycle>.json/<file>`.
+    if (folder === 'units' && rest[0] === 'docs' && (rest.length === 3 || (rest.length === 4 && rest[1] === 'reviews'))) return true;
+    // Inside a stream's events or docs but not in its shape: never read as a deeper namespace's stream (findDigests
+    // matches from the right, so a nested `units/<id>/docs` would show a phantom unit).
+    if (rest[0] === 'events' || rest[0] === 'docs') return false;
   }
   return false;
 }
@@ -130,6 +136,7 @@ export function validateIncoming(root: string, base: string | null, up: string):
       detail: `refused incoming commit ${c.sha.slice(0, 12)} by ${safeShow(c.author)}: ${why}. Nothing was applied; remove it from the team remote to sync again`,
     });
     if (c.parents.length > 1) return refuse('it is a merge commit');
+    if (c.parents.length === 0 && base !== null) return refuse('it starts a new history');
     for (const ch of c.changes) {
       const shown = safeShow(ch.path ?? ch.raw);
       if (ch.path === null) return refuse(`a path is not UTF-8 (${shown})`);

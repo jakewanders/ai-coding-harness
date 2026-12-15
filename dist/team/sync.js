@@ -5,7 +5,7 @@ import path from 'node:path';
 import { git } from '../git/exec.js';
 import { TEAM_FILE, writeLockFile } from '../store/log.js';
 import { LockTimeoutError, lockHeld, withLock } from '../store/lock.js';
-import { STORE_BOT, rebaseState, repairStore, resetStagedAdds, storeBranch, storeEnv } from '../store/repo.js';
+import { STORE_BOT, rebaseMarkerFile, rebaseState, repairStore, resetStagedAdds, storeBranch, storeEnv } from '../store/repo.js';
 import { validateIncoming } from './incoming.js';
 /**
  * Sync of the team store with its remote (§7.3). Fetch runs with no lock; the incoming range is checked (R73) and
@@ -25,11 +25,16 @@ const WRITE_LOCK_WAIT_MS = 10_000;
 const PUSH_PASS_MS = (PUSH_RETRIES + 1) * (2 * NET_TIMEOUT_MS + WRITE_LOCK_WAIT_MS);
 /** The push lock is stale only well past the longest legal pass (a dead holder is broken at once). */
 export const PUSH_LOCK_STALE_MS = 2 * PUSH_PASS_MS;
-/** A foreground push waits this long for a running one instead of failing at once. */
-const PUSH_LOCK_WAIT_MS = PUSH_PASS_MS + 5_000;
+/** A foreground push waits this long for a running one, then reports its commits pending (R77). */
+const PUSH_LOCK_WAIT_MS = NET_TIMEOUT_MS + 5_000;
+/** At most this many pushes per push-lock hold, so a waiting foreground push gets its turn (R77). */
+const PUSHES_PER_HOLD = 3;
+/** Attached gc gets its own lock: a long repack never holds (or risks breaking) the write lock. */
+const GC_LOCK_STALE_MS = 30 * 60_000;
 export const pushLockFile = (root) => path.join(root, '.git', 'harness-push.lock');
 export const dirtyFile = (root) => path.join(root, '.git', 'harness-push.dirty');
 export const fetchStampFile = (root) => path.join(root, '.git', 'harness-fetch.stamp');
+const gcLockFile = (root) => path.join(root, '.git', 'harness-gc.lock');
 const UNSAFE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Cs}]/gu;
 /** A detail safe to show: no credentials in urls, no control characters, one line, capped. */
 export function scrubDetail(text) {
@@ -123,9 +128,17 @@ function revParse(root, ref) {
 function isAncestor(root, a, b) {
     return git(['merge-base', '--is-ancestor', a, b], root, storeEnv()).ok;
 }
+/**
+ * The last upstream this store accepted. Fetch never moves it: it lands in incomingRef, and only an accepted
+ * integration (or our own push) moves this one. So a refused upstream stays refused, and a rewrite is detected
+ * against what the remote had when we last agreed with it (R75).
+ */
 const upstreamRef = (branch) => `refs/remotes/${REMOTE}/${branch}`;
+const INCOMING = 'refs/harness/incoming';
+const incomingRef = (branch) => `${INCOMING}/${branch}`;
 function fetchRemote(root, timeoutMs) {
-    const r = netGit(root, ['fetch', '-q', '--no-tags', REMOTE], timeoutMs);
+    // `--refmap=` stops git from also moving the remote-tracking refs on its own.
+    const r = netGit(root, ['fetch', '-q', '--no-tags', '--prune', '--refmap=', REMOTE, `+refs/heads/*:${INCOMING}/*`], timeoutMs);
     return r.ok ? { ok: true, detail: 'fetched' } : { ok: false, detail: scrubDetail(`fetch failed: ${r.stderr || 'no output'}`) };
 }
 /**
@@ -139,12 +152,23 @@ function integrate(root) {
             repairStore(root);
             resetStagedAdds(root);
             const branch = storeBranch(root);
-            const up = revParse(root, upstreamRef(branch));
+            const up = revParse(root, incomingRef(branch));
+            const accepted = revParse(root, upstreamRef(branch));
+            if (accepted && (!up || !isAncestor(root, accepted, up))) {
+                return {
+                    ok: false,
+                    detail: `refused: the team repo's history was rewritten upstream (its ${branch} no longer contains ${accepted.slice(0, 12)}). ` +
+                        'Nothing was applied and local commits are kept. To recover, whoever rewrote it restores the old history, or everyone joins the team again',
+                };
+            }
             if (!up)
                 return { ok: true, detail: 'the team remote has no commits yet' };
+            const accept = () => void git(['update-ref', upstreamRef(branch), up], root, storeEnv());
             const base = revParse(root, `refs/heads/${branch}`);
-            if (base && isAncestor(root, up, base))
+            if (base && isAncestor(root, up, base)) {
+                accept();
                 return { ok: true, detail: 'up to date' };
+            }
             const verdict = validateIncoming(root, base, up);
             if (!verdict.ok)
                 return { ok: false, detail: scrubDetail(verdict.detail) };
@@ -157,14 +181,21 @@ function integrate(root) {
                 const ff = git(['merge', '-q', '--ff-only', up], root, env);
                 if (!ff.ok)
                     return { ok: false, detail: scrubDetail(`could not fast-forward the team store: ${ff.stderr}`) };
+                accept();
                 return { ok: true, detail: `took ${verdict.commits} new commit${verdict.commits === 1 ? '' : 's'}` };
             }
+            // The marker says this rebase is ours: only then may a later writer undo it, should this process die (R76).
+            fs.writeFileSync(rebaseMarkerFile(root), '');
             const rb = git(['rebase', '-q', up], root, env);
             if (!rb.ok) {
                 if (rebaseState(root))
                     git(['rebase', '--abort'], root, env);
+                if (!rebaseState(root))
+                    fs.rmSync(rebaseMarkerFile(root), { force: true });
                 return { ok: false, detail: scrubDetail(`could not rebase local commits onto the team remote, so nothing changed: ${rb.stderr}`) };
             }
+            fs.rmSync(rebaseMarkerFile(root), { force: true });
+            accept();
             return { ok: true, detail: `took ${verdict.commits} new commit${verdict.commits === 1 ? '' : 's'} and rebased local ones on them` };
         }, { waitMs: WRITE_LOCK_WAIT_MS });
     }
@@ -235,7 +266,7 @@ export function pendingCount(root) {
     return pending(root, storeBranch(root));
 }
 /** Push the branch, rebasing onto the remote and retrying on a reject. The caller holds the push lock. */
-function pushUnlocked(root, retries, timeoutMs) {
+function pushUnlocked(root, retries, timeoutMs, refresh) {
     for (let attempt = 0;; attempt++) {
         const branch = storeBranch(root);
         const count = pending(root, branch);
@@ -243,12 +274,16 @@ function pushUnlocked(root, retries, timeoutMs) {
             return { ok: true, pushed: false, detail: 'up to date' };
         const ref = `refs/heads/${branch}`;
         // The branch ref, never HEAD: a rebase elsewhere may have HEAD detached. A plain refspec: never a forced update.
+        refresh(); // a live holder never looks stale (R77)
         const p = netGit(root, ['push', '--porcelain', '--set-upstream', REMOTE, `${ref}:${ref}`], timeoutMs);
         if (p.ok)
             return { ok: true, pushed: true, detail: `pushed ${count} commit${count === 1 ? '' : 's'}` };
-        const rejected = !p.timedOut && (/^!\t/m.test(p.stdout) || /\[rejected\]|non-fast-forward|fetch first/.test(p.stderr));
-        if (!rejected)
-            return { ok: false, pushed: false, detail: scrubDetail(`push failed: ${p.stderr || p.stdout || 'no output'}`) };
+        // Only a plain `[rejected]` (fetch first, non-fast-forward) is a race to retry. `[remote rejected]` (a hook, a
+        // protected branch) is the remote saying no: reported at once.
+        const rejected = !p.timedOut && /\[rejected\]/.test(`${p.stdout}\n${p.stderr}`);
+        if (!rejected) {
+            return { ok: false, pushed: false, detail: scrubDetail(`push failed: ${[p.stdout, p.stderr].filter(Boolean).join(' ') || 'no output'}`) };
+        }
         if (attempt >= retries) {
             return { ok: false, pushed: false, detail: `push rejected ${attempt + 1} times: the team remote kept moving` };
         }
@@ -263,7 +298,8 @@ function pushUnlocked(root, retries, timeoutMs) {
 }
 /**
  * Push local commits to the team remote. A reject fetches, rebases (holding the write lock for that step only)
- * and retries. Never forces. Waits for a push already running on this machine instead of failing at once.
+ * and retries. Never forces. Waits a bounded time for a push already running on this machine; past that it
+ * reports the commits pending (ok, not pushed): the running one pushes them (R77).
  */
 export function pushWithRetry(root, opts = {}) {
     const store = checkStore(root);
@@ -272,11 +308,13 @@ export function pushWithRetry(root, opts = {}) {
     if (store.solo)
         return { ok: true, pushed: false, detail: 'solo' };
     try {
-        return withLock(pushLockFile(root), () => pushUnlocked(root, opts.retries ?? PUSH_RETRIES, opts.timeoutMs ?? NET_TIMEOUT_MS), { staleMs: PUSH_LOCK_STALE_MS, waitMs: PUSH_LOCK_WAIT_MS });
+        return withLock(pushLockFile(root), (refresh) => pushUnlocked(root, opts.retries ?? PUSH_RETRIES, opts.timeoutMs ?? NET_TIMEOUT_MS, refresh), { staleMs: PUSH_LOCK_STALE_MS, waitMs: opts.lockWaitMs ?? PUSH_LOCK_WAIT_MS });
     }
     catch (e) {
-        if (e instanceof LockTimeoutError)
-            return { ok: false, pushed: false, detail: 'another push on this machine is still running' };
+        if (e instanceof LockTimeoutError) {
+            const n = pending(root, storeBranch(root));
+            return { ok: true, pushed: false, detail: `pending: another push on this machine is still running, and it pushes these ${n} commit${n === 1 ? '' : 's'} too` };
+        }
         return { ok: false, pushed: false, detail: scrubDetail(e.message) };
     }
 }
@@ -320,9 +358,9 @@ export function kickBackgroundSync(root, cliPath) {
 /** Run git's own housekeeping attached, under the write lock, so it never races a rebase (Task 13 carry). */
 function maintain(root) {
     try {
-        withLock(writeLockFile(root), () => {
+        withLock(gcLockFile(root), () => {
             git(['gc', '--auto', '--quiet'], root, storeEnv([['gc.auto', '6700'], ['gc.autoDetach', 'false'], ['maintenance.autoDetach', 'false']]));
-        }, { waitMs: 0 });
+        }, { staleMs: GC_LOCK_STALE_MS, waitMs: 0 });
     }
     catch {
         // busy: next time
@@ -330,8 +368,10 @@ function maintain(root) {
 }
 /**
  * The background sync: fetch (throttled), then, holding the push lock, push while the dirty flag is set, clearing
- * it before each push. After releasing the lock the flag is checked again, so a request made during the last push
- * is not lost. Exits at once when another sync holds the push lock: that one sees the flag.
+ * it before each push and refreshing the lock's stamp. One hold makes at most PUSHES_PER_HOLD pushes; after each
+ * release the flag is checked again and the loop takes the lock anew, so a request made during the last push is
+ * not lost and a waiting foreground push gets its turn (R77). Exits at once when another sync holds the push lock:
+ * that one sees the flag.
  */
 export function runSyncLoop(root) {
     const store = checkStore(root);
@@ -344,7 +384,7 @@ export function runSyncLoop(root) {
     let first = true;
     for (;;) {
         try {
-            withLock(pushLockFile(root), () => {
+            withLock(pushLockFile(root), (refresh) => {
                 if (first) {
                     first = false;
                     const f = fetchThrottled(root);
@@ -353,9 +393,10 @@ export function runSyncLoop(root) {
                         return;
                     }
                 }
-                while (fs.existsSync(dirtyFile(root))) {
+                // At most PUSHES_PER_HOLD pushes, then release: a flag still set sends the loop round again (R77).
+                for (let n = 0; n < PUSHES_PER_HOLD && fs.existsSync(dirtyFile(root)); n++) {
                     fs.rmSync(dirtyFile(root), { force: true });
-                    const p = pushUnlocked(root, PUSH_RETRIES, NET_TIMEOUT_MS);
+                    const p = pushUnlocked(root, PUSH_RETRIES, NET_TIMEOUT_MS, refresh);
                     last = { ok: p.ok, detail: p.detail };
                     if (!p.ok)
                         return;
@@ -369,7 +410,7 @@ export function runSyncLoop(root) {
         }
         if (!last.ok || !fs.existsSync(dirtyFile(root)))
             break;
-        sleep(50); // let a waiting foreground push in between passes
+        sleep(100); // let a waiting foreground push in between holds
     }
     if (last.ok)
         maintain(root);

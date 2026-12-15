@@ -5,6 +5,8 @@ import { describe, expect, it } from 'vitest';
 import { EVENT_SCHEMA, newEventId, type EventType, type HarnessEvent } from '../../src/store/events.js';
 import { ensureStore, eventsDir, readEvents, readLedgerEvents, readNamespaceEvents, storeHead, trackedFiles } from '../../src/store/log.js';
 import { replayUnit } from '../../src/store/replay.js';
+import { rebaseMarkerFile } from '../../src/store/repo.js';
+import { isLayoutPath } from '../../src/team/incoming.js';
 import {
   dirtyFile, fetchStampFile, fetchThrottled, kickBackgroundSync, pendingCount, pushLockFile, pushWithRetry, runSyncLoop, scrubDetail,
 } from '../../src/team/sync.js';
@@ -216,6 +218,8 @@ describe('the incoming range check (R73)', () => {
     ['an executable event', { [`${NS}/units/U-9/events/x.json`]: { exec: '{}' } }, /mode 100755/],
     ['an edit to harness-team.yaml', { 'harness-team.yaml': 'schema: 1\nname: evil\n' }, /changes harness-team\.yaml/],
     ['a file outside the layout', { 'README.md': 'hi' }, /README\.md is not where/],
+    ['a one-segment namespace', { 'github.com/units/U-1/events/e.json': '{}' }, /is not where/],
+    ['a doc nested deeper than writers go', { [`${NS}/units/U-1/docs/units/Z/docs/digest.md/x.md`]: 'x' }, /is not where/],
     ['a namespace in another case', { 'github.com/Acme/app/units/U-2/events/x.json': { indexOnly: '{}' } }, /differs only in letter case/],
   ];
 
@@ -324,6 +328,8 @@ describe('interrupted rebase', () => {
     appendEvents(a!, [l2]);
     teamGit(a!, 'fetch', '-q', 'origin');
     const tip = storeHead(a!);
+    // what integrate does before its rebase (R76): only a rebase sync started is ever aborted for you
+    fs.writeFileSync(rebaseMarkerFile(a!), '');
     const r = spawnSyncShell(a!, `git -c user.name=x -c user.email=x@x rebase -q -x 'kill -9 $PPID' origin/main`);
     expect(r).not.toBe(0);
     expect(fs.existsSync(path.join(a!, '.git', 'rebase-merge'))).toBe(true);
@@ -477,5 +483,140 @@ describe('background sync', () => {
     expect(r, r.detail).toMatchObject({ ok: true, pushed: true });
     expect(Date.now() - t).toBeGreaterThanOrEqual(800);
     await new Promise((res) => holder.on('exit', res));
+  });
+});
+
+describe('fix round 1', () => {
+  function seeded() {
+    const team = makeTeam(3);
+    const [a, b, c] = team.machines;
+    appendEvents(b!, [ev(who(2), T0)]);
+    appendEvents(b!, [ev(who(2), new Date(T0.getTime() + 1))]);
+    expect(pushWithRetry(b!).pushed).toBe(true);
+    force(a!);
+    force(c!);
+    return { ...team, a: a!, b: b!, c: c! };
+  }
+
+  function rewrite(remote: string, how: 'rewind' | 'orphan'): void {
+    const dir = makeTmpDir('rewriter');
+    teamGit(dir, 'clone', '-q', remote, 'c');
+    const c = path.join(dir, 'c');
+    if (how === 'rewind') teamGit(c, 'reset', '-q', '--hard', 'HEAD~2');
+    else {
+      teamGit(c, 'checkout', '-q', '--orphan', 'fresh');
+      teamGit(c, 'rm', '-q', '-r', '--cached', '.');
+      for (const f of fs.readdirSync(c)) if (f !== '.git') fs.rmSync(path.join(c, f), { recursive: true });
+      fs.writeFileSync(path.join(c, 'harness-team.yaml'), 'schema: 1\nname: null\n');
+      teamGit(c, 'add', 'harness-team.yaml');
+    }
+    const f = `${NS}/units/U-9/events/new.json`;
+    fs.mkdirSync(path.dirname(path.join(c, f)), { recursive: true });
+    fs.writeFileSync(path.join(c, f), '{}');
+    teamGit(c, 'add', f);
+    teamGit(c, '-c', 'user.name=Tess', '-c', 'user.email=tess@example.test', 'commit', '-q', '-m', 'rewrite');
+    teamGit(c, 'push', '-q', '-f', 'origin', 'HEAD:refs/heads/main');
+  }
+
+  for (const how of ['rewind', 'orphan'] as const) {
+    it(`refuses an upstream whose history was rewritten (${how}), keeps local commits and blames no one (R75)`, () => {
+      const { remote, a, c } = seeded();
+      rewrite(remote, how);
+      const before = storeHead(a);
+      const mine = ev(who(1), new Date(T0.getTime() + 5));
+      appendEvents(a, [mine]);
+      const r = force(a);
+      expect(r.ok).toBe(false);
+      expect(r.detail).toMatch(/history was rewritten upstream/);
+      expect(r.detail).toMatch(/restores the old history|join/);
+      expect(r.detail).not.toMatch(/Tess|Machine|by /);
+      expect(teamGit(a, 'rev-parse', 'refs/heads/main~1')).toBe(before);
+      expect(ids(a)).toContain(mine.id);
+      // a push is refused the same way, and stays refused: nothing is laundered onto the remote
+      expect(pushWithRetry(a).detail).toMatch(/history was rewritten upstream/);
+      expect(force(a).detail).toMatch(/history was rewritten upstream/);
+      expect(teamGit(remote, 'log', '--format=%an', 'main')).not.toMatch(/Machine 2/);
+      // another clone is refused for the same reason, not blamed on a teammate
+      expect(force(c).detail).toMatch(/history was rewritten upstream/);
+    });
+  }
+
+  it('refuses a modified existing event (m3)', () => {
+    const { remote, a, b } = seeded();
+    const file = readEvents(b, eventsDir(b, NS, 'U-1')).events[0]!.id;
+    teammatePushes(remote, { [`${NS}/units/U-1/events/${file}.json`]: '{"edited":true}' });
+    expect(force(a).detail).toMatch(/changes github\.com\/acme\/app\/units\/U-1\/events/);
+  });
+
+  it('reports a remote rejection at once instead of retrying it as a race (m1)', () => {
+    const { remote, machines: [a] } = makeTeam(1);
+    const count = path.join(makeTmpDir('hook'), 'n');
+    fs.writeFileSync(path.join(remote, 'hooks', 'pre-receive'), `#!/bin/sh\necho x >> ${count}\necho "protected branch" >&2\nexit 1\n`, { mode: 0o755 });
+    appendEvents(a!, [ev(who(1), T0)]);
+    const r = pushWithRetry(a!);
+    expect(r).toMatchObject({ ok: false, pushed: false });
+    expect(r.detail).toMatch(/remote rejected/);
+    expect(r.detail).not.toMatch(/kept moving/);
+    expect(fs.readFileSync(count, 'utf8').trim().split('\n')).toHaveLength(1);
+  });
+
+  it('refreshes the push lock before each push and releases it within 3 pushes (R77)', async () => {
+    const { machines: [a] } = makeTeam(1);
+    appendEvents(a!, [ev(who(1), T0)]);
+    const lock = pushLockFile(a!);
+    const log = path.join(a!, '.git', 'locklog');
+    const got = path.join(a!, '.git', 'waiter-got');
+    // every push: log the lock, then land a commit and kick, 8 times
+    const hook = path.join(a!, '.git', 'hooks', 'pre-push');
+    fs.mkdirSync(path.dirname(hook), { recursive: true });
+    fs.writeFileSync(hook, [
+      '#!/bin/sh',
+      'n=$(cat .git/n 2>/dev/null || echo 0); n=$((n+1)); echo $n > .git/n',
+      `cat ${lock} >> ${log}; echo >> ${log}`,
+      'sleep 0.1',
+      '[ $n -ge 8 ] && exit 0',
+      `f=${NS}/units/U-1/events/late$n.json; printf '{}' > $f; git add $f; git -c user.name=x -c user.email=x@x commit -q -m late -- $f`,
+      `touch ${dirtyFile(a!)}`,
+      'exit 0',
+    ].join('\n'), { mode: 0o755 });
+    // a waiter that takes the lock the way withLock does (exclusive create) as soon as it is free
+    const waiter = spawn('sh', ['-c', `while [ ! -s "$1" ]; do sleep 0.01; done; set -C; while ! { echo "{\\"pid\\":$$,\\"at\\":$(date +%s)000}" > "$0"; } 2>/dev/null; do sleep 0.01; done; cat "$1" | wc -l > "$2"; sleep 0.3; rm -f "$0"`, lock, log, got], { stdio: 'ignore' });
+    runSyncLoop(a!);
+    await new Promise((r) => waiter.on('exit', r));
+    const stamps = fs.readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as { pid: number; at: number });
+    // the waiter got in after at most 3 pushes
+    expect(Number(fs.readFileSync(got, 'utf8').trim())).toBeLessThanOrEqual(3);
+    expect(Number(fs.readFileSync(got, 'utf8').trim())).toBeGreaterThan(0);
+    // within a hold, each push saw a fresher stamp
+    for (let i = 1; i < Math.min(3, stamps.length); i++) expect(stamps[i]!.at).toBeGreaterThan(stamps[i - 1]!.at);
+  });
+
+  it('a foreground push waits at most a bounded time, then reports pending (R77)', () => {
+    const { machines: [a] } = makeTeam(1);
+    appendEvents(a!, [ev(who(1), T0)]);
+    const holder = spawn('sleep', ['30'], { stdio: 'ignore' });
+    try {
+      fs.writeFileSync(pushLockFile(a!), JSON.stringify({ pid: holder.pid, at: Date.now() }));
+      const t = Date.now();
+      const r = pushWithRetry(a!, { lockWaitMs: 500 });
+      expect(Date.now() - t).toBeLessThan(3000);
+      expect(r).toMatchObject({ ok: true, pushed: false, detail: expect.stringMatching(/^pending/) });
+      expect(pendingCount(a!)).toBe(1);
+    } finally {
+      holder.kill();
+    }
+  });
+});
+
+describe('layout paths (m2)', () => {
+  it('accepts what writers make, including a namespace with a units segment, and nothing deeper', () => {
+    for (const ok of [
+      `${NS}/units/U-1/events/e.json`, `${NS}/ledger/L-1/events/e.json`, `${NS}/units/U-1/docs/plan.md/e.md`,
+      `${NS}/units/U-1/docs/reviews/cycle-1.json/e.json`, 'example.com/acme/units/units/U-1/events/e.json',
+    ]) expect(isLayoutPath(ok), ok).toBe(true);
+    for (const bad of [
+      'github.com/units/U-1/events/e.json', `${NS}/units/U-1/docs/units/Z/docs/digest.md/x.md`,
+      `${NS}/units/U-1/docs/a/b/c.md`, `${NS}/units/U-1/events/x/e.json`, `${NS}/ledger/L-1/docs/a/e.md`,
+    ]) expect(isLayoutPath(bad), bad).toBe(false);
   });
 });

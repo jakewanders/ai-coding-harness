@@ -18,12 +18,20 @@ export declare function rebaseState(root: string): string | null;
 export declare function storeRef(root: string): string;
 /** The store's branch name (`main` by default), for sync. */
 export declare function storeBranch(root: string): string;
+/** Written by sync just before it rebases and removed after: only a rebase harness started is ever undone (R76). */
+export declare const rebaseMarkerFile: (root: string) => string;
 /**
- * Put the store back on its branch before anything commits, under the write lock. A rebase state left behind (the
- * process was killed, or it stopped) is aborted, which returns the branch to its tip before the rebase: nothing on
- * it is lost, and the incoming commits stay fetched for the next sync. A HEAD detached on a commit the branch
- * already contains is reattached. Throws when the store cannot be put back safely, so nothing is ever committed on
- * a detached HEAD.
+ * Why `root` is not a team store, or null when it is: a store is the top of its own git repository (its `.git` is a
+ * folder right in it) with harness-team.yaml in it. Nothing repairing or destructive runs anywhere else, so a
+ * mis-set HARNESS_VAULT can never cost a project repo its work (R76). Filesystem checks only: no git spawn.
+ */
+export declare function storeProblem(root: string): string | null;
+/**
+ * Put the store back on its branch before anything commits, under the write lock. Only a rebase that sync started
+ * (its marker is there) is undone: abort returns the branch to its tip before the rebase, so nothing on it is lost,
+ * and the incoming commits stay fetched for the next sync. Anything else (a rebase or a detached HEAD harness did
+ * not cause) is refused with what to do, and left exactly as it is. Throws, so nothing is ever committed on a
+ * detached HEAD. The caller has checked storeProblem.
  */
 export declare function repairStore(root: string): void;
 /**

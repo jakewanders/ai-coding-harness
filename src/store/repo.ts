@@ -90,41 +90,55 @@ export function storeBranch(root: string): string {
   return ref ? ref.slice('refs/heads/'.length) : 'main';
 }
 
+/** Written by sync just before it rebases and removed after: only a rebase harness started is ever undone (R76). */
+export const rebaseMarkerFile = (root: string): string => path.join(gitDir(root), 'harness-rebase');
+
 /**
- * Put the store back on its branch before anything commits, under the write lock. A rebase state left behind (the
- * process was killed, or it stopped) is aborted, which returns the branch to its tip before the rebase: nothing on
- * it is lost, and the incoming commits stay fetched for the next sync. A HEAD detached on a commit the branch
- * already contains is reattached. Throws when the store cannot be put back safely, so nothing is ever committed on
- * a detached HEAD.
+ * Why `root` is not a team store, or null when it is: a store is the top of its own git repository (its `.git` is a
+ * folder right in it) with harness-team.yaml in it. Nothing repairing or destructive runs anywhere else, so a
+ * mis-set HARNESS_VAULT can never cost a project repo its work (R76). Filesystem checks only: no git spawn.
+ */
+export function storeProblem(root: string): string | null {
+  if (!fs.lstatSync(gitDir(root), { throwIfNoEntry: false })?.isDirectory()) {
+    return `${root} is not a team store (it is not the top of its own git repository)`;
+  }
+  if (!fs.lstatSync(path.join(root, 'harness-team.yaml'), { throwIfNoEntry: false })?.isFile()) {
+    return `${root} is not a team store (it has no harness-team.yaml)`;
+  }
+  return null;
+}
+
+/**
+ * Put the store back on its branch before anything commits, under the write lock. Only a rebase that sync started
+ * (its marker is there) is undone: abort returns the branch to its tip before the rebase, so nothing on it is lost,
+ * and the incoming commits stay fetched for the next sync. Anything else (a rebase or a detached HEAD harness did
+ * not cause) is refused with what to do, and left exactly as it is. Throws, so nothing is ever committed on a
+ * detached HEAD. The caller has checked storeProblem.
  */
 export function repairStore(root: string): void {
   const env = storeEnv();
+  const marker = rebaseMarkerFile(root);
+  const ours = fs.existsSync(marker);
   if (rebaseState(root)) {
+    if (!ours) {
+      throw new Error(`the team store at ${root} has a rebase in progress that harness did not start: finish it (\`git rebase --continue\`) or abort it (\`git rebase --abort\`) there, then try again`);
+    }
     const branch = rebasingBranch(root);
     git(['rebase', '--abort'], root, env);
     if (rebaseState(root)) {
-      // abort could not finish (a damaged state folder): drop the state, then reattach below
+      // abort could not finish (a damaged state folder): drop the state, then go back to the branch, keeping changes
       git(['rebase', '--quit'], root, env);
-      if (branch && attachedBranch(root) === null) {
-        const tip = git(['rev-parse', '--verify', '-q', `${branch}^{commit}`], root, env);
-        if (tip.ok) {
-          git(['symbolic-ref', 'HEAD', branch], root, env);
-          git(['reset', '-q', '--hard', tip.stdout], root, env);
-        }
-      }
+      if (branch && attachedBranch(root) === null) git(['switch', '-q', branch.slice('refs/heads/'.length)], root, env);
     }
-    if (rebaseState(root)) throw new Error(`the team store at ${root} has an interrupted rebase that could not be undone: run \`git rebase --abort\` in it`);
+    if (rebaseState(root) || attachedBranch(root) === null) {
+      throw new Error(`the team store at ${root} has an interrupted rebase that could not be undone: run \`git rebase --abort\` in it`);
+    }
   }
+  fs.rmSync(marker, { force: true });
   if (attachedBranch(root) !== null) return;
   const head = git(['rev-parse', '--verify', '-q', 'HEAD^{commit}'], root, env);
   if (!head.ok) return; // no commits yet: nothing is detached
-  const branch = `refs/heads/${storeBranch(root)}`;
-  const contains = git(['merge-base', '--is-ancestor', head.stdout, branch], root, env);
-  if (!contains.ok) {
-    throw new Error(`the team store at ${root} is not on its branch (HEAD is detached at ${head.stdout.slice(0, 12)}): run \`git switch ${storeBranch(root)}\` in it`);
-  }
-  git(['symbolic-ref', 'HEAD', branch], root, env);
-  git(['reset', '-q', '--hard', branch], root, env);
+  throw new Error(`the team store at ${root} is not on its branch (HEAD is detached at ${head.stdout.slice(0, 12)}): run \`git switch ${storeBranch(root)}\` in it`);
 }
 
 /**
