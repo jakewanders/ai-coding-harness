@@ -57,6 +57,12 @@ describe('secrets in remote urls never reach the store (issue 1, R54)', () => {
     'git@host.test:o/r%3Ftoken=fakesecret9',
     'ssh://git@host.test/o/r%23tok=fakesecret9',
     'https://fakesecret9/@host.test/o/r',
+    // Fix round 2 (R71): a malformed escape anywhere must not switch off decoding of the others.
+    'https://host.test/o/r%3Ftoken%3Dfakesecret9%',
+    'https://proxy.test/https:%2F%2Fuser:50%off-fakesecret9%40mirror/o/r',
+    'https://host.test/o/r%ZZ%253Ftoken%253Dfakesecret9',
+    'git@host.test:o/r%3Ftoken=fakesecret9%zz',
+    'https://host.test/o/r%E0%A4%A%3Ftoken%3Dfakesecret9',
   ];
 
   it.each(shapes.flatMap((url) => [[url, 'with text'], [url, 'without text']]))('%s, %s', async (url, how) => {

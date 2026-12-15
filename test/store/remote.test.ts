@@ -96,9 +96,6 @@ describe('repoNamespace: segments outside the store rule', () => {
   it.each([
     ['My%20Project', hashed('my-project', 'My Project')],
     ['a+b', hashed('a-b', 'a+b')],
-    ['100%25', hashed('100', '100%')],
-    ['100%', hashed('100', '100%')],
-    ['bad%zz', hashed('bad-zz', 'bad%zz')],
     ['%E9t%E9', hashed('e9t-e9', '%E9t%E9')],
     ['a%2Fb', hashed('a-b', 'a/b')],
     ['caf%C3%A9', hashed('cafe', 'café')],
@@ -116,6 +113,11 @@ describe('repoNamespace: segments outside the store rule', () => {
     ['@ada', hashed('ada', '@ada')],
   ])('%s becomes %s', (raw, expected) => {
     expect(seg(raw)).toBe(expected);
+  });
+
+  // R71: each valid %XX decodes on its own; a `%` still there after that can't be told apart from a hidden escape.
+  it.each(['100%25', '100%', 'bad%zz', '50%off', '%2525zz'])('%s falls back: a percent sign is left after decoding', (raw) => {
+    expect(ns(`https://example.test/${raw}/web`)).toBe(FALLBACK);
   });
 
   it('gives equal names one segment', () => {

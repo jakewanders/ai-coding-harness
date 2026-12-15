@@ -185,7 +185,9 @@ safe like any segment; without a user it is treated like a repo with no remote. 
 treated like a repo with no remote when its path holds a query (`?`, raw or percent-encoded),
 a `#` that only decoding produces, or anything that can end a userinfo (a `:` with a later
 `@`, an `@` inside a segment, or an `@` before a host name), checked on the raw path and on
-every percent-decoding of it down to a fixed point. So no query and no credential marked by
+every percent-decoding of it down to a fixed point. Each valid `%XX` decodes on its own, and
+a path that still holds a `%` at the fixed point is treated like a repo with no remote (R71).
+So no query and no credential marked by
 URL syntax enters a namespace; a bare token used as a host or path segment looks like any
 other name and can't be told apart. Before any write the store also refuses a namespace or
 path that fails the credential screen (§7.8). Namespaces are lower case (R51). A typed namespace (a `repos:`

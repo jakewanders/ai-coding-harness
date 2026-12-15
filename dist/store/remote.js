@@ -10,7 +10,7 @@ const URL_FORM = /^(https?|ssh|git):\/\/(?:([^/]*)@)?([\w.-]+)(:\d+)?\/(.+)$/i;
  * and git urls and the strict scp form parse; a remote helper, a file path or
  * any other scheme is null, like a repo with no remote. Null too when a
  * credential could sit in the path, checked on the raw path and on every
- * percent-decoding of it down to a fixed point: a `:` with an `@` after it reads as `user:password@`,
+ * percent-decoding of it down to a fixed point (null if a `%` is left, R71): a `:` with an `@` after it reads as `user:password@`,
  * and an `@` inside a url path segment may end a userinfo that held a `/`. Any
  * query, raw or encoded, is null (R58), since it may be what names the repo or
  * hold a token, and so is a `#` that only decoding produces; a raw http
@@ -60,18 +60,25 @@ export function parseRemote(url) {
     return repoPath === null ? null : { host: host, repoPath };
 }
 /**
- * `raw` and each percent-decoding of it, until decoding changes nothing (fix round 1): a value encoded twice hides
- * its credential from a single decode. Null when it still changes after 8 rounds.
+ * `raw` and each percent-decoding of it, until decoding changes nothing (R71): a value encoded twice hides its
+ * credential from a single decode. Every valid `%XX` run decodes on its own, as UTF-8 bytes, so a malformed escape
+ * elsewhere never switches decoding off. Null when it still changes after 8 rounds, or when a `%` is left at the
+ * end: that can't be told apart from an escape hiding something.
  */
 function decodings(raw) {
     const out = [raw];
     for (let i = 0; i < 8; i++) {
-        const next = percentDecode(out.at(-1));
-        if (next === out.at(-1))
-            return out;
+        const last = out.at(-1);
+        const next = decodeEscapes(last);
+        if (next === last)
+            return last.includes('%') ? null : out;
         out.push(next);
     }
     return null;
+}
+/** Each run of valid `%XX` escapes decoded as UTF-8 bytes (an invalid sequence becomes U+FFFD); anything else kept. */
+function decodeEscapes(value) {
+    return value.replace(/(?:%[0-9a-f]{2})+/gi, (run) => Buffer.from(run.replace(/%/g, ''), 'hex').toString('utf8'));
 }
 /** A query anywhere, or a `#` that only decoding produced: either may hold a token, so the url names no repo. */
 function queried(forms) {
