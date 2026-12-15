@@ -14,4 +14,3 @@ export interface Discovery {
 }
 /** Find each named kit along the search path; the first directory containing it wins. */
 export declare function discoverKitsDetailed(names: string[], env: NodeJS.ProcessEnv, home: string, pluginRoot: string): Discovery;
-export declare function discoverKits(names: string[], env: NodeJS.ProcessEnv, home: string, pluginRoot: string): Kit[];

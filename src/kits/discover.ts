@@ -47,7 +47,3 @@ export function discoverKitsDetailed(names: string[], env: NodeJS.ProcessEnv, ho
   }
   return { kits, errors, missing };
 }
-
-export function discoverKits(names: string[], env: NodeJS.ProcessEnv, home: string, pluginRoot: string): Kit[] {
-  return discoverKitsDetailed(names, env, home, pluginRoot).kits;
-}

@@ -44,6 +44,3 @@ export function discoverKitsDetailed(names, env, home, pluginRoot) {
     }
     return { kits, errors, missing };
 }
-export function discoverKits(names, env, home, pluginRoot) {
-    return discoverKitsDetailed(names, env, home, pluginRoot).kits;
-}

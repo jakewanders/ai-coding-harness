@@ -3,7 +3,7 @@ import path from 'node:path';
 import { parse as parseYaml } from 'yaml';
 import { describe, expect, it } from 'vitest';
 import { loadConfig } from '../../src/config/load.js';
-import { discoverKits, kitSearchPaths } from '../../src/kits/discover.js';
+import { discoverKitsDetailed, kitSearchPaths } from '../../src/kits/discover.js';
 import { loadKit } from '../../src/kits/manifest.js';
 import { selectDocs } from '../../src/kits/select.js';
 import { dispatch } from '../../src/registry/tools.js';
@@ -25,7 +25,7 @@ function writeKit(root: string, name: string, yaml: string, docs: Record<string,
   return dir;
 }
 
-describe('discoverKits', () => {
+describe('discoverKitsDetailed', () => {
   it('searches HARNESS_KIT_PATHS first, then ~/.harness/kits, then the plugin cache and the sibling kits repo; first hit wins', () => {
     const first = makeTmpDir('harness-kits-a');
     const second = makeTmpDir('harness-kits-b');
@@ -34,7 +34,7 @@ describe('discoverKits', () => {
     writeKit(second, 'only-second', 'kits: []\n');
     const home = process.env.HARNESS_HOME!;
     const env = { HARNESS_KIT_PATHS: `${first}:${second}` };
-    const kits = discoverKits(['shared', 'only-second', 'missing'], env, home, repoRoot);
+    const kits = discoverKitsDetailed(['shared', 'only-second', 'missing'], env, home, repoRoot).kits;
     expect(kits.map((k) => [k.name, k.dir])).toEqual([['shared', path.join(first, 'shared')], ['only-second', path.join(second, 'only-second')]]);
     expect(kits[0]!.fragment.gates).toEqual({ impact_recorded: { severity: 'off' } });
     const paths = kitSearchPaths(env, home, '/plugins/cache/mkt/harness/1.0.0');
@@ -44,13 +44,13 @@ describe('discoverKits', () => {
     expect(paths.at(-1)).toMatch(/ai-coding-harness-kits[\\/]kits$/);
     fs.mkdirSync(path.join(home, '.harness', 'kits'), { recursive: true });
     writeKit(path.join(home, '.harness', 'kits'), 'homekit', 'kits: []\n');
-    expect(discoverKits(['homekit'], {}, home, repoRoot)[0]?.dir).toBe(path.join(home, '.harness', 'kits', 'homekit'));
+    expect(discoverKitsDetailed(['homekit'], {}, home, repoRoot).kits[0]?.dir).toBe(path.join(home, '.harness', 'kits', 'homekit'));
   });
 });
 
 describe('example kit web-ui', () => {
   it('loads via HARNESS_KIT_PATHS with one doc, two rules and one gate override', () => {
-    const [kit] = discoverKits(['web-ui'], { HARNESS_KIT_PATHS: exampleKits }, process.env.HARNESS_HOME!, repoRoot);
+    const [kit] = discoverKitsDetailed(['web-ui'], { HARNESS_KIT_PATHS: exampleKits }, process.env.HARNESS_HOME!, repoRoot).kits;
     expect(kit).toBeDefined();
     expect(kit!.name).toBe('web-ui');
     expect(kit!.docs).toHaveLength(1);
@@ -77,7 +77,7 @@ describe('selectDocs', () => {
   it('selects by capability and by tag, absolute paths, no duplicates', () => {
     const root = makeTmpDir('harness-kits-docs');
     writeKit(root, 'k', ['docs:', '  - path: docs/ui.md', '    capabilities: [browser_ui]', '  - path: docs/api.md', '    tags: [api, backend]', '  - path: docs/both.md', '    tags: [api]', '    capabilities: [browser_ui]', ''].join('\n'), { 'docs/ui.md': 'ui', 'docs/api.md': 'api', 'docs/both.md': 'both' });
-    const kits = discoverKits(['k'], { HARNESS_KIT_PATHS: root }, process.env.HARNESS_HOME!, repoRoot);
+    const kits = discoverKitsDetailed(['k'], { HARNESS_KIT_PATHS: root }, process.env.HARNESS_HOME!, repoRoot).kits;
     expect(selectDocs(kits, { tags: [], capabilities: { browser_ui: true } })).toEqual([path.join(root, 'k', 'docs', 'ui.md'), path.join(root, 'k', 'docs', 'both.md')]);
     expect(selectDocs(kits, { tags: ['api'], capabilities: {} })).toEqual([path.join(root, 'k', 'docs', 'api.md'), path.join(root, 'k', 'docs', 'both.md')]);
     expect(selectDocs(kits, { tags: ['other'], capabilities: { browser_ui: false } })).toEqual([]);

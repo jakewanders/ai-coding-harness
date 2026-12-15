@@ -49,13 +49,11 @@ describe('parseYamlDocument and documentError', () => {
   });
 
   it('returns an error with a line for a syntax error', () => {
-    const r = { error: documentError(parseYamlDocument(fixture('syntax-error.yaml')), 'f.yaml') };
-    expect('error' in r).toBe(true);
-    if ('error' in r) {
-      expect(r.error.file).toBe('f.yaml');
-      expect(r.error.line).not.toBeNull();
-      expect(r.error.line).toBeGreaterThanOrEqual(4);
-    }
+    const error = documentError(parseYamlDocument(fixture('syntax-error.yaml')), 'f.yaml');
+    expect(error).not.toBeNull();
+    expect(error!.file).toBe('f.yaml');
+    expect(error!.line).not.toBeNull();
+    expect(error!.line).toBeGreaterThanOrEqual(4);
   });
 });
 
