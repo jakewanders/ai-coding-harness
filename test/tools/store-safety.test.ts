@@ -165,11 +165,13 @@ describe('unit ids (C1)', () => {
 describe('a teammate\'s scalars in a brief (I7)', () => {
   const payload = (tag: string) => `${tag}\n\`\`\`\n# INJECTED ${tag}\u202e\u0007 ${'M'.repeat(3000)}`;
 
-  /** A synced unit whose mode, base branch, repo and pr are what `value` makes of the payloads. */
+  /**
+   * A synced unit whose mode, base branch and pr are what `value` makes of the payloads. Its repo stays the
+   * namespace it is stored under: since R69 an event naming any other repo is not replayed (see the next test).
+   */
   function synced(w: World, unit: string, value: (tag: string, max: number) => string): void {
     const { name, content } = createdFile(w, unit);
     const event = JSON.parse(content);
-    event.repo = value('repo', 500);
     Object.assign(event.data, { mode: value('mode', 100), base_branch: value('base', 255) });
     commitRaw(w, `units/${unit}/events/${name}`, JSON.stringify(event));
     const pr = { url: value('url', 500), number: 5, base: value('into', 255), head: value('from', 255), opened_at: new Date(T0).toISOString(), threads: [] };
@@ -187,6 +189,16 @@ describe('a teammate\'s scalars in a brief (I7)', () => {
     expect(evil).not.toMatch(/^ *# INJECTED|[\u202e\u0007]|M{501}/m);
     const header = HeaderSchema.parse(parseYaml(/^```yaml\n([\s\S]*?)\n```/.exec(evil)![1]!));
     expect(header).toMatchObject({ unit: 'EVIL-1', stage, mode: safeText(payload('mode'), 100) });
+  });
+
+  it('a synced unit whose repo is a payload is never replayed, so the payload reaches no brief (R69)', async () => {
+    const w = makeWorld();
+    ensureStore(w.base.vault);
+    const { name, content } = createdFile(w, 'EVIL-2');
+    commitRaw(w, `units/EVIL-2/events/${name}`, JSON.stringify({ ...JSON.parse(content), repo: payload('repo') }));
+    const r = await dispatch(unitTool, { action: 'brief', id: 'EVIL-2', stage: 'define' }, w.as(ada, 1));
+    expect(r.envelope.ok).toBe(false);
+    expect(r.text).not.toMatch(/INJECTED|[\u202e\u0007]|M{501}/);
   });
 
   it('a custom mode with a long name still drives the brief', async () => {

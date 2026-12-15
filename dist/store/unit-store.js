@@ -34,7 +34,7 @@ function hasStore(root) {
 }
 function replayed(root, ns, id) {
     const { events, skipped: unreadable } = readEvents(root, eventsDir(root, ns, id));
-    const { state, skipped } = replayUnit(events);
+    const { state, skipped } = replayUnit(events, { repo: ns, unit: id });
     return {
         events,
         state,

@@ -24,7 +24,7 @@ export type UnitCreatedData = EventData<'unit.created'>;
 export interface LoadNotes {
   /** Event files or events replay skipped, with the reason. */
   skipped: Array<{ ref: string; reason: string }>;
-  /** Docs refused by materialize (outside the unit's own docs, a symlink, or outside the store). */
+  /** Docs refused by materialize (outside the unit's own docs, reached through a symlink, or not a file). */
   rejected: string[];
   /** Docs edited locally and not yet captured, so the store version was not copied in. */
   keptLocal: string[];
@@ -61,7 +61,7 @@ function hasStore(root: string): boolean {
 
 function replayed(root: string, ns: string, id: string) {
   const { events, skipped: unreadable } = readEvents(root, eventsDir(root, ns, id));
-  const { state, skipped } = replayUnit(events);
+  const { state, skipped } = replayUnit(events, { repo: ns, unit: id });
   return {
     events,
     state,

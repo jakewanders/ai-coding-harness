@@ -24,7 +24,7 @@ export function loadTeamView(ctx: NamespaceContext & Pick<ToolContext, 'vault'>,
   for (const [id, { events }] of readNamespaceEvents(ctx.vault, ns)) {
     if (!isSafeId(id)) continue;
     try {
-      const { state } = replayUnit(events);
+      const { state } = replayUnit(events, { repo: ns, unit: id });
       if (!state) {
         unreadable.add(id);
         continue;

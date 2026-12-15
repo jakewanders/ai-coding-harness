@@ -153,15 +153,19 @@ function applyEvent(state, raw) {
 }
 /**
  * Rebuild a unit's state from its events, in the order given. Pure: no clock, no I/O. An event that throws is
- * skipped like any other bad event; what came before it and what follows still apply.
+ * skipped like any other bad event; what came before it and what follows still apply. With `stream` (the namespace
+ * and unit of the path the events were read from), an event that names any other is skipped (R69), so a forged
+ * stream can't claim another namespace's unit and its docs.
  */
-export function replayUnit(events) {
+export function replayUnit(events, stream) {
     const skipped = [];
     let state = null;
     for (const raw of events) {
         let next;
         try {
-            next = applyEvent(state, raw);
+            next = stream && (raw.repo !== stream.repo || raw.unit !== stream.unit)
+                ? 'names another namespace or unit than the stream it was read from'
+                : applyEvent(state, raw);
         }
         catch (e) {
             next = `could not be applied: ${e.message}`;

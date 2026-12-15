@@ -120,7 +120,7 @@ export function findDigests(vault) {
             const ns = segments.slice(0, -1);
             if (segments.at(-1) === 'units' && ns.length > 0 && isSafeId(entry.name)
                 && isDir(path.join(abs, 'docs', 'digest.md')) && isDir(path.join(abs, 'events'))) {
-                const digest = unitDigest(vault, abs);
+                const digest = unitDigest(vault, abs, ns.join('/'), entry.name);
                 if (digest)
                     out.push({ repo: ns.join('/'), id: entry.name, ...digest });
                 continue;
@@ -133,9 +133,9 @@ export function findDigests(vault) {
     return out;
 }
 /** The current digest.md of the unit at `dir`: the doc its events last pinned, and when it was written. */
-function unitDigest(vault, dir) {
+function unitDigest(vault, dir, repo, unit) {
     const { events } = readEvents(vault, path.join(dir, 'events'));
-    const { state } = replayUnit(events);
+    const { state } = replayUnit(events, { repo, unit });
     const rel = state?.docs?.['digest.md'];
     const content = state ? readSharedDoc(vault, state, 'digest.md') : null;
     const written = events.filter((e) => e.type === 'doc.written' && e.data.file === rel).at(-1);

@@ -22,7 +22,7 @@ export function loadTeamView(ctx, opts = {}) {
         if (!isSafeId(id))
             continue;
         try {
-            const { state } = replayUnit(events);
+            const { state } = replayUnit(events, { repo: ns, unit: id });
             if (!state) {
                 unreadable.add(id);
                 continue;

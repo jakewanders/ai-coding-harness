@@ -7,11 +7,12 @@ export interface ParsedRemote {
  * The host and repo path of a remote url (R54), or null. Only https, http, ssh
  * and git urls and the strict scp form parse; a remote helper, a file path or
  * any other scheme is null, like a repo with no remote. Null too when a
- * credential could sit in the path, checked on the raw and on the
- * percent-decoded path: a `:` with an `@` after it reads as `user:password@`,
+ * credential could sit in the path, checked on the raw path and on every
+ * percent-decoding of it down to a fixed point: a `:` with an `@` after it reads as `user:password@`,
  * and an `@` inside a url path segment may end a userinfo that held a `/`. Any
- * query is null (R58), since it may be what names the repo or hold a token; an
- * http fragment is dropped only after `.git`. A path relative to the ssh
+ * query, raw or encoded, is null (R58), since it may be what names the repo or
+ * hold a token, and so is a `#` that only decoding produces; a raw http
+ * fragment is dropped only after `.git`. A path relative to the ssh
  * user's home (`~/...`) names that user (`~user/...`), and is null without one.
  */
 export declare function parseRemote(url: string): ParsedRemote | null;

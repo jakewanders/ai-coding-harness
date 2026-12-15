@@ -9,23 +9,25 @@ const URL_FORM = /^(https?|ssh|git):\/\/(?:([^/]*)@)?([\w.-]+)(:\d+)?\/(.+)$/i;
  * The host and repo path of a remote url (R54), or null. Only https, http, ssh
  * and git urls and the strict scp form parse; a remote helper, a file path or
  * any other scheme is null, like a repo with no remote. Null too when a
- * credential could sit in the path, checked on the raw and on the
- * percent-decoded path: a `:` with an `@` after it reads as `user:password@`,
+ * credential could sit in the path, checked on the raw path and on every
+ * percent-decoding of it down to a fixed point: a `:` with an `@` after it reads as `user:password@`,
  * and an `@` inside a url path segment may end a userinfo that held a `/`. Any
- * query is null (R58), since it may be what names the repo or hold a token; an
- * http fragment is dropped only after `.git`. A path relative to the ssh
+ * query, raw or encoded, is null (R58), since it may be what names the repo or
+ * hold a token, and so is a `#` that only decoding produces; a raw http
+ * fragment is dropped only after `.git`. A path relative to the ssh
  * user's home (`~/...`) names that user (`~user/...`), and is null without one.
  */
 export function parseRemote(url) {
     const scp = SCP_FORM.exec(url);
     if (scp) {
         const [, user, host, rest] = scp;
-        if (rest.includes('?'))
+        const forms = decodings(rest);
+        if (forms === null || queried(forms))
             return null;
         const inPath = (p) => 
         // With no user before it, the host's own colon may be a password's; with one, the user may be an email.
         /:.*@/.test(user ? p : `:${p}`) || /^\/*[^/]+@/.test(p) || HOST_AFTER_AT.test(p);
-        if (inPath(rest) || inPath(percentDecode(rest)))
+        if (forms.some(inPath))
             return null;
         const repoPath = homeOf(rest, user?.slice(0, -1));
         return repoPath === null ? null : { host: host, repoPath };
@@ -45,13 +47,36 @@ export function parseRemote(url) {
         if (!/\.git\/?$/i.test(path))
             return null;
     }
-    const inPath = (p) => /:.*@/.test(`${port}/${p}`) || /[^/]@/.test(p);
-    if (inPath(path) || inPath(percentDecode(path)))
+    const forms = decodings(path);
+    if (forms === null || queried(forms))
+        return null;
+    // `/@host.tld` too: a userinfo holding a `/` leaves its first part as the host (`https://tok/@host.test/o/r`).
+    const inPath = (p) => /:.*@/.test(`${port}/${p}`) || /[^/]@/.test(p) || HOST_AFTER_AT.test(p);
+    if (forms.some(inPath))
         return null;
     // Over http the userinfo is a credential, never a home directory's owner.
     const user = /^ssh$/i.test(scheme) && userinfo ? userinfo.split(':')[0] : undefined;
     const repoPath = homeOf(path, user);
     return repoPath === null ? null : { host: host, repoPath };
+}
+/**
+ * `raw` and each percent-decoding of it, until decoding changes nothing (fix round 1): a value encoded twice hides
+ * its credential from a single decode. Null when it still changes after 8 rounds.
+ */
+function decodings(raw) {
+    const out = [raw];
+    for (let i = 0; i < 8; i++) {
+        const next = percentDecode(out.at(-1));
+        if (next === out.at(-1))
+            return out;
+        out.push(next);
+    }
+    return null;
+}
+/** A query anywhere, or a `#` that only decoding produced: either may hold a token, so the url names no repo. */
+function queried(forms) {
+    const hashes = (v) => v.split('#').length;
+    return forms.some((f) => f.includes('?') || hashes(f) > hashes(forms[0]));
 }
 /** An `@` before something shaped like a host name: the end of a userinfo, not part of a repo name. */
 const HOST_AFTER_AT = /@[\w-]+(?:\.[\w-]+)+(?=[/:]|$)/;

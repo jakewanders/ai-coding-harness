@@ -181,17 +181,23 @@ remote. A URL segment is percent-decoded once; if it still has characters outsid
 value>`. Every clone URL of one dev.azure.com or visualstudio.com repo, including the
 `_full`, `_optimized` and legacy `_ssh` forms, gives `dev.azure.com/<org>/<project>/<repo>`.
 A path under the ssh user's home (`alice@host:~/web`) names that user, as `~alice` made
-safe like any segment; without a user it is treated like a repo with no remote. Credentials
-and queries never enter a namespace: a URL with any query, or where a credential can't be
-told apart from the path (a `:` with a later `@` outside the userinfo, or an `@` that could
-end a userinfo), checked on the raw and the percent-decoded path, is treated like a repo
-with no remote. Before any write the store also refuses a namespace or path that fails the
-credential screen (§7.8). Namespaces are lower case (R51). A typed namespace (a `repos:`
+safe like any segment; without a user it is treated like a repo with no remote. A URL is
+treated like a repo with no remote when its path holds a query (`?`, raw or percent-encoded),
+a `#` that only decoding produces, or anything that can end a userinfo (a `:` with a later
+`@`, an `@` inside a segment, or an `@` before a host name), checked on the raw path and on
+every percent-decoding of it down to a fixed point. So no query and no credential marked by
+URL syntax enters a namespace; a bare token used as a host or path segment looks like any
+other name and can't be told apart. Before any write the store also refuses a namespace or
+path that fails the credential screen (§7.8). Namespaces are lower case (R51). A typed namespace (a `repos:`
 key, a ticket rule's `repo`, the `repo` input of `ledger` and `recall`) goes through the
 same segment rules (R55), so `example.test/My Project/web` and
 `dev.azure.com/org/project/_git/repo` name the repo their clones do; a typed value that
 can't be a namespace is an error. Every namespace segment matches `^(?!\.)[A-Za-z0-9._-]+$`,
-so no namespace reaches into the store's `.git` (R57).
+so no namespace reaches into the store's `.git` (R57). Every event's `repo` is such a
+namespace, and replay skips an event whose `repo` or `unit` differs from the stream path it
+was read from (R69). A doc is read only from its own unit's
+`<repo>/units/<unit>/docs/<name>/` with no symlink on the way, so no committed link reaches
+the store's `.git` or another unit's docs.
 
 **Replay.** `replay(events) → UnitState` builds the same `UnitState` shape that the gates,
 stages, briefs and routing use today. Code that reads state barely changes. Code that

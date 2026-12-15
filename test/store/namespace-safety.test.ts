@@ -3,11 +3,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { dispatch, type ToolContext, type ToolResult } from '../../src/registry/tools.js';
-import { EVENT_SCHEMA, newEventId, type HarnessEvent } from '../../src/store/events.js';
+import { EVENT_SCHEMA, EventSchema, newEventId, type HarnessEvent } from '../../src/store/events.js';
 import { indexPath } from '../../src/store/index.js';
 import { isSafeNamespace } from '../../src/store/local.js';
-import { storeHead } from '../../src/store/log.js';
+import { eventsDir, readEvents, storeHead } from '../../src/store/log.js';
 import { canonicalNamespace, localRoot, repoNamespace } from '../../src/store/paths.js';
+import { replayUnit } from '../../src/store/replay.js';
+import { readSharedDoc } from '../../src/store/workdir.js';
 import { loadUnit, namespaceFor } from '../../src/store/units.js';
 import { digestTool } from '../../src/tools/digest.js';
 import { execTool } from '../../src/tools/exec.js';
@@ -46,6 +48,15 @@ describe('secrets in remote urls never reach the store (issue 1, R54)', () => {
     'https://tok/en-fakesecret9@host.test/o/r',
     'ext::sh -c helper --token=fakesecret9 https://host.test/o/r',
     'https://proxy.test/https:%2F%2Fuser:fakesecret9%40mirror/o/r',
+    // Fix round 1 (I1): encoded more than once, and a query or fragment that is only there once decoded.
+    'https://proxy.test/https:%252F%252Fuser:fakesecret9%2540mirror/o/r',
+    'https://proxy.test/https:%25252F%25252Fuser:fakesecret9%252540mirror/o/r',
+    'https://host.test/o/r%3Ftoken%3Dfakesecret9',
+    'https://host.test/o/r%253Ftoken%253Dfakesecret9',
+    'https://host.test/o/r%23tok%3Dfakesecret9',
+    'git@host.test:o/r%3Ftoken=fakesecret9',
+    'ssh://git@host.test/o/r%23tok=fakesecret9',
+    'https://fakesecret9/@host.test/o/r',
   ];
 
   it.each(shapes.flatMap((url) => [[url, 'with text'], [url, 'without text']]))('%s, %s', async (url, how) => {
@@ -255,5 +266,98 @@ describe('namespace rows from EI1 and EI2 (R58)', () => {
   it('one email in any case gives one personal namespace', () => {
     const repo = makeRepo({ a: '1' });
     expect(namespaceFor(repo, { personalEmail: 'Ada@Example.COM' })).toBe(namespaceFor(repo, { personalEmail: 'ada@example.com' }));
+  });
+});
+
+describe('fix round 1: symlinked docs and forged streams', () => {
+  /**
+   * A teammate's commit, made in their own clone of the store and pulled in: a symlink at unit `unit`'s own,
+   * valid doc path pointing at `target` (relative to the store root), plus the doc.written event naming it.
+   */
+  function pullSymlinkFromClone(ctx: ToolContext, unit: string, target: string): string {
+    const ns = namespaceFor(ctx.cwd);
+    const clone = makeTmpDir('ns-safety-clone');
+    runGit(['clone', '-q', ctx.vault, clone], clone);
+    const at = new Date(T0 + 1000);
+    const id = newEventId(at, bob);
+    const rel = `${ns}/units/${unit}/docs/source.md/${id}.md`;
+    const depth = rel.split('/').length - 1;
+    fs.mkdirSync(path.dirname(path.join(clone, rel)), { recursive: true });
+    fs.symlinkSync(`${'../'.repeat(depth)}${target}`, path.join(clone, rel));
+    const ev: HarnessEvent = { schema: EVENT_SCHEMA, id, repo: ns, unit, type: 'doc.written', at: at.toISOString(), actor: bob, data: { name: 'source.md', file: rel } };
+    fs.mkdirSync(path.join(clone, ns, 'units', unit, 'events'), { recursive: true });
+    fs.writeFileSync(path.join(clone, ns, 'units', unit, 'events', `${id}.json`), JSON.stringify(ev, null, 2) + '\n');
+    runGit(['add', '-A'], clone);
+    runGit(['commit', '-q', '-m', 'teammate'], clone);
+    runGit(['pull', '-q', '--ff-only', clone, 'HEAD'], ctx.vault);
+    expect(fs.lstatSync(path.join(ctx.vault, rel)).isSymbolicLink()).toBe(true);
+    return rel;
+  }
+
+  it('a committed symlink at an own doc path to the store .git/config is never read', async () => {
+    const ctx = checkout('https://github.com/acme/web.git');
+    await call(ctx, unitTool, { action: 'start', source: 'ticket', ref: 'SYM-1', text: 'mine' });
+    runGit(['remote', 'add', 'origin', 'https://user:fakesecret9@host.test/team.git'], ctx.vault);
+    pullSymlinkFromClone(ctx, 'SYM-1', '.git/config');
+    const brief = await call(ctx, unitTool, { action: 'brief', id: 'SYM-1', stage: 'define' });
+    expect(brief.text + JSON.stringify(brief.envelope)).not.toContain('fakesecret9');
+    const unit = loadUnit(ctx, 'SYM-1')!;
+    expect(unit.notes?.rejected).toContain('source.md');
+    expect(readSharedDoc(ctx.vault, unit.state, 'source.md')).toBeNull();
+    expect(fs.readFileSync(path.join(unit.dir, 'source.md'), 'utf8')).toBe('mine');
+  });
+
+  it("a committed symlink at an own doc path to another unit's doc is never read", async () => {
+    const ctx = checkout('https://github.com/acme/web.git');
+    await call(ctx, unitTool, { action: 'start', source: 'ticket', ref: 'SYM-2', text: 'mine' });
+    const other = await call({ ...ctx, actor: bob }, unitTool, { action: 'start', source: 'ticket', ref: 'SYM-3', text: 'theirs' });
+    expect(other.envelope.ok, other.text).toBe(true);
+    const theirs = loadUnit(ctx, 'SYM-3', { materialize: false })!.state.docs!['source.md']!;
+    pullSymlinkFromClone(ctx, 'SYM-2', theirs);
+    const unit = loadUnit(ctx, 'SYM-2')!;
+    expect(unit.notes?.rejected).toContain('source.md');
+    expect(readSharedDoc(ctx.vault, unit.state, 'source.md')).toBeNull();
+    expect(fs.readFileSync(path.join(unit.dir, 'source.md'), 'utf8')).toBe('mine');
+  });
+
+  it('an event whose repo is not a safe namespace fails the event schema (R69)', () => {
+    const at = new Date(T0);
+    const base = { schema: EVENT_SCHEMA, id: newEventId(at, bob), unit: 'U-1', type: 'history.note', at: at.toISOString(), actor: bob, data: { text: 'x' } };
+    expect(EventSchema.safeParse({ ...base, repo: 'github.com/acme/web' }).success).toBe(true);
+    for (const repo of ['.git', 'a/.git/b', 'a/b c', '../x']) expect(EventSchema.safeParse({ ...base, repo }).success, repo).toBe(false);
+  });
+
+  it('a forged stream naming another namespace cannot point docs at it (R69)', async () => {
+    const theirsCtx = checkout('https://github.com/acme/other.git');
+    const started = await call({ ...theirsCtx, actor: bob }, unitTool, { action: 'start', source: 'ticket', ref: 'FRG-1', text: 'theirs' });
+    expect(started.envelope.ok, started.text).toBe(true);
+    const other = namespaceFor(theirsCtx.cwd);
+    const theirs = loadUnit({ ...theirsCtx, actor: bob }, 'FRG-1', { materialize: false })!.state.docs!['source.md']!;
+
+    const ctx = checkout('https://github.com/acme/web.git');
+    expect(ctx.vault).toBe(theirsCtx.vault);
+    const mine = namespaceFor(ctx.cwd);
+    const at = new Date(T0 + 1000);
+    const forged = (type: HarnessEvent['type'], data: unknown, n: number): HarnessEvent => ({
+      schema: EVENT_SCHEMA, id: newEventId(new Date(at.getTime() + n), bob), repo: other, unit: 'FRG-1', type, at: new Date(at.getTime() + n).toISOString(), actor: bob, data,
+    });
+    const created = { source: { kind: 'ticket', ref: 'FRG-1', pinned: false }, mode: 'thorough', base_branch: 'main', tracked: true, kind: 'unknown' };
+    const events = [forged('unit.created', created, 0), forged('doc.written', { name: 'source.md', file: theirs }, 1)];
+    // Committed under MY namespace's path, while the events name the other one.
+    for (const ev of events) {
+      const file = path.join(eventsDir(ctx.vault, mine, 'FRG-1'), `${ev.id}.json`);
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, JSON.stringify(ev, null, 2) + '\n');
+    }
+    runGit(['add', '-A'], ctx.vault);
+    runGit(['commit', '-q', '-m', 'forged'], ctx.vault);
+
+    const read = readEvents(ctx.vault, eventsDir(ctx.vault, mine, 'FRG-1')).events;
+    const replayed = replayUnit(read, { repo: mine, unit: 'FRG-1' });
+    expect(replayed.state).toBeNull();
+    expect(replayed.skipped.map((s) => s.id)).toEqual(events.map((e) => e.id));
+    expect(loadUnit(ctx, 'FRG-1')).toBeNull();
+    const brief = await call(ctx, unitTool, { action: 'brief', id: 'FRG-1', stage: 'define' });
+    expect(brief.text).not.toContain('theirs');
   });
 });

@@ -14,7 +14,7 @@ export interface LoadNotes {
         ref: string;
         reason: string;
     }>;
-    /** Docs refused by materialize (outside the unit's own docs, a symlink, or outside the store). */
+    /** Docs refused by materialize (outside the unit's own docs, reached through a symlink, or not a file). */
     rejected: string[];
     /** Docs edited locally and not yet captured, so the store version was not copied in. */
     keptLocal: string[];

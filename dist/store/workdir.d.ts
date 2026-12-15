@@ -33,6 +33,6 @@ export declare function staleDocs(storeRoot: string, workdir: string, state: Uni
 /**
  * Read-only: the store's current version of shared doc `name` for a unit, as
  * pinned by its doc.written events, or null when there is none or the pinned
- * file is outside the unit's own docs (R57), missing, a symlink out of the store, or not a regular file. Writes nothing.
+ * file is outside the unit's own docs (R57), missing, reached through a symlink, or not a regular file. Writes nothing.
  */
 export declare function readSharedDoc(storeRoot: string, state: UnitState, name: string): string | null;

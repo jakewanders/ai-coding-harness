@@ -159,15 +159,19 @@ function applyEvent(state: UnitState | null, raw: HarnessEvent): UnitState | str
 
 /**
  * Rebuild a unit's state from its events, in the order given. Pure: no clock, no I/O. An event that throws is
- * skipped like any other bad event; what came before it and what follows still apply.
+ * skipped like any other bad event; what came before it and what follows still apply. With `stream` (the namespace
+ * and unit of the path the events were read from), an event that names any other is skipped (R69), so a forged
+ * stream can't claim another namespace's unit and its docs.
  */
-export function replayUnit(events: HarnessEvent[]): ReplayResult {
+export function replayUnit(events: HarnessEvent[], stream?: { repo: string; unit: string }): ReplayResult {
   const skipped: Skipped[] = [];
   let state: UnitState | null = null;
   for (const raw of events) {
     let next: UnitState | string;
     try {
-      next = applyEvent(state, raw);
+      next = stream && (raw.repo !== stream.repo || raw.unit !== stream.unit)
+        ? 'names another namespace or unit than the stream it was read from'
+        : applyEvent(state, raw);
     } catch (e) {
       next = `could not be applied: ${(e as Error).message}`;
     }

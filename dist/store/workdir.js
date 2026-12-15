@@ -74,31 +74,17 @@ export function materialize(storeRoot, workdir, state) {
     const written = [];
     const keptLocal = [];
     const rejected = [];
-    let realStore;
-    try {
-        realStore = fs.realpathSync(storeRoot);
-    }
-    catch {
-        return { written, keptLocal, rejected };
-    }
-    for (const [name, rel] of Object.entries(state.docs ?? {})) {
+    for (const name of Object.keys(state.docs ?? {})) {
         if (!isSharedDoc(name))
             continue;
-        if (!isOwnDocFile(state.repo, state.id, name, rel)) {
+        const found = ownDoc(storeRoot, state, name);
+        if (found === 'missing')
+            continue;
+        if (found === 'refused') {
             rejected.push(name);
             continue;
         }
-        let src;
-        try {
-            src = fs.realpathSync(path.join(storeRoot, rel));
-        }
-        catch {
-            continue; // missing source
-        }
-        if (!src.startsWith(realStore + path.sep) || !fs.statSync(src).isFile()) {
-            rejected.push(name);
-            continue;
-        }
+        const src = found.file;
         const dest = path.join(workdir, name);
         if (unsafeLocal(workdir, name)) {
             rejected.push(name);
@@ -187,7 +173,7 @@ export function staleDocs(storeRoot, workdir, state, docs) {
 /**
  * Read-only: the store's current version of shared doc `name` for a unit, as
  * pinned by its doc.written events, or null when there is none or the pinned
- * file is outside the unit's own docs (R57), missing, a symlink out of the store, or not a regular file. Writes nothing.
+ * file is outside the unit's own docs (R57), missing, reached through a symlink, or not a regular file. Writes nothing.
  */
 export function readSharedDoc(storeRoot, state, name) {
     return readPinned(storeRoot, state, name)?.toString('utf8') ?? null;
@@ -195,17 +181,49 @@ export function readSharedDoc(storeRoot, state, name) {
 function readPinned(storeRoot, state, name) {
     if (!isSharedDoc(name))
         return null;
-    const rel = state.docs?.[name];
-    if (!rel || !isOwnDocFile(state.repo, state.id, name, rel))
+    const found = ownDoc(storeRoot, state, name);
+    if (typeof found === 'string')
         return null;
     try {
-        const realStore = fs.realpathSync(storeRoot);
-        const src = fs.realpathSync(path.join(storeRoot, rel));
-        if (!src.startsWith(realStore + path.sep) || !fs.statSync(src).isFile())
-            return null;
-        return fs.readFileSync(src);
+        return fs.readFileSync(found.file);
     }
     catch {
         return null;
     }
+}
+/**
+ * The store file of a unit's pinned doc `name`, checked as it is on disk (R57, fix round 1): its path must be the
+ * unit's own (`<repo>/units/<id>/docs/<name>/<file>`), and no component of it under the store root may be a
+ * symlink, so a committed link at a valid path can't reach the store's `.git` or another unit's docs. The final
+ * component must be a regular file. `missing` when it is not there; `refused` for anything else wrong.
+ */
+function ownDoc(storeRoot, state, name) {
+    const rel = state.docs?.[name];
+    if (!rel)
+        return 'missing';
+    if (!isOwnDocFile(state.repo, state.id, name, rel))
+        return 'refused';
+    let cur;
+    try {
+        cur = fs.realpathSync(storeRoot);
+    }
+    catch {
+        return 'missing';
+    }
+    const parts = rel.split('/');
+    for (const [i, seg] of parts.entries()) {
+        cur = path.join(cur, seg);
+        let st;
+        try {
+            st = fs.lstatSync(cur);
+        }
+        catch {
+            return 'missing';
+        }
+        if (st.isSymbolicLink())
+            return 'refused';
+        if (i === parts.length - 1 ? !st.isFile() : !st.isDirectory())
+            return 'refused';
+    }
+    return { file: cur };
 }

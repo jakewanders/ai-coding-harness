@@ -127,7 +127,8 @@ export type EventData<T extends EventType> = z.infer<(typeof EVENT_DATA_SCHEMAS)
 const envelope = {
   schema: z.literal(EVENT_SCHEMA),
   id: z.string().regex(/^\d{8}T\d{9}Z-[0-9a-f]{6}-[0-9a-f]{4}$/),
-  repo: z.string().min(1),
+  // A store path (R69): the event's own files and docs live under it.
+  repo: z.string().min(1).refine(isSafeNamespace, 'repo is not a safe namespace'),
   unit: z.string().nullable(),
   ledger: z.string().optional(),
   at: z.iso.datetime(),
