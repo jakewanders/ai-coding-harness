@@ -5,6 +5,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { buildSnapshot } from './board/snapshot.js';
 import { openUrl, projectHash, startBoard } from './board/server.js';
 import { DEFAULTS } from './config/defaults.js';
+import { runDemo } from './demo/run.js';
 import { loadConfig } from './config/load.js';
 import { gitRoot } from './git/exec.js';
 import { toolNamespace } from './store/namespace.js';
@@ -13,7 +14,7 @@ import { listUnitIds } from './store/unit-store.js';
 import { initTeam, joinTeam, teamStatus } from './team/setup.js';
 import { runSyncLoop, scrubDetail } from './team/sync.js';
 /**
- * The `harness` command line (§7.3, §7.6): `board` and `team init|join|sync|status`. `team sync [--quiet]` is also the process every
+ * The `harness` command line (§7.3, §7.6): `board`, `demo` and `team init|join|sync|status`. `team sync [--quiet]` is also the process every
  * write and the server's timer start in the background to fetch and push the team store, so its arguments, exit
  * codes and output stay as they are. Exit codes: 0 ok, 1 failure (not joined included), 2 usage error. Arguments
  * are parsed by hand: no dependencies.
@@ -24,6 +25,7 @@ const USAGE = [
     '       harness team init <remote>',
     '       harness team join <remote>',
     '       harness board [--port N] [--no-open] [--interval S] [--json] [--project NS | --all]',
+    '       harness demo [--keep] [--no-open]',
 ].join('\n');
 const pluginRoot = () => path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 /** The team store, whether a team remote is configured, and the config, when it loads (the env decides otherwise). */
@@ -150,9 +152,52 @@ async function serveBoard(args, env, io, cwd) {
         process.once('SIGTERM', stop);
     });
 }
-/** Run one command; never throws. A `board` that serves comes back as its arguments, for main to run. */
+/** `demo` flags, or null for a usage error. */
+function parseDemo(args) {
+    const out = { keep: false, open: true };
+    for (const a of args) {
+        if (a === '--keep')
+            out.keep = true;
+        else if (a === '--no-open')
+            out.open = false;
+        else
+            return null;
+    }
+    return out;
+}
+/**
+ * `demo`: tell the two-machine story, then (unless --no-open) serve the board on Ada's machine until stopped. The
+ * temp folder goes when the demo ends, unless --keep. A failed step prints one sentence, never a stack.
+ */
+async function demo(args, io) {
+    let run;
+    try {
+        run = await runDemo({ keep: args.keep, open: args.open, io });
+    }
+    catch (e) {
+        io.err(`The demo stopped: ${scrubDetail(e.message)}`);
+        return 1;
+    }
+    if (!run.url)
+        return 0;
+    io.out('Press Ctrl+C to stop the board.');
+    return new Promise((resolve) => {
+        const stop = () => {
+            process.off('SIGINT', stop);
+            process.off('SIGTERM', stop);
+            void run.close().then(() => resolve(0), () => resolve(1));
+        };
+        process.once('SIGINT', stop);
+        process.once('SIGTERM', stop);
+    });
+}
+/** Run one command; never throws. A `board` that serves or a `demo` comes back as its arguments, for main to run. */
 function dispatch(argv, env, cwd) {
     const [group, command, ...rest] = argv;
+    if (group === 'demo') {
+        const args = parseDemo(argv.slice(1));
+        return args ? { demo: args } : usage();
+    }
     if (group === 'board') {
         const args = parseBoard(argv.slice(1));
         if (!args)
@@ -193,6 +238,8 @@ export async function main(argv, env, io, cwd = process.cwd()) {
     const r = dispatch(argv, env, cwd);
     if ('serve' in r)
         return serveBoard(r.serve, env, io, cwd);
+    if ('demo' in r)
+        return demo(r.demo, io);
     for (const line of r.out)
         io.out(line);
     for (const line of r.err)
@@ -204,6 +251,8 @@ export function runCli(argv, env = process.env, cwd = process.cwd()) {
     const r = dispatch(argv, env, cwd);
     if ('serve' in r)
         return { code: 1, out: 'harness board serves until stopped, so it runs only from the command line. Use --json for one snapshot.' };
+    if ('demo' in r)
+        return { code: 1, out: 'harness demo runs only from the command line.' };
     return { code: r.code, out: [...r.out, ...r.err].join('\n') };
 }
 /** This file's url when node runs it directly, through the npm bin link (a symlink) too. */
