@@ -619,16 +619,16 @@ export function runSyncLoop(root: string): { ok: boolean; detail: string };   //
   - `board …` comes in Task 20 and `demo` in Task 22.
 - `team join` refuses without an email, using the Task 1 message.
 
-- [ ] **Step 1: Write failing tests:**
+- [x] **Step 1: Write failing tests:**
   - `init on an empty bare repo pushes harness-team.yaml`
   - `join clones and writes team.remote to the user config`
   - `join refuses without an email`
   - `init refuses a repo that is not a team store`
   - `unknown command prints usage and exits 2`
-- [ ] **Step 2:** Run. Expected: FAIL.
-- [ ] **Step 3:** Implement.
-- [ ] **Step 4:** Run. Expected: PASS.
-- [ ] **Step 5:** Build, then commit: `feat(cli): harness team init, join, sync, status`.
+- [x] **Step 2:** Run. Expected: FAIL.
+- [x] **Step 3:** Implement.
+- [x] **Step 4:** Run. Expected: PASS.
+- [x] **Step 5:** Build, then commit: `feat(cli): harness team init, join, sync, status`.
 
 ### Task 19: Board snapshot
 
