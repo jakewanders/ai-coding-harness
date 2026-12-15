@@ -128,15 +128,16 @@ function holdsStreams(dir) {
  * Run `fn` holding the store write lock. What `fn` reads from the store is still true when it calls `append`, so
  * any decision a commit depends on (who holds a claim, whether a unit exists) belongs inside `fn`. Not reentrant.
  * A rebase left behind by a killed sync is undone first, so nothing is ever committed on a detached HEAD.
+ * `waitMs` bounds the wait for a busy lock (default 10 s); past it, this throws and nothing is written.
  */
-export function withWriteLock(root, fn) {
+export function withWriteLock(root, fn, opts = {}) {
     const problem = storeProblem(root);
     if (problem)
         throw new Error(`refused to write: ${problem}`);
     return withLock(lockFile(root), () => {
         repairStore(root);
         return fn((events, docs, message) => commitBatch(root, events, docs, message));
-    });
+    }, opts.waitMs === undefined ? {} : { waitMs: opts.waitMs });
 }
 /**
  * Create the folders of `rel` under the store root one at a time, refusing any that is a symlink or not a folder:

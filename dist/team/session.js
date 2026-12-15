@@ -67,8 +67,19 @@ export function writeSessionId(env, ppid, sessionId) {
     fs.mkdirSync(dir, { recursive: true });
     const file = path.join(dir, `${ppid}.json`);
     const tmp = `${file}.${process.pid}.tmp`;
+    const body = JSON.stringify({ session_id: sessionId, at: new Date().toISOString() }) + '\n';
     try {
-        fs.writeFileSync(tmp, JSON.stringify({ session_id: sessionId, at: new Date().toISOString() }) + '\n');
+        // `wx` never follows anything planted at the temp name: whatever is there is removed (the link itself, never
+        // its target) and the file is created anew.
+        try {
+            fs.writeFileSync(tmp, body, { flag: 'wx' });
+        }
+        catch (e) {
+            if (e.code !== 'EEXIST')
+                throw e;
+            fs.rmSync(tmp, { force: true });
+            fs.writeFileSync(tmp, body, { flag: 'wx' });
+        }
         fs.renameSync(tmp, file);
     }
     finally {

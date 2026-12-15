@@ -29,15 +29,16 @@ function soft(fallback, step) {
 export async function runSessionStart(payload, deps) {
     const { env } = deps;
     const sessionId = payload.sessionId;
+    const ppid = hookParentPid(env);
     if (sessionId)
-        soft(undefined, () => writeSessionId(env, hookParentPid(env), sessionId));
+        soft(undefined, () => writeSessionId(env, ppid, sessionId));
     const config = soft(null, () => loadConfig({ cwd: payload.cwd, env }));
     const teamConfig = config?.config.team;
     const vault = soft(null, () => vaultRoot(env, teamConfig?.path));
     const joined = vault !== null && soft(false, () => hasOrigin(vault));
     if (joined)
         soft(null, () => fetchThrottled(vault));
-    const sessionOpts = sessionId ? { sessionId } : {};
+    const sessionOpts = sessionId ? { sessionId, ppid } : { ppid };
     const actor = soft(null, () => resolveActor(payload.cwd, env, sessionOpts));
     const inRepo = soft(false, () => gitRoot(payload.cwd) !== null);
     const hasStore = vault !== null && fs.existsSync(path.join(vault, '.git'));

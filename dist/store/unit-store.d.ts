@@ -126,3 +126,20 @@ export declare function claimUnit(ctx: ToolContext, unit: {
     info: StartWarning[];
     sync: ClaimSync;
 };
+/** How often a heartbeat is recorded at most (§7.4): an agent's `activity` once its last event here is older. */
+export declare const HEARTBEAT_MINUTES = 15;
+/** Whether the actor holds the unit's claim (this session) and its last event on it is older than the heartbeat. */
+export declare function heartbeatDue(state: UnitState, actor: Pick<Actor, 'email' | 'agent'>, now: Date): boolean;
+/**
+ * A heartbeat (§7.4): one `activity` event, when the actor holds the claim in this very session and its last event
+ * on the unit is older than HEARTBEAT_MINUTES, decided again under the write lock. Never a resume (a session that
+ * does not hold the claim records nothing), never docs, never a fetch, never a materialized workdir. A busy write
+ * lock is not waited for: `waitMs` (default 0) bounds it, and this throws, writing nothing. A commit asks for the
+ * background push like any write. True when it recorded.
+ */
+export declare function recordHeartbeat(ctx: ToolContext, unit: {
+    id: string;
+    ns: string;
+}, opts?: {
+    waitMs?: number;
+}): boolean;

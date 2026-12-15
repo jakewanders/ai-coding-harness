@@ -20,7 +20,15 @@ export function parseHostPayload(json, guardHint) {
     const isStop = eventName === 'Stop' || guardHint === 'stop_status' || guardHint === 'stop';
     if (isStop)
         return { event: 'stop', cwd, ...session };
-    const input = raw.tool_input;
+    const input = typeof raw.tool_input === 'object' && raw.tool_input !== null && !Array.isArray(raw.tool_input)
+        ? raw.tool_input
+        : undefined;
+    if (guardHint === 'pre-edit') {
+        const file = input && typeof input.file_path === 'string' && input.file_path ? { filePath: input.file_path } : {};
+        return { event: 'pre-edit', cwd, ...session, ...file };
+    }
+    if (guardHint === 'pre-unit')
+        return { event: 'pre-unit', cwd, ...session, toolInput: input ?? {} };
     const command = input && typeof input.command === 'string' ? input.command : undefined;
     return command === undefined ? { event: 'pre-bash', cwd, ...session } : { event: 'pre-bash', command, cwd, ...session };
 }
@@ -38,4 +46,9 @@ export function renderContext(hookEventName, text) {
     if (!text)
         return { exit: 0, stdout: '', stderr: '' };
     return { exit: 0, stdout: JSON.stringify({ hookSpecificOutput: { hookEventName, additionalContext: text } }) + '\n', stderr: '' };
+}
+/** Ask the person before the tool runs: Claude Code's `ask` permission decision with the reason shown to them, exit 0. */
+export function renderAsk(reason) {
+    const out = { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'ask', permissionDecisionReason: reason } };
+    return { exit: 0, stdout: JSON.stringify(out) + '\n', stderr: '' };
 }

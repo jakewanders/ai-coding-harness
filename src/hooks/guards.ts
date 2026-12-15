@@ -12,16 +12,20 @@ import { nextStageFor } from '../registry/stages.js';
 import { own } from '../store/own.js';
 import { vaultRoot } from '../store/paths.js';
 import type { StageName } from '../store/state.js';
+import type { SyncMode } from '../team/wiring.js';
 import { readSharedDoc } from '../store/workdir.js';
 import type { HookPayload } from './adapter.js';
 import { KEY_ASSIGNMENT, KEY_WORDS, LONG_TOKEN, PEM } from './credentials.js';
 import { resolveUnitRecord, type ResolvedUnit } from './resolve-unit.js';
+import { preBashTeam, preEdit, preUnit, stopTeamParts } from './team.js';
 
 export interface GuardDeps {
   env: NodeJS.ProcessEnv;
   now: () => Date;
   vault?: string;
   config?: LoadedConfig;
+  /** How a heartbeat's commit syncs; `background` (a detached push) when absent. Tests use `off`. */
+  syncMode?: SyncMode;
 }
 
 export type GuardOutcome = 'block' | 'warn' | 'pass' | 'silent';
@@ -36,6 +40,8 @@ export interface PreBashResult {
   block: boolean;
   messages: string[];
   guards: GuardReport[];
+  /** Why to ask the person before the command runs (§7.5), or null. A block wins over it. */
+  ask: string | null;
 }
 
 export const OVERSIZE_BYTES = 5 * 1024 * 1024;
@@ -186,13 +192,25 @@ export async function runPreBash(payload: HookPayload, deps: GuardDeps): Promise
     }
   }
   const messages = guards.filter((g) => g.message && (g.outcome === 'block' || g.outcome === 'warn')).map((g) => `${g.id}: ${g.message}`);
-  return { block: guards.some((g) => g.outcome === 'block'), messages, guards };
+  const ask = preBashTeam(payload, GIT_COMMIT.test(ctx.command), deps, { config: ctx.config, vault: ctx.vault, unit: ctx.unit });
+  return { block: guards.some((g) => g.outcome === 'block'), messages, guards, ask };
 }
 
-/** Stop hook: the one-line status of the unit implied by the branch, or nothing. */
+/** Edit, Write and MultiEdit (§7.5): ask when the edited file's unit is held by someone else now; heartbeat. */
+export async function runPreEdit(payload: HookPayload, deps: GuardDeps): Promise<{ ask: string | null }> {
+  return { ask: preEdit(payload, deps) };
+}
+
+/** The harness unit tool (§7.5, R65): ask on a start, claim, advance or depend call carrying a token; heartbeat. */
+export async function runPreUnit(payload: HookPayload, deps: GuardDeps): Promise<{ ask: string | null }> {
+  return { ask: preUnit(payload, deps) };
+}
+
+/** Stop hook: the one-line status of the unit implied by the branch, with its holder and unsynced events, or nothing. */
 export async function runStop(payload: HookPayload, deps: GuardDeps): Promise<{ message: string }> {
   const ctx = buildCtx(payload, deps);
   if (!ctx.unit) return { message: '' };
   const s = ctx.unit.state;
-  return { message: `${s.id} · ${s.stage} · cycle ${s.cycle} · ${s.mode} · ${s.branch ?? 'no branch'}` };
+  const team = stopTeamParts(payload.cwd, payload, ctx.unit, ctx.vault, deps.env);
+  return { message: [s.id, s.stage, `cycle ${s.cycle}`, s.mode, s.branch ?? 'no branch', ...team].join(' · ') };
 }

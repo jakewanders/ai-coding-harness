@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { ToolContext } from '../registry/tools.js';
 import { asksUser, checkStart, idText, safeText, type StartWarning } from '../team/check.js';
-import { holdsClaim, staleMinutesOf } from '../team/claims.js';
+import { holdsClaim, lastActivity, staleMinutesOf } from '../team/claims.js';
 import { ClaimRequiredError, NotOwnerError, decideClaim, decideWrite, needsClaim, type ClaimData } from '../team/decide.js';
 import { resolveActor, type Actor } from '../team/identity.js';
 import { loadTeamView } from '../team/view.js';
@@ -125,7 +125,7 @@ interface Writer {
  * Run `fn` holding the write lock. A turn that committed asks for a push once the lock is released (§7.3 step 3),
  * unless `push: 'claim'` says the caller pushes in the foreground itself. A sync failure never fails the write.
  */
-function underLock<T>(ctx: ToolContext, fn: (w: Writer) => T, opts: { push?: 'background' | 'claim' } = {}): T {
+function underLock<T>(ctx: ToolContext, fn: (w: Writer) => T, opts: { push?: 'background' | 'claim'; waitMs?: number } = {}): T {
   const actor = actorOf(ctx); // resolving can spawn git: not under the lock
   let committed = false;
   try {
@@ -137,7 +137,7 @@ function underLock<T>(ctx: ToolContext, fn: (w: Writer) => T, opts: { push?: 'ba
         append(...args);
         committed = true;
       },
-    }));
+    }), opts.waitMs === undefined ? {} : { waitMs: opts.waitMs });
   } finally {
     // A commit asks for a push even when something after it failed: it is in the store either way (M3).
     if (committed && opts.push !== 'claim') syncAfterWrite(ctx);
@@ -467,4 +467,31 @@ export function claimUnit(
   const loaded = reload(ctx, ns, id);
   if (sync.state === 'confirmed') refuseLostRace(ctx, loaded, actor!);
   return { unit: loaded, outcome, info, sync };
+}
+
+/** How often a heartbeat is recorded at most (§7.4): an agent's `activity` once its last event here is older. */
+export const HEARTBEAT_MINUTES = 15;
+
+/** Whether the actor holds the unit's claim (this session) and its last event on it is older than the heartbeat. */
+export function heartbeatDue(state: UnitState, actor: Pick<Actor, 'email' | 'agent'>, now: Date): boolean {
+  if (!holdsClaim(state, actor)) return false;
+  const last = lastActivity(state, actor.email, actor.agent);
+  const at = last === null ? NaN : Date.parse(last);
+  return Number.isNaN(at) || now.getTime() - at > HEARTBEAT_MINUTES * 60_000;
+}
+
+/**
+ * A heartbeat (§7.4): one `activity` event, when the actor holds the claim in this very session and its last event
+ * on the unit is older than HEARTBEAT_MINUTES, decided again under the write lock. Never a resume (a session that
+ * does not hold the claim records nothing), never docs, never a fetch, never a materialized workdir. A busy write
+ * lock is not waited for: `waitMs` (default 0) bounds it, and this throws, writing nothing. A commit asks for the
+ * background push like any write. True when it recorded.
+ */
+export function recordHeartbeat(ctx: ToolContext, unit: { id: string; ns: string }, opts: { waitMs?: number } = {}): boolean {
+  if (!isSafeId(unit.id) || !hasStore(ctx.vault)) return false;
+  return underLock(ctx, (w) => {
+    const { state } = replayed(ctx.vault, unit.ns, unit.id);
+    if (!state || !heartbeatDue(state, w.actor, w.at)) return false;
+    return commitStream(w, unit.ns, { unit: unit.id }, [{ type: 'activity', data: {} }], [], `unit: activity ${unit.id}`);
+  }, { waitMs: opts.waitMs ?? 0 });
 }

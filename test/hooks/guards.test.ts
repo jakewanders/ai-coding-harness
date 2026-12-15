@@ -188,8 +188,9 @@ describe('transition_preview and stop_status', () => {
     expect(preview.block).toBe(false);
     expect(preview.guards.find((g) => g.id === 'transition_preview')?.outcome).toBe('warn');
     expect(preview.messages.join('\n')).toMatch(/self_critique_recorded/);
-    const stop = await runStop({ event: 'stop', cwd: repo }, deps({ vault: ctx.vault }));
-    expect(stop.message).toBe('ABC-1 · build · cycle 0 · thorough · ABC-1-x');
+    // Task 17: the line gains the holder (this is the holding session) and, on a team store, the unsynced count.
+    const stop = await runStop({ event: 'stop', cwd: repo }, deps({ vault: ctx.vault, env: { ...process.env, HARNESS_SESSION_ID: ctx.actor!.agent } }));
+    expect(stop.message).toBe('ABC-1 · build · cycle 0 · thorough · ABC-1-x · held by you');
     runGit(['checkout', '-q', 'main'], repo);
     expect((await runStop({ event: 'stop', cwd: repo }, deps({ vault: ctx.vault }))).message).toBe('');
   });

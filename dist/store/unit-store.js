@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { asksUser, checkStart, idText, safeText } from '../team/check.js';
-import { holdsClaim, staleMinutesOf } from '../team/claims.js';
+import { holdsClaim, lastActivity, staleMinutesOf } from '../team/claims.js';
 import { ClaimRequiredError, NotOwnerError, decideClaim, decideWrite, needsClaim } from '../team/decide.js';
 import { resolveActor } from '../team/identity.js';
 import { loadTeamView } from '../team/view.js';
@@ -89,7 +89,7 @@ function underLock(ctx, fn, opts = {}) {
                 append(...args);
                 committed = true;
             },
-        }));
+        }), opts.waitMs === undefined ? {} : { waitMs: opts.waitMs });
     }
     finally {
         // A commit asks for a push even when something after it failed: it is in the store either way (M3).
@@ -389,4 +389,31 @@ export function claimUnit(ctx, unit, opts = {}) {
     if (sync.state === 'confirmed')
         refuseLostRace(ctx, loaded, actor);
     return { unit: loaded, outcome, info, sync };
+}
+/** How often a heartbeat is recorded at most (§7.4): an agent's `activity` once its last event here is older. */
+export const HEARTBEAT_MINUTES = 15;
+/** Whether the actor holds the unit's claim (this session) and its last event on it is older than the heartbeat. */
+export function heartbeatDue(state, actor, now) {
+    if (!holdsClaim(state, actor))
+        return false;
+    const last = lastActivity(state, actor.email, actor.agent);
+    const at = last === null ? NaN : Date.parse(last);
+    return Number.isNaN(at) || now.getTime() - at > HEARTBEAT_MINUTES * 60_000;
+}
+/**
+ * A heartbeat (§7.4): one `activity` event, when the actor holds the claim in this very session and its last event
+ * on the unit is older than HEARTBEAT_MINUTES, decided again under the write lock. Never a resume (a session that
+ * does not hold the claim records nothing), never docs, never a fetch, never a materialized workdir. A busy write
+ * lock is not waited for: `waitMs` (default 0) bounds it, and this throws, writing nothing. A commit asks for the
+ * background push like any write. True when it recorded.
+ */
+export function recordHeartbeat(ctx, unit, opts = {}) {
+    if (!isSafeId(unit.id) || !hasStore(ctx.vault))
+        return false;
+    return underLock(ctx, (w) => {
+        const { state } = replayed(ctx.vault, unit.ns, unit.id);
+        if (!state || !heartbeatDue(state, w.actor, w.at))
+            return false;
+        return commitStream(w, unit.ns, { unit: unit.id }, [{ type: 'activity', data: {} }], [], `unit: activity ${unit.id}`);
+    }, { waitMs: opts.waitMs ?? 0 });
 }

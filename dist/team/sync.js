@@ -271,6 +271,25 @@ export function pendingCount(root) {
     return pending(root, storeBranch(root));
 }
 /**
+ * How many event files under the store folder `rel` (a unit, `<ns>/units/<id>`) the team remote does not have yet:
+ * the ones added on this branch since the last upstream it accepted, or all of them before the first push. Local
+ * git only; 0 for a solo store (or no store).
+ */
+export function pendingEvents(root, rel) {
+    const store = checkStore(root);
+    if (!store.ok || store.solo)
+        return 0;
+    const local = revParse(root, `refs/heads/${storeBranch(root)}`);
+    if (!local)
+        return 0;
+    const up = revParse(root, upstreamRef(storeBranch(root)));
+    const events = path.posix.join(rel, 'events');
+    const r = up
+        ? git(['diff', '--name-only', '--no-renames', '--diff-filter=A', `${up}...${local}`, '--', events], root, storeEnv())
+        : git(['ls-tree', '-r', '--name-only', local, '--', events], root, storeEnv());
+    return r.ok ? r.stdout.split('\n').filter((f) => f.endsWith('.json')).length : 0;
+}
+/**
  * Why sync is stuck, read from the store's refs with local git only (no network), or null. Sync keeps a refused
  * upstream in its incoming ref and never moves the accepted one, so a refusal stays visible here until it is fixed:
  * - the upstream was rewritten (R75): the accepted upstream is not in what was fetched;

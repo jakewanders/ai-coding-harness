@@ -36,6 +36,12 @@ export declare function fetchThrottled(root: string, opts?: {
 /** How many local commits have not reached the team remote yet; 0 for a solo store (or no store). */
 export declare function pendingCount(root: string): number;
 /**
+ * How many event files under the store folder `rel` (a unit, `<ns>/units/<id>`) the team remote does not have yet:
+ * the ones added on this branch since the last upstream it accepted, or all of them before the first push. Local
+ * git only; 0 for a solo store (or no store).
+ */
+export declare function pendingEvents(root: string, rel: string): number;
+/**
  * Why sync is stuck, read from the store's refs with local git only (no network), or null. Sync keeps a refused
  * upstream in its incoming ref and never moves the accepted one, so a refusal stays visible here until it is fixed:
  * - the upstream was rewritten (R75): the accepted upstream is not in what was fetched;

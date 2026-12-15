@@ -11,8 +11,8 @@ export class IdentityError extends Error {
 }
 /**
  * The agent id: HARNESS_SESSION_ID when set and not blank; else the session id a hook got in its payload; else the
- * one the SessionStart hook recorded for this process's parent (re-read on every call, so /clear takes effect);
- * else the parent pid.
+ * one the SessionStart hook recorded for the Claude Code process (re-read on every call, so /clear takes effect);
+ * else that process's pid.
  */
 export function agentId(env, opts = {}) {
     const fromEnv = env.HARNESS_SESSION_ID?.trim();
@@ -20,7 +20,8 @@ export function agentId(env, opts = {}) {
         return fromEnv;
     if (isSessionId(opts.sessionId))
         return opts.sessionId;
-    return readSessionId(env) ?? `pid-${process.ppid}`;
+    const ppid = opts.ppid ?? process.ppid;
+    return readSessionId(env, ppid) ?? `pid-${ppid}`;
 }
 function gitConfig(key, cwd, env) {
     const r = git(['config', key], cwd, env);

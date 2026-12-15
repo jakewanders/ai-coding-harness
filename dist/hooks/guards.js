@@ -14,6 +14,7 @@ import { vaultRoot } from '../store/paths.js';
 import { readSharedDoc } from '../store/workdir.js';
 import { KEY_ASSIGNMENT, KEY_WORDS, LONG_TOKEN, PEM } from './credentials.js';
 import { resolveUnitRecord } from './resolve-unit.js';
+import { preBashTeam, preEdit, preUnit, stopTeamParts } from './team.js';
 export const OVERSIZE_BYTES = 5 * 1024 * 1024;
 const GIT_COMMIT = /\bgit\b[^|;&]*\bcommit\b/;
 const GIT_PUSH = /\bgit\b[^|;&]*\bpush\b/;
@@ -157,13 +158,23 @@ export async function runPreBash(payload, deps) {
         }
     }
     const messages = guards.filter((g) => g.message && (g.outcome === 'block' || g.outcome === 'warn')).map((g) => `${g.id}: ${g.message}`);
-    return { block: guards.some((g) => g.outcome === 'block'), messages, guards };
+    const ask = preBashTeam(payload, GIT_COMMIT.test(ctx.command), deps, { config: ctx.config, vault: ctx.vault, unit: ctx.unit });
+    return { block: guards.some((g) => g.outcome === 'block'), messages, guards, ask };
 }
-/** Stop hook: the one-line status of the unit implied by the branch, or nothing. */
+/** Edit, Write and MultiEdit (§7.5): ask when the edited file's unit is held by someone else now; heartbeat. */
+export async function runPreEdit(payload, deps) {
+    return { ask: preEdit(payload, deps) };
+}
+/** The harness unit tool (§7.5, R65): ask on a start, claim, advance or depend call carrying a token; heartbeat. */
+export async function runPreUnit(payload, deps) {
+    return { ask: preUnit(payload, deps) };
+}
+/** Stop hook: the one-line status of the unit implied by the branch, with its holder and unsynced events, or nothing. */
 export async function runStop(payload, deps) {
     const ctx = buildCtx(payload, deps);
     if (!ctx.unit)
         return { message: '' };
     const s = ctx.unit.state;
-    return { message: `${s.id} · ${s.stage} · cycle ${s.cycle} · ${s.mode} · ${s.branch ?? 'no branch'}` };
+    const team = stopTeamParts(payload.cwd, payload, ctx.unit, ctx.vault, deps.env);
+    return { message: [s.id, s.stage, `cycle ${s.cycle}`, s.mode, s.branch ?? 'no branch', ...team].join(' · ') };
 }
