@@ -31,24 +31,35 @@
 - Claims: `unit claim`, `release`, `depend` and `check`. A claim goes stale after 120
   minutes without its holder's activity. Start, claim, advance and depend check for
   conflicts and refuse with `needs_confirmation` and an `acknowledge` token; repeating the
-  call with the token makes the `pre-unit` hook ask the user. Edits and `git commit` in a
-  unit someone else holds ask too. SessionStart gives a team summary; the stop line names
+  call with the token makes the `pre-unit` hook ask the user (never the holder; a token call
+  it cannot check asks too). Edits and `git commit` in a unit someone else holds ask too,
+  including a commit behind an env prefix, a wrapper such as `sudo` or `env`, a path to
+  git, or `&`. SessionStart gives a team summary; the stop line names
   the holder and unsynced changes.
 - Writes commit locally and push in the background; claims push in the foreground and are
-  tentative while the remote cannot be reached. Claim-path calls (`unit start`, `unit
-  claim`, and writes on a tentative claim) fetch synchronously, so a hanging remote can
-  stall them for up to 10 s.
+  tentative while the remote cannot be reached. A claim queued behind a push already
+  running on this machine is reported as saved and syncing shortly, not as offline.
+- Foreground network calls, each git call capped at 10 s: `unit start` and `unit claim`
+  fetch (always) and then push the claim, so a hanging remote can stall them about 20 s;
+  `unit advance` fetches (at most once per 15 s) and pushes the claim when it takes it;
+  `unit check`, the SessionStart hook and `harness team status` fetch at most once per
+  15 s; any call on a tentative claim fetches first. The server's 30 s timer starts a
+  detached `team sync` that fetches and pushes pending commits, using the plugin's own
+  `dist/cli.js`.
 - Sync refuses incoming history that changes or deletes files, adds symlinks or git
   attribute files, or rewrites history, and reports it until it is fixed upstream.
 - `harness board`: a read-only local page (127.0.0.1, port 4477) with Projects, project
   board and People views. It fetches the team store but never pushes. `--json` prints one
-  snapshot.
+  snapshot, whose `syncedAt` is the last successful pull. With no store it serves an empty
+  board and says so. Ctrl+C, SIGTERM and a closing terminal (SIGHUP) stop it and the demo.
 - `harness demo`: a two-machine walkthrough in a temp folder that ends by serving the
   board; `--no-open` serves it without opening the browser.
 - `system doctor` replaces its store section with a Team section: remote (credentials
   hidden), identity, changes not synced yet, last fetch tried, write lock, any sync
-  refusal, and "not joined" when `team.remote` is set without a clone. Its proposed
-  `repos:` key is the namespace the tools use, also in team mode without an origin.
+  refusal, and "not joined" when `team.remote` is set without a clone; either one makes the
+  report not healthy. Its proposed `repos:` key is the namespace the tools use, also in team
+  mode without an origin.
+- `team sync` on a machine with no team store fails (exit 1) and names the missing folder.
 
 ### Fixed: `pr_recorded` is now enforced
 - The `pr_recorded` gate was registered on `wrap_up`, the terminal stage, which is never left,

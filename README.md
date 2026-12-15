@@ -103,13 +103,15 @@ harness demo                               # try it first: a local-only walkthro
   credentials.
 - **`team status`** shows the store, the remote and what waits on you in the current repo.
   **`team sync [--quiet]`** fetches and pushes now; every write also starts it in the
-  background.
+  background. On a machine with no team store yet, `team sync` fails (exit 1) and names the
+  missing folder.
 - Exit codes: 0 ok, 1 failure (a configured `team.remote` this machine has not joined
   included), 2 usage error.
 - **`system doctor`** (a tool action; the `setup` skill runs it) has a Team section: the
   store, its remote, your identity, changes not synced yet, the last fetch tried, whether
   the write lock is held, and why sync is stuck if it is. It says "not joined" when
-  `team.remote` is set but this machine has no clone of it.
+  `team.remote` is set but this machine has no clone of it. A stuck sync or a team remote
+  that is not joined makes the doctor report the setup as not healthy.
 
 ### How sharing works
 
@@ -120,13 +122,29 @@ harness demo                               # try it first: a local-only walkthro
 - After each commit a background `harness team sync` pushes. A rejected push rebases and
   retries up to 3 times, with a 10 s timeout per push. Offline, writes still succeed and
   show "Not synced yet" until a later sync gets through.
-- **Claims are the exception.** `unit start` and `unit claim` push in the foreground,
-  because a claim is only real once others can see it. If the remote cannot be reached the
-  claim is reported as tentative.
-- Decisions that need fresh data fetch first: `unit start` and `unit claim` always, and
-  `unit advance` and `unit check` at most once per 15 s per machine. These fetches run in
-  the foreground, so a hanging remote can stall such a call for up to 10 s. While a session
-  runs, its server also fetches every `team.poll_seconds` (30 s).
+- **Claims are the exception.** `unit start`, `unit claim`, and `unit advance` when it
+  takes the claim, push in the foreground, because a claim is only real once others can see
+  it. If the remote cannot be reached the claim is tentative and the tool says "Claimed
+  offline". If another sync on this machine is already pushing, the tool waits up to 15 s
+  for it, then says the claim is saved and syncs shortly.
+- These calls reach the network in the foreground, and each git call gives up after 10 s:
+  - `unit start` and `unit claim` fetch first (always), then push the claim. On a hanging
+    remote such a call can stall for about 20 s: about 10 s for the fetch and about 10 s more
+    for the push.
+  - `unit advance` fetches at most once per 15 s per machine, and pushes the claim when it
+    takes it from someone else.
+  - `unit check` fetches at most once per 15 s per machine.
+  - Any call on a unit whose claim is still tentative fetches first (always), to learn
+    whether the claim lost.
+  - The SessionStart hook and `harness team status` fetch at most once per 15 s per
+    machine.
+
+  Every other call works on the local clone; its writes push in the background.
+- While a session runs, its server checks every `team.poll_seconds` (30 s). Unless a fetch
+  ran in the last 15 s and nothing waits to push, it starts a detached `team sync`, which
+  fetches and also pushes any pending commits. The server runs the plugin's own
+  `dist/cli.js` for that, so sharing works without `harness` on PATH; `npm link` is only
+  for typing `harness` commands yourself.
 - Sync only accepts new plain files at the store's own paths. A fetched change that edits
   or deletes an existing file, adds a symlink or a `.gitignore`, `.gitattributes` or
   `.gitmodules`, adds a folder differing only in letter case from an existing one, or
@@ -152,9 +170,14 @@ someone else holds the unit, the claim is stale, your other session is active on
 dependency is unfinished, files overlap with other work, or the unit waits on you. On any of
 these the tool does nothing. It refuses with `needs_confirmation`, the warnings and an
 `acknowledge` token. Repeating the call with the token makes the `pre-unit` hook ask you
-first (a permission prompt), so an agent can never approve its own token. `unit check`
-shows the same warnings without claiming. Holding several units at once is mentioned,
-never blocked.
+first (a permission prompt) while one of those warnings still stands, so an agent cannot
+approve its own token. That holds while the built guard is installed; see
+[Hooks](#hooks) for an unbuilt checkout. The hook asks only on a call that carries a token.
+On `start`, `claim` and `advance` it never asks the unit's holder, or you resuming your own
+idle session. On `depend` it asks only the holder adding an unfinished dependency. A token
+call the hook cannot check (no repo, no store, an unknown unit, an error) asks too: it
+fails closed. `unit check` shows the same warnings without claiming. Holding several units
+at once is mentioned, never blocked.
 
 The hooks ask too before an edit or a `git commit` in a unit someone else (or your other
 active session) holds right now. At session start the agent gets a short team summary for
@@ -167,22 +190,25 @@ harness board [--port N] [--no-open] [--interval S] [--json] [--project NS | --a
 ```
 
 `harness board` serves a read-only page of the team store from your own clone and opens it
-in the default browser. It prints the url either way, and Ctrl+C stops it.
+in the default browser. It prints the url either way, and Ctrl+C (or closing the terminal)
+stops it. With no team store on this machine it says so and serves an empty board.
 
 - It binds to `127.0.0.1` only, on port 4477 or the first free one of the next 20.
   `--no-open` skips the browser.
 - It never writes an event and never pushes. It fetches the team store every `--interval`
   seconds (default `team.poll_seconds`, 30), and **Refresh now** on the page fetches at
   once. The page asks the local server for a new snapshot every 10 s and when the tab
-  regains focus. When a fetch fails the header says so and shows how old the data is.
+  regains focus. When a fetch fails the header says so and shows how old the data is. When
+  a local write holds the store at that moment, the fetched commits wait for the next pull.
 - Views are url hashes, so they can be bookmarked: **Projects** (`#/`, a count per status
   for each project), a **project board** (`#/project/<ns>`, one column per status) and
   **People** (`#/people`, `#/people/<ns>`, one row per person plus an "Unclaimed" row).
   Done shows the last 14 days, with a link to the older ones. Clicking a card opens its
   timeline. Run inside a repo, the board opens on that repo's project when the store has
   units for it; `--project` and `--all` pick the view instead.
-- `--json` prints one snapshot from the local clone and exits, with no fetch. `--project`
-  narrows it to one project.
+- `--json` prints one snapshot from the local clone and exits, with no fetch. Its
+  `syncedAt` is the last successful pull on this machine, or null. `--project` narrows it to
+  one project.
 - The page uses no external fonts or scripts. The server refuses any `Host` other than its
   own, accepts its one `POST` only from its own page, and sends a strict Content Security
   Policy.
@@ -277,10 +303,10 @@ a read-only PR review. `respond` addresses review comments in one batched commit
 
 ## Worked example
 
-A real capture, not an illustration: the shipped `dist/` tools driven against a throwaway
-git repo, with `HARNESS_VAULT`, `HARNESS_CONFIG` and `HARNESS_HOME` pointed at temp
-directories and no network. Output is trimmed, and temp paths are shortened to `<tmp>`.
-Nothing is invented. The unit adds a greeting function; its criteria are `AC-1: Greets by
+The shipped `dist/` tools driven against a throwaway git repo, with `HARNESS_VAULT`,
+`HARNESS_CONFIG` and `HARNESS_HOME` pointed at temp directories and no network. It was
+captured on an earlier build, before the team features, so today's output can differ in
+detail. Output is trimmed, and temp paths are shortened to `<tmp>`. The unit adds a greeting function; its criteria are `AC-1: Greets by
 name` and `AC-2: Rejects an empty name`.
 
 The agent has defined the unit, created the branch, edited `greet.js`, run the check and
