@@ -1,7 +1,8 @@
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { inferProfile, type Guess } from '../../src/config/infer.js';
-import { makeRepo } from '../helpers/git.js';
+import { namespaceFor } from '../../src/store/unit-store.js';
+import { makeRepo, runGit } from '../helpers/git.js';
 import { makeTmpDir } from '../helpers/tmp.js';
 import { localDirSegment } from '../../src/store/paths.js';
 
@@ -80,6 +81,14 @@ describe('inferProfile', () => {
     const make = inferProfile(makeRepo({ 'Makefile': 'test:\n\t./run-tests\n\ncheck: test\n\t./check\n' }));
     expect(find(make.guesses, 'commands.test')).toMatchObject({ value: 'make test' });
     expect(find(make.guesses, 'commands.check')).toMatchObject({ value: 'make check' });
+  });
+
+  it('gives a linked worktree the namespace of its main checkout', () => {
+    const main = makeRepo({ a: '1' });
+    const linked = path.join(makeTmpDir('infer-wt'), 'other-folder');
+    runGit(['worktree', 'add', '-q', '-b', 'wt', linked], main);
+    expect(inferProfile(linked).namespace).toBe(namespaceFor(main));
+    expect(inferProfile(linked).namespace).toBe(inferProfile(main).namespace);
   });
 
   it('namespaces a repo without a remote under local/', () => {
