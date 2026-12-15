@@ -32,6 +32,20 @@ export function gitRoot(cwd: string): string | null {
   return r.ok && r.stdout ? path.resolve(r.stdout) : null;
 }
 
+/**
+ * Top-level directory of the main checkout. From a linked worktree this is the
+ * checkout that owns the repository, not the worktree folder; elsewhere it is
+ * gitRoot. Falls back to gitRoot when the common git dir is not a `.git` folder.
+ */
+export function mainCheckoutRoot(cwd: string): string | null {
+  const root = gitRoot(cwd);
+  if (!root) return null;
+  const c = git(['rev-parse', '--git-common-dir'], root);
+  if (!c.ok || !c.stdout) return root;
+  const common = path.resolve(root, c.stdout);
+  return path.basename(common) === '.git' ? path.dirname(common) : root;
+}
+
 /** The `origin` remote url, or null when there is no origin. */
 export function remoteUrl(cwd: string): string | null {
   const r = git(['remote', 'get-url', 'origin'], cwd);

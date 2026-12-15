@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { gitRoot, remoteUrl } from '../git/exec.js';
+import { gitRoot, mainCheckoutRoot, remoteUrl } from '../git/exec.js';
 import type { ToolContext } from '../registry/tools.js';
 import { resolveActor, type Actor } from '../team/identity.js';
 import { EventSchema, newEventId, type EventData, type EventDraft, type HarnessEvent } from './events.js';
@@ -44,7 +44,8 @@ export interface LoadedUnit {
  */
 export function namespaceFor(cwd: string, opts: { personalEmail?: string } = {}): string {
   const root = gitRoot(cwd);
-  const dir = localDirSegment(path.basename(root ?? path.resolve(cwd)));
+  // A linked worktree names its own folder; the namespace must come from the main checkout so both agree.
+  const dir = localDirSegment(path.basename((root && mainCheckoutRoot(cwd)) ?? path.resolve(cwd)));
   const ns = repoNamespace(root ? remoteUrl(root) : null, dir);
   if (!opts.personalEmail || ns !== `local/${dir}`) return ns;
   const hash = createHash('sha256').update(opts.personalEmail).digest('hex').slice(0, 8);

@@ -17,6 +17,7 @@ import {
 } from '../../src/store/unit-store.js';
 import { makeCtx } from '../helpers/ctx.js';
 import { makeRepo, runGit } from '../helpers/git.js';
+import { makeTmpDir } from '../helpers/tmp.js';
 import { localDirSegment } from '../../src/store/paths.js';
 
 const created: UnitCreatedData = {
@@ -192,5 +193,22 @@ describe('unit store', () => {
     expect(namespaceFor(repo, { personalEmail: 'dev@acme.io' })).toBe(`local/${hash}/${dir}`);
     const remote = makeRepo({}, { remote: 'git@github.com:acme/web.git' });
     expect(namespaceFor(remote, { personalEmail: 'dev@acme.io' })).toBe('github.com/acme/web');
+  });
+});
+
+describe('namespaceFor in a linked worktree', () => {
+  it('matches the main checkout when there is no remote (solo and team mode)', () => {
+    const main = makeRepo({ 'a.txt': 'a\n' });
+    const linked = path.join(makeTmpDir('linked-wt'), 'some-other-folder');
+    runGit(['worktree', 'add', '-q', '-b', 'feature-x', linked], main);
+    expect(namespaceFor(linked)).toBe(namespaceFor(main));
+    expect(namespaceFor(linked, { personalEmail: 'ada@example.com' })).toBe(namespaceFor(main, { personalEmail: 'ada@example.com' }));
+    expect(namespaceFor(linked)).toBe(`local/${localDirSegment(path.basename(main))}`);
+  });
+
+  it('is unchanged for a plain checkout in a subfolder', () => {
+    const main = makeRepo({ 'a.txt': 'a\n' });
+    fs.mkdirSync(path.join(main, 'sub'));
+    expect(namespaceFor(path.join(main, 'sub'))).toBe(namespaceFor(main));
   });
 });
