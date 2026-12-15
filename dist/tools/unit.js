@@ -75,6 +75,23 @@ function pinnedText(source, text, ref) {
         return fs.readFileSync(ref, 'utf8');
     return text ?? null;
 }
+/**
+ * The cycle a late build report belongs to, or null (R61). `vcs commit` moves a unit from build to review, so the
+ * build stage's closing report arrives at review. It lands when this review was entered after a commit of this
+ * build (made since the previous review ended) and nothing has reported for review yet. It is stored on the cycle
+ * the build ran in, so routing at review sees nothing new.
+ */
+function lateBuildCycle(state) {
+    if (state.stage !== 'review')
+        return null;
+    if ((state.reports?.review ?? []).some((r) => r.cycle === state.cycle))
+        return null;
+    const reviews = state.timers.filter((t) => t.stage === 'review');
+    // Entering review again raised the cycle, so the build before it ran one cycle lower.
+    const built = reviews.length > 1 ? state.cycle - 1 : state.cycle;
+    const since = reviews.at(-2)?.ended_at ?? null;
+    return state.commits.some((c) => c.cycle === built && (since === null || c.at >= since)) ? built : null;
+}
 /** Start will not make an existing unit stand for other work (R40). Nothing is claimed or written. */
 class StartRefusedError extends Error {
 }
@@ -300,9 +317,10 @@ export const unitTool = defineTool({
                     return notFound(input.id, ctx);
                 requireClaim(ctx, unit);
                 const flow = REPORT_FLOWS.includes(input.stage);
-                if (!flow && input.stage !== unit.state.stage)
+                const late = !flow && input.stage === 'build' ? lateBuildCycle(unit.state) : null;
+                if (!flow && input.stage !== unit.state.stage && late === null)
                     return fail(`unit report: ${unit.id} is at ${unit.state.stage}, not ${safeText(input.stage)}`);
-                const report = { stage: input.stage, cycle: unit.state.cycle, outcome: input.outcome, summary: input.summary, questions: input.questions ?? [], artifacts: input.artifacts ?? {}, at: ctx.now().toISOString(), ...(input.verdict ? { verdict: input.verdict } : {}) };
+                const report = { stage: input.stage, cycle: late ?? unit.state.cycle, outcome: input.outcome, summary: input.summary, questions: input.questions ?? [], artifacts: input.artifacts ?? {}, at: ctx.now().toISOString(), ...(input.verdict ? { verdict: input.verdict } : {}) };
                 const releases = input.stage === 'wrap_up' && input.outcome === 'done';
                 const drafts = [
                     { type: 'report.recorded', data: { report } },
