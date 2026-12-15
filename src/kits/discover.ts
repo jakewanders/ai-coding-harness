@@ -26,24 +26,32 @@ export function kitSearchPaths(env: NodeJS.ProcessEnv, home: string, pluginRoot:
   return out;
 }
 
+/** A kit found on the search path whose files failed to load. */
+export interface InvalidKit {
+  name: string;
+  error: ConfigError;
+}
+
 export interface Discovery {
   kits: Kit[];
-  errors: ConfigError[];
+  /** Found, but kit.yaml or rules.yaml is malformed or invalid. */
+  invalid: InvalidKit[];
+  /** Not found on any search path. */
   missing: string[];
 }
 
 /** Find each named kit along the search path; the first directory containing it wins. */
 export function discoverKitsDetailed(names: string[], env: NodeJS.ProcessEnv, home: string, pluginRoot: string): Discovery {
   const kits: Kit[] = [];
-  const errors: ConfigError[] = [];
+  const invalid: InvalidKit[] = [];
   const missing: string[] = [];
   const roots = kitSearchPaths(env, home, pluginRoot).filter((p) => !p.includes('*'));
   for (const name of names) {
     const dir = roots.map((r) => path.join(r, name)).find((d) => fs.existsSync(path.join(d, 'kit.yaml')));
     if (!dir) { missing.push(name); continue; }
     const kit = loadKit(dir);
-    if ('error' in kit) errors.push(kit.error);
+    if ('error' in kit) invalid.push({ name, error: kit.error });
     else kits.push(kit);
   }
-  return { kits, errors, missing };
+  return { kits, invalid, missing };
 }

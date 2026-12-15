@@ -13,7 +13,10 @@ export interface Kit {
     docs: KitDoc[];
     rules: Rule[];
 }
-/** Read `<dir>/kit.yaml` (config fragment plus docs and rules) and `<dir>/rules.yaml`. */
+/**
+ * Read `<dir>/kit.yaml` (config fragment plus docs and rules) and `<dir>/rules.yaml`.
+ * Never throws: a missing, unreadable, malformed or invalid file comes back as an error.
+ */
 export declare function loadKit(dir: string): Kit | {
     error: ConfigError;
 };

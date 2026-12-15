@@ -1,9 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { parse as parseYaml } from 'yaml';
 import type { HarnessConfig } from '../config/schema.js';
 import { validateLayer } from '../config/validate.js';
-import { parseYamlDocument, documentError } from '../config/yaml.js';
+import { parseYamlDocument, documentError, type LocatedDocument } from '../config/yaml.js';
 import type { ConfigError } from '../contracts/header.js';
 import type { Rule } from '../diffaudit/rules.js';
 
@@ -45,14 +44,34 @@ function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
 
-/** Read `<dir>/kit.yaml` (config fragment plus docs and rules) and `<dir>/rules.yaml`. */
+/** Parse one kit file, returning its plain value or the read or syntax error. */
+function readYaml(file: string): { located: LocatedDocument; raw: unknown } | { error: ConfigError } {
+  let text: string;
+  try {
+    text = fs.readFileSync(file, 'utf8');
+  } catch (e) {
+    return { error: { file, path: '', line: null, message: `cannot read file: ${(e as Error).message}` } };
+  }
+  const located = parseYamlDocument(text);
+  const syntax = documentError(located, file);
+  if (syntax) return { error: syntax };
+  try {
+    return { located, raw: located.doc.toJS() ?? {} };
+  } catch (e) {
+    return { error: { file, path: '', line: null, message: `cannot read YAML: ${(e as Error).message}` } };
+  }
+}
+
+/**
+ * Read `<dir>/kit.yaml` (config fragment plus docs and rules) and `<dir>/rules.yaml`.
+ * Never throws: a missing, unreadable, malformed or invalid file comes back as an error.
+ */
 export function loadKit(dir: string): Kit | { error: ConfigError } {
   const file = path.join(dir, 'kit.yaml');
   if (!fs.existsSync(file)) return { error: { file, path: '', line: null, message: 'kit.yaml missing' } };
-  const located = parseYamlDocument(fs.readFileSync(file, 'utf8'));
-  const syntax = documentError(located, file);
-  if (syntax) return { error: syntax };
-  const raw = located.doc.toJS() ?? {};
+  const read = readYaml(file);
+  if ('error' in read) return read;
+  const { located, raw } = read;
   if (!isRecord(raw)) return { error: { file, path: '', line: null, message: 'kit.yaml must be a mapping' } };
   const { docs: rawDocs, rules: rawRules, ...fragmentRaw } = raw;
 
@@ -66,7 +85,9 @@ export function loadKit(dir: string): Kit | { error: ConfigError } {
   if ('error' in rules) return rules;
   const rulesFile = path.join(dir, 'rules.yaml');
   if (fs.existsSync(rulesFile)) {
-    const extra = parseRules(parseYaml(fs.readFileSync(rulesFile, 'utf8')), rulesFile);
+    const rulesRead = readYaml(rulesFile);
+    if ('error' in rulesRead) return rulesRead;
+    const extra = parseRules(rulesRead.raw, rulesFile);
     if ('error' in extra) return extra;
     rules = [...rules, ...extra];
   }
