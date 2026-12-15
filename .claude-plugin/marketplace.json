@@ -7,8 +7,8 @@
     {
       "name": "harness",
       "source": "./",
-      "description": "Tracker-driven development lifecycle engine with an MCP server, stage skills, safety hooks and kits."
+      "description": "Makes a coding agent prove its work before it commits or opens a PR: gated stages from ticket to pull request, safety hooks, and an optional git-shared team store."
     }
   ],
-  "description": "Tracker-driven development lifecycle engine for coding agents: an MCP server, stage skills and safety hooks."
+  "description": "Makes a coding agent prove its work before it commits or opens a PR: gated stages from ticket to pull request, safety hooks, and an optional git-shared team store."
 }

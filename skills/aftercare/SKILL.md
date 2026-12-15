@@ -23,7 +23,7 @@ unit brief { "id": "<id>", "stage": "aftercare" }
 ## Procedure
 
 1. Re-check the heuristic buckets: a defect the change introduced is fix now; anything beyond the shipped criteria is a new ticket; questions are reply only.
-2. Fix now: start a follow-up unit from the PR with an explicit id (`<n>` is the follow-up's number) and run it through the conductor; do not patch the shipped branch ad hoc. Start it after step 5, so it doesn't ask about a second claim.
+2. Fix now: start a follow-up unit from the PR with an explicit id (`<n>` is the follow-up's number) and run it through the conductor; do not patch the shipped branch ad hoc. Start it after step 5, so it doesn't ask about a second claim; the calls below are in that order, with the follow-up's `unit start` last.
 3. New ticket: draft it by hand under `drafts/`, file it only after approval, and link it in the reply.
 4. Post replies only with the user's approval.
 5. Report, then release the unit if you claimed it for this flow. If you reported blocked with questions, keep the claim until the user has answered, then report again and release.

@@ -14,14 +14,20 @@ enforces three things:
 - **Dangerous shortcuts are blocked.** No `--no-verify`, no push to a protected branch, no
   staged credentials.
 
-Status: a Claude Code plugin, version 0.2.0, a personal project. It talks to the network
+It works on its own with no setup. A small team can also share one git repository as a team
+store: everyone sees who holds which piece of work, an agent asks before touching work
+someone else holds, and `harness board` shows it all on a local page.
+
+New to harness? Start with [Get started with harness](docs/getting-started.md).
+
+Status: a Claude Code plugin, version 0.3.0, a personal project. It talks to the network
 only to sync the team store with git; it never calls trackers, code hosts or chat, and it
 holds no tokens. It reaches those services only through tools your session already has.
 
 ## Contents
 
 - [Install](#install)
-- [Quick start](#quick-start)
+- [Get started](#get-started)
 - [Team setup](#team-setup)
 - [Board](#board)
 - [How it works](#how-it-works)
@@ -57,17 +63,27 @@ npm test
 
 `npm run typecheck` and `npm run check:dist` are the other two checks CI runs.
 
-## Quick start
+## Get started
 
-1. In a repository, run the `setup` skill once (`/harness:setup`). It checks the install,
-   maps your session's tools onto roles, asks about review bots, kits and environments, and
-   writes `.harness.yaml` only after you confirm. With no config the engine still works:
-   commands are inferred from the manifest and lockfile.
-2. Start a unit of work (a ticket, a PR, a url, a file or plain text) and run the
-   `conductor` skill. It dispatches one fresh subagent per stage, asks the engine where to go
-   next, and stops to ask you when a stage is blocked.
-3. Each stage skill opens by requesting its brief (the engine's instructions for that stage,
-   with the unit id filled in). You do not call the tools by hand.
+[Get started with harness](docs/getting-started.md) walks you through a
+first run in about 30 minutes: install the plugin, create a practice repository, and run one
+unit through every stage.
+
+In short:
+
+1. Install the plugin (see [Install](#install)) and start a new Claude Code session.
+1. Optional: in your repository, run `/harness:setup` once. It checks the install, maps your
+   session's tools onto roles, asks about review bots, kits and environments, and writes
+   `.harness.yaml` after you confirm. Without a config file, harness infers the test and
+   check commands from your manifest and lockfile.
+1. Start a unit with the `conductor` skill and say where the work comes from, for example
+   `/harness:conductor ticket ABC-123` or `/harness:conductor text "Add a greeting"`. A unit
+   can also come from a pull request, a URL or a file. The conductor sends each stage to a
+   fresh subagent, asks the harness where to go next, and stops to ask you when a stage is
+   blocked.
+
+You don't call the harness tools by hand. Each stage skill requests its brief (the
+harness's instructions for that stage, with the unit id filled in) and makes the calls.
 
 ## Team setup
 
@@ -80,7 +96,7 @@ The `harness` command line comes from a clone of this repository (the plugin ins
 as it is):
 
 ```sh
-git clone <harness repo> && cd ai-coding-harness
+git clone https://github.com/jakewanders/ai-coding-harness.git && cd ai-coding-harness   # harness-lint: allow
 npm ci && npm run build && npm link        # puts `harness` on PATH
 harness team init git@example.com:acme/harness-team.git   # first person: an empty repository
 harness team join git@example.com:acme/harness-team.git   # everyone else
@@ -269,7 +285,7 @@ flowchart LR
     review -- "ship" --> walkthrough
     review -. "ship, no browser_ui" .-> pr
     walkthrough --> pr
-    review -- "needs_attention or not_ready<br/>fix, then re-review (max 4 cycles)" --> build
+    review -- "needs_attention or not_ready<br/>fix, then re-review (up to 4 rounds)" --> build
     pr -- "pr gates + PR recorded" --> wrap_up
     wrap_up --> done(["done"])
 ```
@@ -277,7 +293,7 @@ flowchart LR
 Two details the diagram compresses. A successful `vcs commit` is what moves a unit from
 build to review. Evidence is scoped to a cycle, and the cycle counter goes up each time the
 unit re-enters review after a fix, so a fix has to be re-checked and re-critiqued. After four
-cycles without `ship`, `unit route` reports `blocked` and asks a human.
+rounds of fixes without `ship`, `unit route` reports `blocked` and asks a human.
 
 ### Review verdicts
 
@@ -293,7 +309,7 @@ repo declares `browser_ui`. Each finding has a severity: `blocker`, `major`, `mi
 | `needs_attention` | All required columns are recorded, there is no `blocker`, and at least one `major`. | Back to build: fix, then review again. |
 | `not_ready` | Any `blocker` finding, or any required column is missing. | Back to build, the same route as `needs_attention`, but it means the review is incomplete or found something that must not merge. |
 
-Both non-ship verdicts send the unit back to build while fewer than four cycles have run;
+Both non-ship verdicts send the unit back to build, for up to four rounds of fixes;
 only `ship` passes the `review_verdict_ship` gate.
 
 Seven standalone flows sit outside this state machine. `conductor` drives a unit through
@@ -426,7 +442,7 @@ session opens the PR with its own code-host tools.
 | **kit** | A directory with a `kit.yaml` that adds opinions without code: a config fragment, convention docs selected by repo tags or capabilities, and diff-audit rules. See [Kits](#kits). |
 | **batch** | A flow that runs several units together: define each, group them by predicted file overlap, get the grouping approved, then run the groups one after another. Units in a group are linked as siblings with `unit link`. |
 | **conductor** | The flow that drives one unit through every stage, dispatching one fresh subagent per stage and asking `unit route` where to go next. It does no stage work itself. |
-| **mode** | A named run preset: `thorough` (everything) or `sketch` (define and build only). See [Modes](#modes). |
+| **mode** | A named run preset: `thorough` (everything) or `sketch` (skips review and walkthrough; the PR body says nothing reviewed the diff). See [Modes](#modes). |
 | **waiver** | A `waiver` evidence record with a written rationale that satisfies one named gate. The rationale travels into the PR. |
 
 ## Reference
@@ -510,17 +526,29 @@ example.
 ### Hooks
 
 `hooks/guard.mjs` binds to the host's Bash, Edit/Write, `unit` tool, SessionStart and Stop
-events. It blocks verification bypass flags, pushes to protected branches (default `main`,
-`master`, `release/*`), staged credentials and oversized files, commits that fail the unit's
-build gates, and pushes or PR creation that fail the pr gates. It warns on personal data
-heading to a sink. For teams it asks before conflicting work (see [Claims and the pre-start
-check](#claims-and-the-pre-start-check)), records heartbeats, gives the session a team
-summary at start and prints the unit's status, holder and unsynced changes on stop. The unit
-is found from the current branch name; with no match the hooks stay silent. On an unbuilt
-checkout it blocks `git commit`, `git push` and PR creation with build instructions and lets
-everything else pass with a warning that names the fix. That includes the team checks: until
-you build, edits and `unit` calls carrying a token pass without asking, so treat that warning
-as an install defect to fix.
+events. It does the following:
+
+- **Blocks** verification bypass flags (`--no-verify`, `--no-gpg-sign`), plain force-pushes
+  (`--force-with-lease` is allowed), pushes to protected branches (by default `main`,
+  `master` and `release/*`), staged credentials and oversized files. It also blocks commits
+  that fail the unit's build gates, and pushes or PR creation that fail the pr gates.
+- **Warns** on personal data heading to a sink.
+- **Lets a protected-branch push through on purpose** when `HARNESS_ALLOW_PROTECTED=1` is
+  set or the command ends with `# harness: allow-protected`. The push then goes through
+  with a warning. The agent can add that comment itself, so treat it as a convenience, not
+  a control.
+- **Runs the team checks:** it asks before conflicting work (see
+  [Claims and the pre-start check](#claims-and-the-pre-start-check)), records heartbeats,
+  gives the session a team summary at start, and prints the unit's status, holder and
+  unsynced changes on stop.
+- **Finds the unit** from the current branch name. With no matching unit, the unit checks
+  (gates, holder asks) stay silent, and the general checks (bypass flags, protected
+  branches, credentials, file size) still run.
+- **Guards an unbuilt checkout**, meaning a clone where `dist/` is missing or
+  doesn't load. It blocks `git commit`, `git push` and PR creation with build instructions
+  and lets everything else pass with a warning that names the fix. Until you build, the
+  team checks don't run either: edits and `unit` calls carrying a token pass without
+  asking. Treat that warning as an install defect to fix.
 
 ### Configuration
 
@@ -540,8 +568,19 @@ team:
 ```
 
 The old `store:` section is an error that points here; old vaults are not imported.
-`HARNESS_VAULT` overrides the store path, `HARNESS_IDENTITY` your email, and `HARNESS_HOME`
-replaces the home directory (the test suite sets these to temp dirs).
+Environment variables override the defaults:
+
+| Variable | What it sets |
+|---|---|
+| `HARNESS_CONFIG` | The user config file, in place of `~/.harness/config.yaml`. |
+| `HARNESS_VAULT` | The team store folder, in place of `team.path`. (The name predates the team store.) |
+| `HARNESS_LOCAL` | The folder for data that never leaves the machine (logs, drafts), in place of `~/.harness/local`. |
+| `HARNESS_CACHE` | The cache folder, in place of `~/.harness/cache`. |
+| `HARNESS_HOME` | The home directory that all of the above default under. The test suite points it at a temp folder. |
+| `HARNESS_IDENTITY` | Your email, in place of `git config user.email`. |
+| `HARNESS_SESSION_ID` | The agent identity for claims, in place of the session id from the SessionStart hook. |
+| `HARNESS_KIT_PATHS` | Extra folders to search for kits. |
+| `HARNESS_ALLOW_PROTECTED` | Set to `1` to let a push to a protected branch through with a warning. |
 
 A repo's namespace comes from its `origin` url. A url carrying credentials, a query, a
 literal `%` or an unusual scheme falls back to a local namespace, `local/<dir>`, and in team
@@ -570,9 +609,13 @@ After editing `src/`, run `npm run build` and commit the result with the source 
 
 ## Documentation
 
+- [docs/getting-started.md](docs/getting-started.md): a first run, from install to a
+  finished unit.
 - [docs/README.md](docs/README.md) is the index.
-- [docs/blueprint.md](docs/blueprint.md): the behavior-level blueprint the harness was
-  built from.
+- [docs/blueprint.md](docs/blueprint.md): the original design brief the harness was built
+  from. It uses different names; a table at its top maps them.
+- [The team collaboration design](docs/superpowers/specs/2026-12-14-team-collaboration-design.md)
+  and [its implementation plan](docs/superpowers/plans/2026-12-14-team-collaboration.md).
 - [docs/brief-contract.md](docs/brief-contract.md): the `harness-brief/1` header.
 - [docs/tools.md](docs/tools.md): generated tool and action reference.
 - [CHANGELOG.md](CHANGELOG.md)

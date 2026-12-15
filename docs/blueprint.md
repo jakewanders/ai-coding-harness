@@ -1,5 +1,32 @@
 # Blueprint: a tracker-driven development lifecycle engine
 
+> [!NOTE]
+> This is the original design brief that harness was built from, kept for its reasoning.
+> It isn't a description of harness as it ships: it uses working names and an earlier
+> stage plan, and it has no team features. For how harness works today, see the
+> [README](../README.md) and [Get started](getting-started.md). For the team store, claims
+> and the board, see the
+> [team collaboration design](superpowers/specs/2026-12-14-team-collaboration-design.md).
+
+How the brief's terms map to harness:
+
+| In this brief | In harness |
+|---|---|
+| Stages `recon` and `plan` | The `define` stage (the build stage writes the plan) |
+| `commit` and `patch` stages, and the `review → patch → commit` loop | Not stages. `vcs commit` is a gated action that moves a unit from build to review, and the cycle counter tracks each fix-and-re-review round. |
+| `red-team` stage | Not a stage. Adversarial review is one of the five review columns. |
+| `browser-check` | The `walkthrough` stage |
+| `pull-request` | The `pr` stage |
+| `sweep` | The `wrap_up` stage |
+| Full-pipeline flow (`conduct`) | The `conductor` flow |
+| Run modes: full, thinned and prototyping | Two built-in modes, `thorough` and `sketch` (which skips review and walkthrough). A thinned mode can be built as a custom mode in config. |
+| Ticket triage (`vet`) | The `screen` flow |
+| Readiness review (`groom`) and dependency-bot PR classification | No flow |
+| Drafting and filing a new ticket | No flow. A tracker role can list a `create` tool, and the aftercare flow drafts new tickets for approval. |
+| Record store | The team store, a git repository shared by a team or kept on one machine |
+| Add-on bundles (`packs`) | Kits |
+| Second-opinion model | Not built. Config accepts `roles.counterweight`, but nothing reads it yet. |
+
 This is a functional blueprint for building, from scratch, an agent-assisted development
 pipeline: an MCP server paired with a set of agent instruction files that walk a coding
 assistant from "here is a ticket" to "here is a merged-ready pull request," with quality

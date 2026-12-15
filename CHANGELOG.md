@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.3.0 — 2026-12-15 (teams)
+
+The team store, claims and the board, plus the renames below. Every section marked
+Breaking needs action when you upgrade from 0.2.0: start from a fresh store and rename
+the old config keys (or let them be upgraded in memory, as noted).
 
 ### Breaking: team store; new store layout, `store:` replaced by `team:`, no import of old vaults
 - State now lives in a git-backed **team store** (`~/.harness/team` by default, `team.path`)
@@ -103,9 +107,8 @@
   `status_hints` keys and `custom_gates[].stage` use the new stage ids. The old spellings are
   still accepted and upgraded in memory; `system doctor` lists each one as deprecated. Files are
   never rewritten.
-- Persisted state: the unit state schema is now 2. On read, `state.json` files at schema 0 or 1
-  are migrated and rewritten: `stage`, `timers[].stage` and the keys and `stage` fields of
-  `reports` are mapped from the old stage ids to the new ones.
+- Persisted state: there is nothing to migrate. The team store (above) does not read the old
+  `state.json` files, so units from 0.2.0 do not carry over.
 
 ## 0.2.0 — 2026-09-04 (lean)
 
