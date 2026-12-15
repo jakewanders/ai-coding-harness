@@ -33,7 +33,7 @@ describe('deepMerge', () => {
   it('merges maps recursively and replaces lists and scalars', () => {
     const base = { a: { x: 1, y: [1, 2], z: { k: 'base' } }, s: 'base', list: [1] };
     const over = { a: { y: [3], z: { j: 'over' } }, s: 'over' };
-    expect(deepMerge(base, over)).toEqual({ a: { x: 1, y: [3], z: { k: 'base', j: 'over' } }, s: 'over', list: [1] });
+    expect(deepMerge<Record<string, unknown>>(base, over)).toEqual({ a: { x: 1, y: [3], z: { k: 'base', j: 'over' } }, s: 'over', list: [1] });
   });
 
   it('ignores undefined overrides but honours null', () => {

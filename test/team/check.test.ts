@@ -199,7 +199,8 @@ describe('ackToken is the proof of one consent (R45)', () => {
     const token = ackToken('U', ada, w);
     expect(ackToken('U', maria, w)).not.toBe(token);
     expect(ackToken('U', { ...ada, agent: 'sess-ada-2' }, w)).not.toBe(token);
-    expect(ackToken('U', { ...ada, name: 'Renamed', machine: 'm9' }, w)).toBe(token);
+    const renamed: Actor = { ...ada, name: 'Renamed', machine: 'm9' };
+    expect(ackToken('U', renamed, w)).toBe(token);
   });
 
   it('leaves multiple_claims out of the token (R63)', () => {

@@ -3,6 +3,7 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { dispatch, type ToolContext, type ToolDef, type ToolResult } from '../../src/registry/tools.js';
 import { claimUnit, loadUnit } from '../../src/store/units.js';
+import type { Actor } from '../../src/team/identity.js';
 import { digestTool } from '../../src/tools/digest.js';
 import { execTool } from '../../src/tools/exec.js';
 import { evidenceTool } from '../../src/tools/evidence.js';
@@ -481,7 +482,7 @@ describe('writers that record only a note', () => {
 
     if (bobWorks) {
       const ctx = b.as(bob, 3);
-      const repos = 'isolation' in bobWorks ? { 'example.test/acme/web': { capabilities: { isolation: 'branch' as const } } } : {};
+      const repos: Record<string, { capabilities: { isolation: 'branch' } }> = 'isolation' in bobWorks ? { 'example.test/acme/web': { capabilities: { isolation: 'branch' } } } : {};
       const config = { ...ctx.config, config: { ...ctx.config.config, repos } };
       await ok(vcsTool, { action: bobWorks.action, id: 'CL-1' }, { ...ctx, config });
     }
