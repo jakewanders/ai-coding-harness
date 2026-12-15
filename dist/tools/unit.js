@@ -12,14 +12,17 @@ import { CORE_ORDER, isCoreStage, nextStageFor, stageEntry } from '../registry/s
 import { action, askUserLines, defineTool, fail, result } from '../registry/tools.js';
 import { selectDocs } from '../kits/select.js';
 import { startUnitId } from '../store/ids.js';
-import { isSafeId } from '../store/local.js';
+import { MAX_ID, isSafeId } from '../store/local.js';
+import { own } from '../store/own.js';
 import { applyTransition } from '../store/transition.js';
-import { actorOf, canWrite, claimUnit, listUnitIds, loadUnit, note, record, requireClaim, resolveUnit, toolNamespace, } from '../store/units.js';
+import { actorOf, canWrite, claimUnit, listUnitIds, loadUnit, note, record, requireClaim, resolveUnit, toolNamespace, unreadableUnit, } from '../store/units.js';
 import { readSharedDoc } from '../store/workdir.js';
 import { ackToken, checkStart, holderName, safeText } from '../team/check.js';
 import { staleMinutesOf } from '../team/claims.js';
 import { decideClaim } from '../team/decide.js';
 import { loadTeamView } from '../team/view.js';
+/** Most unit ids one response lists. */
+const MAX_LISTED = 20;
 const SOURCE_KINDS = ['ticket', 'pr', 'url', 'file', 'conversation', 'text'];
 function statusLine(s) {
     return `${s.id} · ${s.stage} · cycle ${s.cycle} · ${s.mode} · ${s.branch ?? 'no branch'}`;
@@ -54,8 +57,16 @@ function routing(state, ctx, mode) {
     return { skip: mode.skip_stages, browserUi: hasCapability(ctx.config.config, state.repo, 'browser_ui') };
 }
 function notFound(id, ctx) {
+    if (isSafeId(id) && loadTeamView(ctx).unreadable?.has(id))
+        return fail(unreadableUnit(id).message);
     const known = listUnitIds(ctx.vault, toolNamespace(ctx));
-    return fail(`unit "${id}" not found in ${toolNamespace(ctx)}${known.length ? `; known: ${known.join(', ')}` : ''}`);
+    const more = known.length > MAX_LISTED ? ` and ${known.length - MAX_LISTED} more` : '';
+    const listed = known.length ? `; known: ${known.slice(0, MAX_LISTED).join(', ')}${more}` : '';
+    return fail(`unit "${safeText(id, MAX_ID)}" not found in ${toolNamespace(ctx)}${listed}`);
+}
+function invalidIds(actionName, ids) {
+    const shown = ids.slice(0, 5).map((id) => `"${safeText(id)}"`).join(', ');
+    return fail(`unit ${actionName}: invalid unit id ${shown}; an id has at most ${MAX_ID} characters and no slash, control character or whitespace at either end`);
 }
 function pinnedText(source, text, ref) {
     if (text !== undefined)
@@ -101,6 +112,8 @@ export const unitTool = defineTool({
                     return fail('unit start: ticket sources need a ref (the ticket key)');
                 if (input.source === 'file' && !input.ref && input.text === undefined)
                     return fail('unit start: file sources need a ref (the path) or text');
+                if (!isSafeId(id))
+                    return invalidIds('start', [id]);
                 const modeName = input.mode ?? 'thorough';
                 try {
                     resolveMode(modeName, ctx.config.config);
@@ -187,7 +200,7 @@ export const unitTool = defineTool({
                 let gates = [];
                 if (unit && isCoreStage(stageName))
                     gates = await gatesFor(stageName, unit, ctx, modeOf(unit.state, ctx));
-                const repoProfile = ctx.config.config.repos?.[unit?.state.repo ?? ns];
+                const repoProfile = own(ctx.config.config.repos, unit?.state.repo ?? ns);
                 const docs = selectDocs(ctx.config.kits ?? [], { tags: repoProfile?.tags ?? [], capabilities: (repoProfile?.capabilities ?? {}) });
                 const header = buildHeader({ state: unit?.state ?? null, stage: stageName, config: ctx.config, namespace: ns, root: ctx.root, gates, docs, baseBranch: defaultBranch(ctx.cwd) });
                 const briefCtx = { state: unit?.state ?? null, config: ctx.config, header, vault: ctx.vault, root: ctx.root, quiet: input.quiet ?? false, unitDir: unit?.dir ?? null, cwd: ctx.cwd, env: ctx.env };
@@ -377,7 +390,7 @@ export const unitTool = defineTool({
                 const on = [...new Set(input.on)];
                 const unsafe = on.filter((id) => !isSafeId(id));
                 if (unsafe.length)
-                    return fail(`unit depend: invalid unit id(s): ${unsafe.map((id) => JSON.stringify(safeText(id))).join(', ')}`);
+                    return invalidIds('depend', unsafe);
                 if (on.includes(unit.id))
                     return fail(`unit depend: ${safeText(unit.id)} cannot wait on itself`);
                 requireClaim(ctx, unit);
@@ -395,8 +408,10 @@ export const unitTool = defineTool({
             schema: z.object({ id: z.string().describe('Unit id; it does not have to exist yet.') }),
             handler: async (input, ctx) => {
                 if (!isSafeId(input.id))
-                    return fail(`unit check: invalid unit id ${JSON.stringify(safeText(input.id))}`);
+                    return invalidIds('check', [input.id]);
                 const view = loadTeamView(ctx);
+                if (view.unreadable?.has(input.id))
+                    return fail(unreadableUnit(input.id).message);
                 const args = [input.id, actorOf(ctx), view, ctx.now(), staleMinutesOf(ctx.config.config)];
                 const warnings = checkStart(...args);
                 // Only someone who would be asked gets a token: a holder or a resuming session never is.

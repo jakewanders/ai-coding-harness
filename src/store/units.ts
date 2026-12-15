@@ -22,6 +22,7 @@ export {
   recordLedger,
   requireClaim,
   toolNamespace,
+  unreadableUnit,
   ScreenError,
   screenOutgoing,
   type ClaimOutcome,

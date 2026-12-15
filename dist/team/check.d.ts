@@ -17,6 +17,8 @@ export interface TeamView {
         predicted: string[];
         committed: string[];
     }>;
+    /** Units with committed events but no state to replay from them. Never free and never creatable. */
+    unreadable?: Set<string>;
 }
 /** Text that came from a teammate's event: control characters removed, whitespace collapsed, length capped. */
 export declare function safeText(raw: string, max?: number): string;

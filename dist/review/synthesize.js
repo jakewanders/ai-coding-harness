@@ -6,7 +6,8 @@ export function synthesize(columns, required) {
     const counts = { blocker: 0, major: 0, minor: 0, note: 0 };
     for (const c of columns)
         for (const f of c.findings)
-            counts[f.severity] += 1;
+            if (Object.hasOwn(counts, f.severity))
+                counts[f.severity] += 1;
     const present = new Set(columns.map((c) => c.column));
     const missing_columns = required.filter((r) => !present.has(r));
     const verdict = counts.blocker > 0 || missing_columns.length > 0 ? 'not_ready' : counts.major > 0 ? 'needs_attention' : 'ship';

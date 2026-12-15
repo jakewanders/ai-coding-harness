@@ -7,6 +7,7 @@ import type { CommandsConfig } from '../config/schema.js';
 import { envelope } from '../contracts/envelope.js';
 import { runCommand, tailLines } from '../exec/run.js';
 import { action, defineTool, fail, result, type ToolContext } from '../registry/tools.js';
+import { own } from '../store/own.js';
 import { homeRelative } from '../store/paths.js';
 import type { RunRecord } from '../store/state.js';
 import { loadUnit, note, record, requireClaim, type LoadedUnit } from '../store/units.js';
@@ -30,7 +31,7 @@ export interface ProfileCommands {
 
 /** Configured commands for the unit's repo, else inferred ones flagged as such. */
 export function profileCommands(ctx: ToolContext, unit: LoadedUnit): ProfileCommands {
-  const configured = (ctx.config.config.repos?.[unit.state.repo]?.commands ?? {}) as CommandsConfig;
+  const configured = (own(ctx.config.config.repos, unit.state.repo)?.commands ?? {}) as CommandsConfig;
   const commands = Object.fromEntries(Object.entries(configured).filter(([, v]) => typeof v === 'string' && v.trim() !== '')) as Record<string, string>;
   if (Object.keys(commands).length) return { commands, inferred: false, evidence: {} };
   const inferred: Record<string, string> = {};

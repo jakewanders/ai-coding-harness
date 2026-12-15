@@ -12,6 +12,7 @@ import { action, defineTool, fail, result } from '../registry/tools.js';
 import { parseRequirement } from '../spec/requirement.js';
 import { branchNameFor } from '../store/ids.js';
 import { writeLocal } from '../store/local.js';
+import { own } from '../store/own.js';
 import { homeRelative } from '../store/paths.js';
 import { loadUnit, note, record, requireClaim } from '../store/units.js';
 import { screenedPaths } from '../store/screen.js';
@@ -117,7 +118,7 @@ export const vcsTool = defineTool({
             schema: z.object({ id: z.string().describe('Unit id.'), title: z.string().optional().describe('Title used for the branch slug.') }),
             handler: async (input, ctx) => withUnit(ctx, input.id, (unit, root) => {
                 requireClaim(ctx, unit); // before git creates or checks out anything
-                const isolation = ctx.config.config.repos?.[unit.state.repo]?.capabilities?.isolation ?? 'worktree';
+                const isolation = own(ctx.config.config.repos, unit.state.repo)?.capabilities?.isolation ?? 'worktree';
                 const branch = unitBranchName(unit, input.title);
                 const base = startPoint(root, unit.state.base_branch);
                 if (isolation === 'branch') {

@@ -1,11 +1,12 @@
 import { inferProfile } from '../config/infer.js';
 import { EVIDENCE_KINDS } from '../evidence/kinds.js';
 import { defineGate, registerGate, type GateContext } from '../registry/gates.js';
+import { own } from '../store/own.js';
 import { recordsThisCycle, waived } from './_shared.js';
 
 /** The configured (or inferred) command for `name`, or null. */
 function profileCommand(ctx: GateContext, name: 'check' | 'test'): string | null {
-  const configured = ctx.config.repos?.[ctx.state.repo]?.commands ?? {};
+  const configured = own(ctx.config.repos, ctx.state.repo)?.commands ?? {};
   const anyConfigured = Object.values(configured).some((v) => typeof v === 'string' && v.trim());
   if (anyConfigured) return configured[name]?.trim() || null;
   const dir = ctx.worktree ?? ctx.cwd;

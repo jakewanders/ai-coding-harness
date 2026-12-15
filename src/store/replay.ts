@@ -1,5 +1,6 @@
 import { EVENT_DATA_SCHEMAS, EVENT_TYPES, EVENT_SCHEMA, type EventData, type EventType, type HarnessEvent } from './events.js';
 import type { LedgerEntry } from './ledger.js';
+import { own } from './own.js';
 import { createState, type UnitState } from './state.js';
 import { applyTransition } from './transition.js';
 
@@ -70,7 +71,7 @@ function step(state: UnitState, ev: HarnessEvent): UnitState | string {
       return { ...applyTransition(state, data<'stage.advanced'>(ev).to, ev.at).state, awaiting_answer: false };
     case 'report.recorded': {
       const { report } = data<'report.recorded'>(ev);
-      const reports = { ...(state.reports ?? {}), [report.stage]: [...(state.reports?.[report.stage] ?? []), report] };
+      const reports = { ...(state.reports ?? {}), [report.stage]: [...(own(state.reports, report.stage) ?? []), report] };
       const next = { ...state, reports, awaiting_answer: report.outcome === 'blocked' && report.questions.length > 0 };
       if (report.verdict && report.stage === 'review') next.reviews = { ...(state.reviews ?? {}), [report.cycle]: report.verdict };
       return next;
@@ -109,40 +110,55 @@ function step(state: UnitState, ev: HarnessEvent): UnitState | string {
   }
 }
 
-/** Rebuild a unit's state from its events, in the order given. Pure: no clock, no I/O. */
+/** Apply one event of the stream. Returns a skip reason when it cannot apply. */
+function applyEvent(state: UnitState | null, raw: HarnessEvent): UnitState | string {
+  const v = validate(raw);
+  if ('reason' in v) return v.reason;
+  const ev = v.ev;
+  if (LEDGER_TYPES.includes(ev.type)) return 'ledger event in unit stream';
+  let next: UnitState | string;
+  if (state === null) {
+    if (ev.type !== 'unit.created') return 'before unit.created';
+    const d = data<'unit.created'>(ev);
+    const created = createState(
+      { id: ev.unit ?? '', repo: ev.repo, tracked: d.tracked, source: d.source, mode: d.mode, base_branch: d.base_branch },
+      () => new Date(ev.at),
+    );
+    next = {
+      ...created,
+      kind: d.kind,
+      claim: claimFrom(ev, [], null),
+      depends: [],
+      awaiting_answer: false,
+      last_activity: [],
+      history: [],
+      docs: {},
+      created_by: { email: ev.actor.email, name: ev.actor.name },
+      timers: [{ stage: 'define', started_at: ev.at, ended_at: null, idle_gaps_ms: 0 }],
+    };
+  } else {
+    next = step(state, ev);
+    if (typeof next === 'string') return next;
+  }
+  return { ...touchActivity(next, ev), updated_at: ev.at };
+}
+
+/**
+ * Rebuild a unit's state from its events, in the order given. Pure: no clock, no I/O. An event that throws is
+ * skipped like any other bad event; what came before it and what follows still apply.
+ */
 export function replayUnit(events: HarnessEvent[]): ReplayResult {
   const skipped: Skipped[] = [];
   let state: UnitState | null = null;
   for (const raw of events) {
-    const v = validate(raw);
-    if ('reason' in v) { skipped.push({ id: raw.id, reason: v.reason }); continue; }
-    const ev = v.ev;
-    if (LEDGER_TYPES.includes(ev.type)) { skipped.push({ id: ev.id, reason: 'ledger event in unit stream' }); continue; }
-    if (state === null) {
-      if (ev.type !== 'unit.created') { skipped.push({ id: ev.id, reason: 'before unit.created' }); continue; }
-      const d = data<'unit.created'>(ev);
-      const created = createState(
-        { id: ev.unit ?? '', repo: ev.repo, tracked: d.tracked, source: d.source, mode: d.mode, base_branch: d.base_branch },
-        () => new Date(ev.at),
-      );
-      state = {
-        ...created,
-        kind: d.kind,
-        claim: claimFrom(ev, [], null),
-        depends: [],
-        awaiting_answer: false,
-        last_activity: [],
-        history: [],
-        docs: {},
-        created_by: { email: ev.actor.email, name: ev.actor.name },
-        timers: [{ stage: 'define', started_at: ev.at, ended_at: null, idle_gaps_ms: 0 }],
-      };
-    } else {
-      const next = step(state, ev);
-      if (typeof next === 'string') { skipped.push({ id: ev.id, reason: next }); continue; }
-      state = next;
+    let next: UnitState | string;
+    try {
+      next = applyEvent(state, raw);
+    } catch (e) {
+      next = `could not be applied: ${(e as Error).message}`;
     }
-    state = { ...touchActivity(state, ev), updated_at: ev.at };
+    if (typeof next === 'string') skipped.push({ id: raw.id, reason: next });
+    else state = next;
   }
   return { state, skipped };
 }

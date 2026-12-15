@@ -2,13 +2,13 @@ import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { ToolContext } from '../registry/tools.js';
-import { checkStart } from '../team/check.js';
+import { checkStart, safeText } from '../team/check.js';
 import { staleMinutesOf } from '../team/claims.js';
 import { ClaimRequiredError, NotOwnerError, decideClaim, decideWrite, needsClaim, type ClaimData } from '../team/decide.js';
 import { resolveActor, type Actor } from '../team/identity.js';
 import { loadTeamView } from '../team/view.js';
 import { EventSchema, newEventId, type EventData, type EventDraft, type HarnessEvent } from './events.js';
-import { isSafeId, isSafeNamespace, readLocal, workdirFor, workdirPath } from './local.js';
+import { MAX_ID, isSafeId, isSafeNamespace, readLocal, workdirFor, workdirPath } from './local.js';
 import { ensureStore, eventsDir, ledgerEventsDir, readEvents, withWriteLock, type Append } from './log.js';
 import { namespaceFor, toolNamespace, type NamespaceContext } from './namespace.js';
 import { replayUnit } from './replay.js';
@@ -283,9 +283,20 @@ export interface NewUnit {
   more?: EventDraft[];
 }
 
+/** The error for an id the store does not accept. */
+function invalidId(id: string): Error {
+  return new Error(`invalid unit id "${safeText(id)}"`);
+}
+
+/** The error for a unit whose history yields no state: it is neither free to claim nor free to create. */
+export function unreadableUnit(id: string): Error {
+  return new Error(`unit "${safeText(id, MAX_ID)}" has history that cannot be read by this version, so it cannot be started or claimed`);
+}
+
 /** Commit a new unit, under the lock so the exists check holds. `acknowledged` codes go on the creator's claim. */
 function commitNew(w: Writer, ns: string, id: string, unit: NewUnit, acknowledged: string[] = []): void {
-  if (readEvents(w.root, eventsDir(w.root, ns, id)).events.length > 0) {
+  const { events, skipped } = readEvents(w.root, eventsDir(w.root, ns, id));
+  if (events.length > 0 || skipped.length > 0) {
     throw new Error(`unit "${id}" already exists in ${ns}`);
   }
   // unit.created is itself the claim; a claim.taken by the same actor only adds the codes to it.
@@ -308,7 +319,7 @@ export function createUnit(
   source: string | null,
   more: EventDraft[] = [],
 ): LoadedUnit {
-  if (!isSafeId(id)) throw new Error(`invalid unit id ${JSON.stringify(id)}`);
+  if (!isSafeId(id)) throw invalidId(id);
   ensureStore(ctx.vault);
   underLock(ctx, (w) => commitNew(w, ns, id, { created, source, more }));
   return reload(ctx, ns, id);
@@ -328,10 +339,11 @@ export function claimUnit(
 ): { unit: LoadedUnit; outcome: ClaimOutcome } {
   const { id, ns } = unit;
   const { acknowledge, create } = opts;
-  if (!isSafeId(id)) throw new Error(`invalid unit id ${JSON.stringify(id)}`);
+  if (!isSafeId(id)) throw invalidId(id);
   if (create) ensureStore(ctx.vault);
   const outcome = underLock(ctx, (w): ClaimOutcome => {
     const view = loadTeamView(ctx, { ns });
+    if (view.unreadable?.has(id)) throw unreadableUnit(id);
     const exists = view.units.has(id);
     if (!exists && !create) throw new Error(`unit "${id}" not found in ${ns}`);
     const decision = decideClaim(id, w.actor, view, w.at, staleMinutesOf(ctx.config.config), acknowledge);

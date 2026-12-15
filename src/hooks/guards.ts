@@ -9,6 +9,7 @@ import { currentBranch, git, gitRoot } from '../git/exec.js';
 import { resolveMode, UnknownModeError } from '../modes.js';
 import { resolveGates, transitionAllowed, type ResolvedGate } from '../registry/gates.js';
 import { nextStageFor } from '../registry/stages.js';
+import { own } from '../store/own.js';
 import { vaultRoot } from '../store/paths.js';
 import type { StageName } from '../store/state.js';
 import { readSharedDoc } from '../store/workdir.js';
@@ -160,7 +161,7 @@ const transitionPreview: Guard = async (ctx) => {
   const mode = modeFor(ctx);
   const stage = ctx.unit.state.stage;
   const gates = await gatesFor(ctx, stage);
-  const next = nextStageFor(stage, { skip: mode.skip_stages, browserUi: Boolean(ctx.config.config.repos?.[ctx.unit.state.repo]?.capabilities?.browser_ui) });
+  const next = nextStageFor(stage, { skip: mode.skip_stages, browserUi: Boolean(own(ctx.config.config.repos, ctx.unit.state.repo)?.capabilities?.browser_ui) });
   return { id: 'transition_preview', outcome: 'warn', message: [`${ctx.unit.id}: leaving ${stage}${next ? ` for ${next}` : ''} depends on:`, ...(gates.length ? gateLines(gates) : ['- no gates'])].join('\n') };
 };
 

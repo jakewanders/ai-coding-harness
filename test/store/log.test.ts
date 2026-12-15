@@ -307,3 +307,63 @@ describe('readNamespaceEvents', () => {
     expect(readNamespaceEvents(seedStore(['U-1', 'U-2']), 'nope/x').size).toBe(0);
   });
 });
+
+describe('committed paths are data (C1)', () => {
+  const a = actor('ada@example.com');
+  const t = Date.parse('2026-12-14T10:00:00.000Z');
+
+  function commitRaw(root: string, rel: string, content: string): void {
+    fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
+    fs.writeFileSync(path.join(root, rel), content);
+    spawnSync('git', ['add', '-A'], { cwd: root });
+    spawnSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'raw'], { cwd: root });
+  }
+
+  function expectEqualReads(root: string, units: string[]): void {
+    const all = readNamespaceEvents(root, NS);
+    for (const u of units) expect(all.get(u), u).toEqual(readEvents(root, eventsDir(root, NS, u)));
+  }
+
+  it.each(['BAD\n1', 'ABC-1\n', '\n', '"U-2"', 'U-2 ', 'tab\t1', 'back\\slash'])('a path with %j does not shift another unit\'s events', (dir) => {
+    const root = makeTmpDir('log-t');
+    ensureStore(root);
+    const before = ev(a, new Date(t), 'U-1');
+    appendEvents(root, [before]);
+    commitRaw(root, `${NS}/units/${dir}/events/x.json`, '{}');
+    const after = ev(a, new Date(t + 1000), 'U-2');
+    appendEvents(root, [after]);
+
+    const all = readNamespaceEvents(root, NS);
+    expect(all.get('U-1')).toEqual({ events: [before], skipped: [] });
+    expect(all.get('U-2')).toEqual({ events: [after], skipped: [] });
+    expectEqualReads(root, ['U-1', 'U-2', dir]);
+  });
+
+  it('a committed entry that is not a blob does not shift the blobs after it', () => {
+    const root = makeTmpDir('log-t');
+    ensureStore(root);
+    const entry = `${NS}/units/LINK-1/events/link.json`;
+    gitOut(root, 'update-index', '--add', '--cacheinfo', `160000,${gitOut(root, 'rev-parse', 'HEAD')},${entry}`);
+    gitOut(root, '-c', 'user.name=T', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'link');
+    const after = ev(a, new Date(t), 'U-2');
+    appendEvents(root, [after]);
+    expect(readNamespaceEvents(root, NS).get('U-2')).toEqual({ events: [after], skipped: [] });
+    expect(readNamespaceEvents(root, NS).get('LINK-1')?.events).toEqual([]);
+  });
+
+  it('a file nested under events/ reads the same through both readers', () => {
+    const root = makeTmpDir('log-t');
+    ensureStore(root);
+    const nested = ev(a, new Date(t), 'U-1');
+    commitRaw(root, `${NS}/units/U-1/events/more/${nested.id}.json`, JSON.stringify(nested));
+    expect(readEvents(root, eventsDir(root, NS, 'U-1')).events).toEqual([nested]);
+    expectEqualReads(root, ['U-1']);
+  });
+
+  it('a directory name is never a pathspec pattern', () => {
+    const root = makeTmpDir('log-t');
+    ensureStore(root);
+    appendEvents(root, [ev(a, new Date(t), 'U-1')]);
+    expect(readEvents(root, eventsDir(root, NS, ':(top)U-*'))).toEqual({ events: [], skipped: [] });
+  });
+});

@@ -3,6 +3,7 @@ import path from 'node:path';
 import { demotionsOf, resolveMode, UnknownModeError } from '../modes.js';
 import { BRIEF_CONTRACT, renderHeader } from '../contracts/header.js';
 import { stageEntry } from '../registry/stages.js';
+import { own } from '../store/own.js';
 import { homeRelative } from '../store/paths.js';
 import { readSource } from '../store/units.js';
 import { buildRoleBlock, roleWiring } from './roles.js';
@@ -10,7 +11,7 @@ export const STOP_BANNER = 'Stop after this stage and report to the user.';
 export const NO_UNIT = '(none)';
 export function buildHeader(h) {
     const repo = h.state?.repo ?? h.namespace;
-    const capabilities = (h.config.config.repos?.[repo]?.capabilities ?? {});
+    const capabilities = (own(h.config.config.repos, repo)?.capabilities ?? {});
     return {
         contract: BRIEF_CONTRACT,
         unit: h.state?.id ?? NO_UNIT,

@@ -84,6 +84,8 @@ export interface NewUnit {
     source: string | null;
     more?: EventDraft[];
 }
+/** The error for a unit whose history yields no state: it is neither free to claim nor free to create. */
+export declare function unreadableUnit(id: string): Error;
 /**
  * Create a unit: unit.created, then any `more` drafts (e.g. a history.note),
  * plus its pinned source.md when given, in one commit. Refuses an existing unit.

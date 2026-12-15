@@ -1,6 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { roleWiring } from '../brief/roles.js';
 import { ROLE_NAMES } from '../contracts/header.js';
+import { own } from '../store/own.js';
 export const SEVERITY_RANK = { block: 2, warn: 1, off: 0 };
 export function defineGate(def) {
     return def;
@@ -18,7 +19,7 @@ export function allGates() {
 export const CUSTOM_GATE_TIMEOUT_MS = 60_000;
 /** Does the unit's repo profile declare `capability` truthy? */
 export function hasCapability(config, repo, capability) {
-    const caps = config.repos?.[repo]?.capabilities;
+    const caps = own(config.repos, repo)?.capabilities;
     return Boolean(caps?.[capability]);
 }
 /** Is the role wired with at least one tool name? */

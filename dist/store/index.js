@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { isSafeId } from './local.js';
 import { readEvents, storeHead } from './log.js';
 import { cacheRoot } from './paths.js';
 import { replayUnit } from './replay.js';
@@ -107,7 +108,7 @@ export function findDigests(vault) {
             const abs = path.join(dir, entry.name);
             if (entry.name === 'units') {
                 for (const unit of fs.readdirSync(abs, { withFileTypes: true })) {
-                    if (!unit.isDirectory() || !fs.existsSync(path.join(abs, unit.name, 'docs', 'digest.md')))
+                    if (!unit.isDirectory() || !isSafeId(unit.name) || !fs.existsSync(path.join(abs, unit.name, 'docs', 'digest.md')))
                         continue;
                     // The unit's current digest.md is the doc its events last pinned.
                     const { events } = readEvents(vault, path.join(abs, unit.name, 'events'));

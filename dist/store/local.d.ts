@@ -1,6 +1,13 @@
 import { localRoot } from './paths.js';
 export { localRoot };
-/** A unit or ledger id usable as one path segment: non-empty, not `.`/`..`, no slash, backslash or NUL. */
+/** Longest unit or ledger id, so an instruction can always carry the whole id. */
+export declare const MAX_ID = 100;
+/** Control, format, line and paragraph separator characters, and lone surrogates. */
+export declare const UNSAFE_CHARS: RegExp;
+/**
+ * A unit or ledger id usable as one path segment and in an instruction: non-empty, at most MAX_ID characters, not
+ * `.`/`..`, no slash, backslash, unsafe character, or whitespace at either end.
+ */
 export declare function isSafeId(id: string): boolean;
 /** A repo namespace usable as a relative path: non-empty `/`-separated segments, none `.`/`..`, no backslash or NUL. */
 export declare function isSafeNamespace(ns: string): boolean;

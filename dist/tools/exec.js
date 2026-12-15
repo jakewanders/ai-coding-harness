@@ -6,6 +6,7 @@ import { inferProfile } from '../config/infer.js';
 import { envelope } from '../contracts/envelope.js';
 import { runCommand, tailLines } from '../exec/run.js';
 import { action, defineTool, fail, result } from '../registry/tools.js';
+import { own } from '../store/own.js';
 import { homeRelative } from '../store/paths.js';
 import { loadUnit, note, record, requireClaim } from '../store/units.js';
 export const DEFAULT_TIMEOUT_MS = 10 * 60 * 1000;
@@ -19,7 +20,7 @@ function localLog(unit, log) {
 }
 /** Configured commands for the unit's repo, else inferred ones flagged as such. */
 export function profileCommands(ctx, unit) {
-    const configured = (ctx.config.config.repos?.[unit.state.repo]?.commands ?? {});
+    const configured = (own(ctx.config.config.repos, unit.state.repo)?.commands ?? {});
     const commands = Object.fromEntries(Object.entries(configured).filter(([, v]) => typeof v === 'string' && v.trim() !== ''));
     if (Object.keys(commands).length)
         return { commands, inferred: false, evidence: {} };

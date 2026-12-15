@@ -114,30 +114,6 @@ function commitBatch(
   }
 }
 
-/** Undo git's C-style path quoting. */
-function unquote(p: string): string {
-  if (!(p.length >= 2 && p.startsWith('"') && p.endsWith('"'))) return p;
-  const bytes: number[] = [];
-  const esc: Record<string, number> = { n: 10, t: 9, r: 13, '"': 34, '\\': 92, a: 7, b: 8, f: 12, v: 11 };
-  const body = p.slice(1, -1);
-  for (let i = 0; i < body.length; i++) {
-    const ch = body[i]!;
-    if (ch !== '\\') {
-      bytes.push(...Buffer.from(ch));
-      continue;
-    }
-    const oct = /^[0-7]{3}/.exec(body.slice(i + 1));
-    if (oct) {
-      bytes.push(parseInt(oct[0], 8));
-      i += 3;
-    } else {
-      bytes.push(esc[body[i + 1]!] ?? body.charCodeAt(i + 1));
-      i += 1;
-    }
-  }
-  return Buffer.from(bytes).toString('utf8');
-}
-
 const BIG = 256 * 1024 * 1024;
 
 function runGit(root: string, args: string[], input?: string): { ok: boolean; out: Buffer; stderr: string } {
@@ -151,30 +127,33 @@ function runGit(root: string, args: string[], input?: string): { ok: boolean; ou
   return { ok: r.status === 0, out: r.stdout ?? Buffer.alloc(0), stderr: (r.stderr ?? Buffer.alloc(0)).toString('utf8').trim() };
 }
 
-/** Read blobs `<sha>:<path>` in one `git cat-file --batch`; null where missing. */
-function readBlobs(root: string, specs: string[]): Array<string | null> {
-  const r = runGit(root, ['cat-file', '--batch'], specs.map((s) => s + '\n').join(''));
+/**
+ * Read objects by id in one `git cat-file --batch`; null where one is missing or is not a blob. Ids hold no
+ * whitespace, so unlike `<commit>:<path>` specs they can't break the one-request-per-line input.
+ */
+function readBlobs(root: string, oids: string[]): Array<string | null> {
+  const r = runGit(root, ['cat-file', '--batch'], oids.map((s) => s + '\n').join(''));
   if (!r.ok) throw new Error(`git cat-file failed: ${r.stderr}`);
   const out: Array<string | null> = [];
   let pos = 0;
-  for (let i = 0; i < specs.length; i++) {
+  for (let i = 0; i < oids.length; i++) {
     const nl = r.out.indexOf(10, pos);
     if (nl < 0) throw new Error('git cat-file: truncated output');
     const header = r.out.subarray(pos, nl).toString('utf8');
     pos = nl + 1;
-    const m = / blob (\d+)$/.exec(header);
+    const m = / (\w+) (\d+)$/.exec(header);
     if (!m) {
-      out.push(null);
+      out.push(null); // missing: a header with no content
       continue;
     }
-    const size = Number(m[1]);
-    out.push(r.out.subarray(pos, pos + size).toString('utf8'));
+    const size = Number(m[2]);
+    out.push(m[1] === 'blob' ? r.out.subarray(pos, pos + size).toString('utf8') : null);
     pos += size + 1;
   }
   return out;
 }
 
-interface LogItem { sha: string; file: string }
+interface LogItem { sha: string; file: string; blob: string }
 type ReadResult = { events: HarnessEvent[]; skipped: Array<{ file: string; reason: string }> };
 
 /**
@@ -189,21 +168,36 @@ function listLogItems(root: string, rel: string, accept: (file: string) => boole
     return null; // no commits yet
   }
   const r = runGit(root, [
-    '-c', 'core.quotepath=off', 'log', '--reverse', '--topo-order', '--no-renames',
-    '--format=%x00%H', '--name-only', '--diff-filter=A', '--', rel,
+    '--literal-pathspecs', 'log', '--no-show-signature', '--reverse', '--topo-order', '--no-renames',
+    '--raw', '--no-abbrev', '-z', '--format=%H', '--diff-filter=A', '--', rel,
   ]);
   if (!r.ok) throw new Error(`git log failed in ${root}: ${r.stderr}`);
   const prefix = rel.replace(/\/+$/, '') + '/';
   const items: LogItem[] = [];
-  for (const chunk of r.out.toString('utf8').split('\0')) {
-    if (!chunk.trim()) continue;
-    const [sha, ...lines] = chunk.split('\n');
-    const files = lines
-      .map((l) => unquote(l.trim()))
-      .filter((l) => l.startsWith(prefix) && l.endsWith('.json') && accept(l))
-      .sort((a, b) => path.posix.basename(a).localeCompare(path.posix.basename(b)));
-    for (const file of files) items.push({ sha: sha!.trim(), file });
+  let sha = '';
+  let added: LogItem[] = [];
+  const endCommit = (): void => {
+    // A loop, not a spread: one commit can add more files than a call takes arguments.
+    for (const it of added.sort((a, b) => path.posix.basename(a.file).localeCompare(path.posix.basename(b.file)))) items.push(it);
+    added = [];
+  };
+  // NUL-delimited: a commit id, or a raw diff line followed by its path. The path is taken as it is, whatever it holds.
+  const fields = r.out.toString('utf8').split('\0');
+  for (let i = 0; i < fields.length; i++) {
+    const field = fields[i]!.replace(/^\n+/, '');
+    if (!field) continue;
+    const blob = /^:\d+ \d+ [0-9a-f]+ ([0-9a-f]+) A$/.exec(field)?.[1];
+    if (blob) {
+      const file = fields[++i] ?? '';
+      if (file.startsWith(prefix) && file.endsWith('.json') && accept(file)) added.push({ sha, file, blob });
+    } else if (/^[0-9a-f]{40,64}$/.test(field)) {
+      endCommit();
+      sha = field;
+    } else {
+      throw new Error(`git log in ${root}: unexpected output`);
+    }
   }
+  endCommit();
   return items;
 }
 
@@ -225,9 +219,15 @@ function decodeItems(items: LogItem[], blobs: Array<string | null>): ReadResult 
       skipped.push({ file: it.file, reason: `invalid json: ${(e as Error).message}` });
       return;
     }
-    const p = EventSchema.safeParse(json);
-    if (!p.success) {
-      skipped.push({ file: it.file, reason: p.error.message });
+    let p: ReturnType<typeof EventSchema.safeParse>;
+    try {
+      p = EventSchema.safeParse(json);
+      if (!p.success) {
+        skipped.push({ file: it.file, reason: p.error.message });
+        return;
+      }
+    } catch (e) {
+      skipped.push({ file: it.file, reason: `could not be checked: ${(e as Error).message}` });
       return;
     }
     if (seen.has(p.data.id)) return; // same event re-added under another path (rename)
@@ -249,7 +249,7 @@ const relOf = (root: string, dir: string): string =>
 export function readEvents(root: string, dir: string): ReadResult {
   const items = listLogItems(root, relOf(root, dir), () => true);
   if (items === null) return { events: [], skipped: [] };
-  return decodeItems(items, items.length ? readBlobs(root, items.map((it) => `${it.sha}:${it.file}`)) : []);
+  return decodeItems(items, items.length ? readBlobs(root, items.map((it) => it.blob)) : []);
 }
 
 /**
@@ -261,10 +261,10 @@ export function readEvents(root: string, dir: string): ReadResult {
 export function readNamespaceEvents(root: string, ns: string): Map<string, ReadResult> {
   const out = new Map<string, ReadResult>();
   const base = `${ns.replace(/\/+$/, '')}/units/`;
-  const unitOf = (file: string): string | null => /^([^/]+)\/events\/[^/]+$/.exec(file.slice(base.length))?.[1] ?? null;
+  const unitOf = (file: string): string | null => /^([^/]+)\/events\//.exec(file.slice(base.length))?.[1] ?? null;
   const items = listLogItems(root, base.slice(0, -1), (f) => unitOf(f) !== null);
   if (!items || items.length === 0) return out;
-  const blobs = readBlobs(root, items.map((it) => `${it.sha}:${it.file}`));
+  const blobs = readBlobs(root, items.map((it) => it.blob));
   const groups = new Map<string, { items: LogItem[]; blobs: Array<string | null> }>();
   items.forEach((it, i) => {
     const unit = unitOf(it.file)!;

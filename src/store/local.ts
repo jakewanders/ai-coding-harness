@@ -4,9 +4,18 @@ import { defaultHome, expandHome, homeRelative, localRoot } from './paths.js';
 
 export { localRoot };
 
-/** A unit or ledger id usable as one path segment: non-empty, not `.`/`..`, no slash, backslash or NUL. */
+/** Longest unit or ledger id, so an instruction can always carry the whole id. */
+export const MAX_ID = 100;
+
+/** Control, format, line and paragraph separator characters, and lone surrogates. */
+export const UNSAFE_CHARS = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Cs}]/u;
+
+/**
+ * A unit or ledger id usable as one path segment and in an instruction: non-empty, at most MAX_ID characters, not
+ * `.`/`..`, no slash, backslash, unsafe character, or whitespace at either end.
+ */
 export function isSafeId(id: string): boolean {
-  return Boolean(id) && id !== '.' && id !== '..' && !/[/\\\0]/.test(id);
+  return Boolean(id) && id.length <= MAX_ID && id === id.trim() && id !== '.' && id !== '..' && !/[/\\]/.test(id) && !UNSAFE_CHARS.test(id);
 }
 
 /** A repo namespace usable as a relative path: non-empty `/`-separated segments, none `.`/`..`, no backslash or NUL. */

@@ -1,13 +1,13 @@
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { checkStart } from '../team/check.js';
+import { checkStart, safeText } from '../team/check.js';
 import { staleMinutesOf } from '../team/claims.js';
 import { ClaimRequiredError, NotOwnerError, decideClaim, decideWrite, needsClaim } from '../team/decide.js';
 import { resolveActor } from '../team/identity.js';
 import { loadTeamView } from '../team/view.js';
 import { EventSchema, newEventId } from './events.js';
-import { isSafeId, isSafeNamespace, readLocal, workdirFor, workdirPath } from './local.js';
+import { MAX_ID, isSafeId, isSafeNamespace, readLocal, workdirFor, workdirPath } from './local.js';
 import { ensureStore, eventsDir, ledgerEventsDir, readEvents, withWriteLock } from './log.js';
 import { namespaceFor, toolNamespace } from './namespace.js';
 import { replayUnit } from './replay.js';
@@ -213,9 +213,18 @@ function reload(ctx, ns, id) {
         throw new Error(`unit "${id}" could not be reloaded from ${ns}`);
     return loaded;
 }
+/** The error for an id the store does not accept. */
+function invalidId(id) {
+    return new Error(`invalid unit id "${safeText(id)}"`);
+}
+/** The error for a unit whose history yields no state: it is neither free to claim nor free to create. */
+export function unreadableUnit(id) {
+    return new Error(`unit "${safeText(id, MAX_ID)}" has history that cannot be read by this version, so it cannot be started or claimed`);
+}
 /** Commit a new unit, under the lock so the exists check holds. `acknowledged` codes go on the creator's claim. */
 function commitNew(w, ns, id, unit, acknowledged = []) {
-    if (readEvents(w.root, eventsDir(w.root, ns, id)).events.length > 0) {
+    const { events, skipped } = readEvents(w.root, eventsDir(w.root, ns, id));
+    if (events.length > 0 || skipped.length > 0) {
         throw new Error(`unit "${id}" already exists in ${ns}`);
     }
     // unit.created is itself the claim; a claim.taken by the same actor only adds the codes to it.
@@ -231,7 +240,7 @@ function commitNew(w, ns, id, unit, acknowledged = []) {
  */
 export function createUnit(ctx, ns, id, created, source, more = []) {
     if (!isSafeId(id))
-        throw new Error(`invalid unit id ${JSON.stringify(id)}`);
+        throw invalidId(id);
     ensureStore(ctx.vault);
     underLock(ctx, (w) => commitNew(w, ns, id, { created, source, more }));
     return reload(ctx, ns, id);
@@ -245,11 +254,13 @@ export function claimUnit(ctx, unit, opts = {}) {
     const { id, ns } = unit;
     const { acknowledge, create } = opts;
     if (!isSafeId(id))
-        throw new Error(`invalid unit id ${JSON.stringify(id)}`);
+        throw invalidId(id);
     if (create)
         ensureStore(ctx.vault);
     const outcome = underLock(ctx, (w) => {
         const view = loadTeamView(ctx, { ns });
+        if (view.unreadable?.has(id))
+            throw unreadableUnit(id);
         const exists = view.units.has(id);
         if (!exists && !create)
             throw new Error(`unit "${id}" not found in ${ns}`);

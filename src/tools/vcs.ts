@@ -13,6 +13,7 @@ import { parseRequirement } from '../spec/requirement.js';
 import { branchNameFor } from '../store/ids.js';
 import type { EventDraft } from '../store/events.js';
 import { writeLocal } from '../store/local.js';
+import { own } from '../store/own.js';
 import { homeRelative } from '../store/paths.js';
 import type { CommitRecord } from '../store/state.js';
 import { loadUnit, note, record, requireClaim, type LoadedUnit } from '../store/units.js';
@@ -122,7 +123,7 @@ export const vcsTool = defineTool({
       handler: async (input, ctx) =>
         withUnit(ctx, input.id, (unit, root) => {
           requireClaim(ctx, unit); // before git creates or checks out anything
-          const isolation = ctx.config.config.repos?.[unit.state.repo]?.capabilities?.isolation ?? 'worktree';
+          const isolation = own(ctx.config.config.repos, unit.state.repo)?.capabilities?.isolation ?? 'worktree';
           const branch = unitBranchName(unit, input.title);
           const base = startPoint(root, unit.state.base_branch);
           if (isolation === 'branch') {

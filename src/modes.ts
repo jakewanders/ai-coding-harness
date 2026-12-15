@@ -1,6 +1,7 @@
 import type { HarnessConfig } from './config/schema.js';
 import type { Severity } from './contracts/header.js';
 import { SEVERITY_RANK, allGates } from './registry/gates.js';
+import { own } from './store/own.js';
 import type { StageName } from './store/state.js';
 
 export interface ModeDef {
@@ -48,7 +49,7 @@ function isBuiltIn(name: string): name is keyof typeof BUILT_IN_MODES {
  */
 export function resolveMode(name: string, config: HarnessConfig, seen: string[] = []): ModeDef {
   if (seen.includes(name)) throw new Error(`mode inheritance cycle: ${[...seen, name].join(' -> ')}`);
-  const custom = config.modes?.[name];
+  const custom = own(config.modes, name);
   const builtIn = isBuiltIn(name) ? BUILT_IN_MODES[name] : null;
   if (!custom && !builtIn) throw new UnknownModeError(name);
 

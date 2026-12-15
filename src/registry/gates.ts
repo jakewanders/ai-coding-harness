@@ -4,6 +4,7 @@ import type { HarnessConfig } from '../config/schema.js';
 import { ROLE_NAMES, type RoleName } from '../contracts/header.js';
 import type { Severity } from '../contracts/header.js';
 import type { ModeDef } from '../modes.js';
+import { own } from '../store/own.js';
 import type { StageName, UnitState } from '../store/state.js';
 
 export type { Severity } from '../contracts/header.js';
@@ -74,7 +75,7 @@ export const CUSTOM_GATE_TIMEOUT_MS = 60_000;
 
 /** Does the unit's repo profile declare `capability` truthy? */
 export function hasCapability(config: HarnessConfig, repo: string, capability: string): boolean {
-  const caps = config.repos?.[repo]?.capabilities as Record<string, unknown> | undefined;
+  const caps = own(config.repos, repo)?.capabilities as Record<string, unknown> | undefined;
   return Boolean(caps?.[capability]);
 }
 

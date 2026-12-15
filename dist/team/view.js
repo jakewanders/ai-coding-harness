@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { predictFiles } from '../conductor/cluster.js';
+import { isSafeId } from '../store/local.js';
 import { readNamespaceEvents } from '../store/log.js';
 import { replayUnit } from '../store/replay.js';
 import { toolNamespace } from '../store/namespace.js';
@@ -8,19 +9,31 @@ import { readSharedDoc } from '../store/workdir.js';
 /**
  * Every unit in the namespace, replayed from the local clone of the team store, with the files each is expected
  * to touch (the `Files:` lines and backticked paths in its requirement and plan) and has touched (its commits).
- * Reads the store only: no network, no workdirs, nothing written. Units with no `unit.created` are left out.
+ * Reads the store only: no network, no workdirs, nothing written. One unit's bad history stops at that unit: a bad
+ * id is left out, and a unit nothing can be replayed for is `unreadable`.
  */
 export function loadTeamView(ctx, opts = {}) {
     const ns = opts.ns ?? toolNamespace(ctx);
-    const view = { units: new Map(), ns, files: new Map() };
+    const unreadable = new Set();
+    const view = { units: new Map(), ns, files: new Map(), unreadable };
     if (!fs.existsSync(path.join(ctx.vault, '.git')))
         return view;
     for (const [id, { events }] of readNamespaceEvents(ctx.vault, ns)) {
-        const { state } = replayUnit(events);
-        if (!state)
+        if (!isSafeId(id))
             continue;
-        view.units.set(id, state);
-        view.files.set(id, { predicted: predictedFiles(ctx.vault, state), committed: committedFiles(state) });
+        try {
+            const { state } = replayUnit(events);
+            if (!state) {
+                unreadable.add(id);
+                continue;
+            }
+            view.units.set(id, state);
+            view.files.set(id, { predicted: predictedFiles(ctx.vault, state), committed: committedFiles(state) });
+        }
+        catch {
+            if (!view.units.has(id))
+                unreadable.add(id); // only the file prediction failed when it is in units
+        }
     }
     return view;
 }

@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { OVERLAP_THRESHOLD, jaccard } from '../conductor/cluster.js';
+import { UNSAFE_CHARS } from '../store/local.js';
 import type { UnitState } from '../store/state.js';
 import { claimIdleMinutes, claimRelation, deriveStatus, isStale, type UnitStatus } from './claims.js';
 import type { Actor } from './identity.js';
@@ -27,13 +28,16 @@ export interface TeamView {
   units: Map<string, UnitState>;
   ns: string;
   files: Map<string, { predicted: string[]; committed: string[] }>;
+  /** Units with committed events but no state to replay from them. Never free and never creatable. */
+  unreadable?: Set<string>;
 }
 
 const MAX_TEXT = 60;
+const UNSAFE_ALL = new RegExp(UNSAFE_CHARS.source, 'gu');
 
 /** Text that came from a teammate's event: control characters removed, whitespace collapsed, length capped. */
 export function safeText(raw: string, max = MAX_TEXT): string {
-  const clean = raw.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' ').replace(/\s+/g, ' ').trim();
+  const clean = raw.replace(UNSAFE_ALL, ' ').replace(/\s+/g, ' ').trim();
   return clean.length > max ? `${clean.slice(0, max - 1)}…` : clean;
 }
 

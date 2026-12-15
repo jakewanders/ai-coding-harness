@@ -4,6 +4,7 @@ import { inferProfile } from '../config/infer.js';
 import { parseRequirement } from '../spec/requirement.js';
 import { readIndex, searchIndex } from '../store/index.js';
 import { openEntries, readLedger } from '../store/ledger.js';
+import { own } from '../store/own.js';
 const PLAN_CAP = 6000;
 function readIf(file) {
     return file && fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null;
@@ -53,7 +54,7 @@ function reviewSection(ctx) {
 }
 function commandsSection(ctx) {
     const repo = ctx.state?.repo ?? ctx.header.repo;
-    const configured = ctx.config.config.repos?.[repo]?.commands ?? {};
+    const configured = own(ctx.config.config.repos, repo)?.commands ?? {};
     const entries = Object.entries(configured).filter(([, v]) => typeof v === 'string' && v.trim());
     const lines = ['## Repo commands', ''];
     if (entries.length) {

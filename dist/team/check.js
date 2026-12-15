@@ -1,10 +1,12 @@
 import { createHash } from 'node:crypto';
 import { OVERLAP_THRESHOLD, jaccard } from '../conductor/cluster.js';
+import { UNSAFE_CHARS } from '../store/local.js';
 import { claimIdleMinutes, claimRelation, deriveStatus, isStale } from './claims.js';
 const MAX_TEXT = 60;
+const UNSAFE_ALL = new RegExp(UNSAFE_CHARS.source, 'gu');
 /** Text that came from a teammate's event: control characters removed, whitespace collapsed, length capped. */
 export function safeText(raw, max = MAX_TEXT) {
-    const clean = raw.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' ').replace(/\s+/g, ' ').trim();
+    const clean = raw.replace(UNSAFE_ALL, ' ').replace(/\s+/g, ' ').trim();
     return clean.length > max ? `${clean.slice(0, max - 1)}…` : clean;
 }
 const STATUS_WORDS = {

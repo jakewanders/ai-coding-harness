@@ -6,6 +6,7 @@ import type { BriefContext, BriefRenderer } from '../registry/stages.js';
 import { parseRequirement, type Requirement } from '../spec/requirement.js';
 import { readIndex, searchIndex } from '../store/index.js';
 import { openEntries, readLedger } from '../store/ledger.js';
+import { own } from '../store/own.js';
 
 export type StageSection = 'requirement' | 'plan' | 'review' | 'commands' | 'decisions' | 'ledger';
 
@@ -68,7 +69,7 @@ function reviewSection(ctx: BriefContext): string[] {
 
 function commandsSection(ctx: BriefContext): string[] {
   const repo = ctx.state?.repo ?? ctx.header.repo;
-  const configured = ctx.config.config.repos?.[repo]?.commands ?? {};
+  const configured = own(ctx.config.config.repos, repo)?.commands ?? {};
   const entries = Object.entries(configured).filter(([, v]) => typeof v === 'string' && v.trim());
   const lines = ['## Repo commands', ''];
   if (entries.length) {

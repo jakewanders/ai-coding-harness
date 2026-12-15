@@ -185,6 +185,22 @@ describe('replayUnit', () => {
     expect((second.evidence[0]!.payload as { k: number[] }).k).toEqual([1]);
   });
 
+  it('an event that throws is skipped and replay goes on (I5)', () => {
+    const broken = { ...created(), at: 'not a date' };
+    const good = created();
+    const { state, skipped } = replayUnit([broken, good]);
+    expect(state?.claim?.id).toBe(good.id);
+    expect(skipped).toEqual([{ id: broken.id, reason: expect.stringContaining('could not be applied') }]);
+  });
+
+  it('a report stage named like an Object member is an ordinary key (I5)', () => {
+    for (const stage of ['toString', '__proto__', 'constructor']) {
+      const { state, skipped } = replayUnit([created(), report('define', 0), report(stage, 0), report(stage, 0)]);
+      expect(skipped).toEqual([]);
+      expect(Object.getOwnPropertyDescriptor(state!.reports!, stage)?.value).toHaveLength(2);
+    }
+  });
+
   it('replay is deterministic', () => {
     vi.useFakeTimers();
     try {

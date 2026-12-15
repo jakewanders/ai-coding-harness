@@ -5,6 +5,7 @@ import { demotionsOf, resolveMode, UnknownModeError, type ModeDef } from '../mod
 import { BRIEF_CONTRACT, renderHeader, type BriefHeader, type ConfigError } from '../contracts/header.js';
 import type { ResolvedGate } from '../registry/gates.js';
 import { stageEntry, type BriefContext } from '../registry/stages.js';
+import { own } from '../store/own.js';
 import { homeRelative } from '../store/paths.js';
 import type { UnitState } from '../store/state.js';
 import { readSource } from '../store/units.js';
@@ -26,7 +27,7 @@ export interface HeaderInputs {
 
 export function buildHeader(h: HeaderInputs): BriefHeader {
   const repo = h.state?.repo ?? h.namespace;
-  const capabilities = (h.config.config.repos?.[repo]?.capabilities ?? {}) as Record<string, unknown>;
+  const capabilities = (own(h.config.config.repos, repo)?.capabilities ?? {}) as Record<string, unknown>;
   return {
     contract: BRIEF_CONTRACT,
     unit: h.state?.id ?? NO_UNIT,
