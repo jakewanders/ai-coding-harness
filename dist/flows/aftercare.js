@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { registerRenderer } from '../registry/stages.js';
+import { safeText } from '../text/safe.js';
 import { FLOW_CLAIM, FLOW_FINISH, claimCall, finishCalls } from './_shared.js';
 const DEFECT = /\b(crash(es|ed)?|broken|breaks?|error|exception|regression|fails?|failing|not working|doesn'?t work|500|stack ?trace)\b/i;
 const REQUEST = /\b(could you also|can you also|would be nice|nice to have|follow-?up|feature|add(ing)? (a|an|the)|support for|also add|enhancement)\b/i;
@@ -66,7 +67,7 @@ export const render = (ctx) => {
         fs.writeFileSync(draft, renderAftercare(id, tri));
         lines.push('Drafted text per comment is at drafts/aftercare.md in the unit directory; the classification above is a wording heuristic, so re-bucket anything that reads wrong.', '');
     }
-    lines.push('Fix now starts last, after the release, so it doesn\'t ask about a second claim. It needs an explicit id (`<n>` is the follow-up\'s number): without one the PR would name the shipped unit.', '', '## Calls', '', '```harness', claimCall(id), `pullreq threads { "id": "${id}", "threads": [] }`, `ledger add { "kind": "ask", "text": "<standing ask from a comment>", "id": "${id}" }`, ...finish, `unit start { "source": "pr", "ref": "${pr.url}", "id": "${id}-fix-<n>" }`, '```');
+    lines.push('Fix now starts last, after the release, so it doesn\'t ask about a second claim. It needs an explicit id (`<n>` is the follow-up\'s number): without one the PR would name the shipped unit.', '', '## Calls', '', '```harness', claimCall(id), `pullreq threads { "id": "${id}", "threads": [] }`, `ledger add { "kind": "ask", "text": "<standing ask from a comment>", "id": "${id}" }`, ...finish, `unit start { "source": "pr", "ref": ${JSON.stringify(safeText(pr.url, 500))}, "id": "${id}-fix-<n>" }`, '```');
     return lines.join('\n');
 };
 registerRenderer('aftercare', render);

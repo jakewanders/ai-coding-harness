@@ -43,7 +43,7 @@ export function decideClaim(
     if (write.kind !== 'refused') return write;
   }
   const warnings = checkStart(unitId, actor, view, now, staleMinutes);
-  if (warnings.length && acknowledge !== ackToken(unitId, warnings)) return { kind: 'confirm', warnings };
+  if (warnings.length && acknowledge !== ackToken(unitId, actor, warnings)) return { kind: 'confirm', warnings };
   return { kind: 'take', claim: { takeover_of: state?.claim?.id ?? null, acknowledged: warnings.map((w) => w.code) } };
 }
 
@@ -67,6 +67,8 @@ export type ConfirmBy = 'acknowledge' | 'claim';
 export class ClaimRequiredError extends Error {
   constructor(
     readonly id: string,
+    /** Who was refused: the token is theirs alone. */
+    readonly actor: Actor,
     readonly warnings: StartWarning[],
     readonly confirmBy: ConfirmBy,
   ) {

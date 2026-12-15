@@ -1,3 +1,4 @@
+import { safeText } from '../text/safe.js';
 import { CORE_ORDER, registerRenderer } from '../registry/stages.js';
 export const render = (ctx) => {
     const id = ctx.state?.id ?? '<id>';
@@ -6,7 +7,7 @@ export const render = (ctx) => {
         '# conductor',
         '',
         'You are the conductor. You never do stage work yourself: one fresh subagent per stage, routed by the engine.',
-        `Unit: ${id}${ctx.state ? ` (currently at ${stage}, cycle ${ctx.state.cycle}, mode ${ctx.state.mode})` : ' (start one first with unit start)'}.`,
+        `Unit: ${id}${ctx.state ? ` (currently at ${stage}, cycle ${ctx.state.cycle}, mode ${safeText(ctx.state.mode)})` : ' (start one first with unit start)'}.`,
         '',
         '## Loop',
         '',

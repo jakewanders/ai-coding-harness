@@ -303,3 +303,19 @@ describe('route after an answer (R44)', () => {
     expect((await dispatch(unitTool, { action: 'route', id: 'CL-1' }, ctx)).envelope.summary).toMatch(/blocked/);
   });
 });
+
+describe('define records dependencies (P4, R43)', () => {
+  it('the brief says to, and its call works without blocking or waiting', async () => {
+    const ctx = makeWorld().as(ada);
+    await startUnit(ctx);
+    const text = await brief(ctx, 'CL-1', 'define');
+    expect(text).toMatch(/blocking links/i);
+    expect(text).toMatch(/don't guess/i);
+    expect(text).toMatch(/warnings.*define report's summary/i);
+    const call = callsIn(text, { '<blocking unit id>': 'CL-0' }).find((c) => c.action === 'depend')!;
+    const r = await ok(unitTool, { action: 'depend', ...call.params }, ctx);
+    expect(r.envelope.data).toMatchObject({ depends: ['CL-0'], warnings: [{ code: 'depends_unfinished' }] });
+    await ok(unitTool, { action: 'report', id: 'CL-1', stage: 'define', outcome: 'done', summary: 'waits on CL-0' }, ctx);
+    expect(routeNext(stateOf(ctx, 'CL-1'), resolveMode('thorough', ctx.config.config))).toMatchObject({ next: 'build', decision: 'proceed' });
+  });
+});

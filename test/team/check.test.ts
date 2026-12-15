@@ -168,26 +168,96 @@ describe('ackToken', () => {
   const w = check('SIT-1', ada, v);
 
   it('is 12 hex characters and stable across warning order and idle time', () => {
-    const t = ackToken('SIT-1', w);
+    const t = ackToken('SIT-1', ada, w);
     expect(t).toMatch(/^[0-9a-f]{12}$/);
-    expect(ackToken('SIT-1', [...w].reverse())).toBe(t);
+    expect(ackToken('SIT-1', ada, [...w].reverse())).toBe(t);
     const later = checkStart('SIT-1', ada, v, new Date(NOW.getTime() + 60_000), STALE);
-    expect(ackToken('SIT-1', later)).toBe(t);
+    expect(ackToken('SIT-1', ada, later)).toBe(t);
   });
 
   it('changes with the unit, the codes or the units', () => {
-    const t = ackToken('SIT-1', w);
-    expect(ackToken('SIT-2', w)).not.toBe(t);
-    expect(ackToken('SIT-1', w.slice(1))).not.toBe(t);
-    expect(ackToken('SIT-1', w.map((x) => ({ ...x, units: [...x.units, 'SIT-99'] })))).not.toBe(t);
+    const t = ackToken('SIT-1', ada, w);
+    expect(ackToken('SIT-2', ada, w)).not.toBe(t);
+    expect(ackToken('SIT-1', ada, w.slice(1))).not.toBe(t);
+    expect(ackToken('SIT-1', ada, w.map((x) => ({ ...x, units: [...x.units, 'SIT-99'] })))).not.toBe(t);
   });
 
   it('is invalid after the holder changes, even for the same person taking it again', () => {
-    const before = ackToken('SIT-1', check('SIT-1', ada, view([held('SIT-1', maria, 2)])));
-    const afterOther = ackToken('SIT-1', check('SIT-1', ada, view([held('SIT-1', { ...maria, agent: 'sess-maria-99' }, 2, {}, 'claim-later')])));
-    const afterRetake = ackToken('SIT-1', check('SIT-1', ada, view([held('SIT-1', maria, 2, {}, 'claim-retaken')])));
+    const before = ackToken('SIT-1', ada, check('SIT-1', ada, view([held('SIT-1', maria, 2)])));
+    const afterOther = ackToken('SIT-1', ada, check('SIT-1', ada, view([held('SIT-1', { ...maria, agent: 'sess-maria-99' }, 2, {}, 'claim-later')])));
+    const afterRetake = ackToken('SIT-1', ada, check('SIT-1', ada, view([held('SIT-1', maria, 2, {}, 'claim-retaken')])));
     expect(afterOther).not.toBe(before);
     expect(afterRetake).not.toBe(before);
+  });
+});
+
+describe('ackToken is the proof of one consent (R45)', () => {
+  const warning = (code: StartWarning['code'], ...units: string[]): StartWarning => ({ code, message: 'm', units });
+
+  it('binds the actor email and agent', () => {
+    const w = [warning('depends_unfinished', 'A')];
+    const token = ackToken('U', ada, w);
+    expect(ackToken('U', maria, w)).not.toBe(token);
+    expect(ackToken('U', { ...ada, agent: 'sess-ada-2' }, w)).not.toBe(token);
+    expect(ackToken('U', { ...ada, name: 'Renamed', machine: 'm9' }, w)).toBe(token);
+  });
+
+  it('binds each code to its units', () => {
+    expect(ackToken('U', ada, [warning('depends_unfinished', 'A'), warning('file_overlap', 'B')]))
+      .not.toBe(ackToken('U', ada, [warning('depends_unfinished', 'B'), warning('file_overlap', 'A')]));
+    expect(ackToken('U', ada, [warning('depends_unfinished', 'A'), warning('file_overlap', 'A', 'B')]))
+      .not.toBe(ackToken('U', ada, [warning('depends_unfinished', 'A', 'B'), warning('file_overlap', 'A')]));
+    expect(ackToken('U', ada, [warning('multiple_claims', 'B', 'A'), warning('waiting_on_you', 'C')]))
+      .toBe(ackToken('U', ada, [warning('waiting_on_you', 'C'), warning('multiple_claims', 'A', 'B')]));
+  });
+
+  it('tells apart units whose long ids share their first 60 characters', () => {
+    const token = (dep: string) => ackToken('U', ada, check('U', ada, view([unit('U', { depends: [`${'x'.repeat(70)}${dep}`] })])));
+    expect(token('1')).not.toBe(token('2'));
+  });
+});
+
+describe('warning text is bounded (I7)', () => {
+  const many = (n: number, fn: (i: number) => UnitState): UnitState[] => Array.from({ length: n }, (_, i) => fn(i));
+
+  it('lists at most 5 items, then and N more', () => {
+    const w = check('SIT-1', ada, view([unit('SIT-1', { depends: ['D-1', 'D-2', 'D-3', 'D-4', 'D-5', 'D-6', 'D-7', 'D-8'] })]));
+    expect(w[0]!.message).toBe(
+      'SIT-1 waits on D-1, which has not been started, D-2, which has not been started, D-3, which has not been started, D-4, which has not been started, D-5, which has not been started and 3 more.',
+    );
+    expect(w[0]!.units).toHaveLength(8);
+    const m = check('NEW-1', ada, view(many(8, (i) => held(`H-${i}`, ada, 1))));
+    expect(m[0]!.message).toBe('This agent already holds H-0, H-1, H-2, H-3, H-4 and 3 more. Starting NEW-1 means juggling 9 units.');
+  });
+
+  it('a file list says how many more', () => {
+    const shared = ['a.ts', 'b.ts', 'c.ts', 'd.ts', 'e.ts'];
+    const w = check('SIT-1', ada, view([unit('SIT-1'), held('SIT-2', maria, 1)], { 'SIT-1': { predicted: shared }, 'SIT-2': { predicted: shared } }));
+    expect(w[0]!.message).toBe('SIT-1 may touch files that SIT-2 (a.ts, b.ts, c.ts and 2 more) also touch.');
+  });
+
+  it('a dependency that cannot be read is not described as never started', () => {
+    const v = { ...view([unit('SIT-1', { depends: ['LOST-1'] })]), unreadable: new Set(['LOST-1']) };
+    expect(check('SIT-1', ada, v)[0]!.message).toBe('SIT-1 waits on LOST-1, which cannot be read.');
+  });
+
+  it('every message stays a sentence of at most 500 characters, whatever a teammate wrote', () => {
+    const long = (prefix: string, i: number) => `${prefix}-${i}-`.padEnd(100, 'x');
+    const id = 'T'.repeat(100);
+    const q: Report = { stage: 'define', cycle: 0, outcome: 'blocked', summary: 's', questions: ['q?'], artifacts: {}, at: minsAgo(2) };
+    const others = many(300, (i) => held(long('W', i), ada, 1, { awaiting_answer: true, reports: { define: [q] } }));
+    const loud = { ...maria, name: 'N'.repeat(5000), agent: 'A'.repeat(5000) };
+    const depends = Array.from({ length: 5000 }, (_, i) => long('D', i)).concat(others.map((o) => o.id));
+    const paths = ['a', 'b', 'c', 'd'].map((f) => `${f}/${'p'.repeat(400)}.ts`);
+    const files = Object.fromEntries([id, ...others.map((o) => o.id)].map((k) => [k, { predicted: paths }]));
+    const w = check(id, ada, view([held(id, loud, 2, { depends }), ...others], files));
+    expect(codes(w)).toEqual(['claimed_by_other', 'depends_unfinished', 'file_overlap', 'multiple_claims', 'waiting_on_you']);
+    for (const x of w) {
+      expect(x.message.length, x.code).toBeLessThanOrEqual(500);
+      expect(x.message, x.code).toMatch(/\.$/);
+      if (x.units.length > 1) expect(x.message, x.code).toMatch(/ and \d+ more/);
+    }
+    expect(w[1]!.units).toHaveLength(5300);
   });
 });
 

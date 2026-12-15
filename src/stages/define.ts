@@ -12,7 +12,14 @@ export const info: StageInfo = {
     `spec record { "id": "${id}", "title": "<title>", "body": "<normalized requirement>", "url": "<tracker url>" }`,
     `spec criteria { "id": "${id}", "set": ["<AC-1 text>", "<AC-2 text>"] }`,
     `spec related { "id": "${id}", "items": [{ "kind": "parent", "ref": "<key>", "title": "<title>" }] }`,
+    `unit depend { "id": "${id}", "on": ["<blocking unit id>"] }`,
   ],
 };
 
-export const render: BriefRenderer = (ctx) => stageBrief(info, ctx);
+const DEPENDENCIES = [
+  'Record the blocking links with `unit depend`: the tracker\'s (when the tracker role is wired) or links stated in the given text.',
+  "Don't guess others, and skip the call when there are none. Put any warnings it returns in the define report's summary;",
+  "they are information: depend doesn't block or wait.",
+];
+
+export const render: BriefRenderer = (ctx) => stageBrief(info, ctx, DEPENDENCIES);

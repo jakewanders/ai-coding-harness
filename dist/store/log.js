@@ -1,3 +1,4 @@
+import { isUtf8 } from 'node:buffer';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -142,6 +143,19 @@ function readBlobs(root, oids) {
     return out;
 }
 /**
+ * A committed path from its bytes (held as latin1), losslessly. A segment that is not UTF-8 gets a NUL in front,
+ * which no path holds and no id accepts, so it can never read as another path.
+ */
+function decodePath(raw) {
+    return raw
+        .split('/')
+        .map((segment) => {
+        const bytes = Buffer.from(segment, 'latin1');
+        return isUtf8(bytes) ? bytes.toString('utf8') : `\0${segment}`;
+    })
+        .join('/');
+}
+/**
  * Event files added under `rel`, in git history order (topological, oldest
  * first); within a commit, by file name. Null when the store has no commits.
  * `accept` picks which added files count.
@@ -170,14 +184,14 @@ function listLogItems(root, rel, accept) {
         added = [];
     };
     // NUL-delimited: a commit id, or a raw diff line followed by its path. The path is taken as it is, whatever it holds.
-    const fields = r.out.toString('utf8').split('\0');
+    const fields = r.out.toString('latin1').split('\0');
     for (let i = 0; i < fields.length; i++) {
         const field = fields[i].replace(/^\n+/, '');
         if (!field)
             continue;
         const blob = /^:\d+ \d+ [0-9a-f]+ ([0-9a-f]+) A$/.exec(field)?.[1];
         if (blob) {
-            const file = fields[++i] ?? '';
+            const file = decodePath(fields[++i] ?? '');
             if (file.startsWith(prefix) && file.endsWith('.json') && accept(file))
                 added.push({ sha, file, blob });
         }

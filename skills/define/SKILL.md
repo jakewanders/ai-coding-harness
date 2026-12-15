@@ -27,7 +27,8 @@ If the header's `contract` is not `harness-brief/1`, stop and report.
 2. Normalize the requirement into a title and a body in your own words; keep the tracker url.
 3. Extract numbered acceptance criteria, each testable in one sentence. Infer the unit kind (bug when a defect is described).
 4. Cross-check against linked items, the parent and prior PRs; record them as related items. Stop and ask on a contradiction.
-5. Search prior decisions from the brief's "Prior decisions" section before finalizing.
+5. Record blocking links with `unit depend`: the tracker's (when the tracker role is wired) or links stated in the given text. Don't guess others. Put any warnings it returns in the define report's summary; depend doesn't block or wait.
+6. Search prior decisions from the brief's "Prior decisions" section before finalizing.
 
 ## Calls
 
@@ -36,6 +37,7 @@ spec pin { "id": "<id>", "text": "<verbatim source>", "ref": "<ticket key or url
 spec record { "id": "<id>", "title": "<title>", "body": "<normalized requirement>", "url": "<tracker url>" }
 spec criteria { "id": "<id>", "set": ["<AC-1 text>", "<AC-2 text>"] }
 spec related { "id": "<id>", "items": [{ "kind": "parent", "ref": "<key>", "title": "<title>" }] }
+unit depend { "id": "<id>", "on": ["<blocking unit id>"] }
 recall search { "query": "<key terms from the title>" }
 ```
 

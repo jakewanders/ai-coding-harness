@@ -21,6 +21,15 @@ import { ScreenError, dataItems, screenOutgoing, screenedPaths } from '../store/
 import { readSharedDoc } from '../store/workdir.js';
 import { safeText } from '../team/check.js';
 
+const MAX_BRANCH_SHOWN = 255;
+const MAX_GIT_ERROR = 1000;
+
+/** A branch name for a response: it can be one a teammate's event wrote. */
+const shownBranch = (name: string): string => safeText(name, MAX_BRANCH_SHOWN);
+
+/** git's error for a response: it quotes the branch name. */
+const gitError = (error: string | undefined): string => safeText(error ?? 'git failed', MAX_GIT_ERROR);
+
 function setBranch(value: string | null): EventDraft {
   return { type: 'field.set', data: { field: 'branch', value } };
 }
@@ -75,6 +84,7 @@ function pendingCommits(unit: LoadedUnit, dir: string): string[] {
 /** Record commits git already made, with the branch and the move to review, and clear the pending marker. */
 function recordCommits(ctx: ToolContext, unit: LoadedUnit, dir: string, shas: string[], warnings: ResolvedGate[]): ToolResult {
   const branch = currentBranch(dir);
+  const shown = branch === null ? null : shownBranch(branch);
   const at = ctx.now().toISOString();
   const commits = shas.map((sha): CommitRecord => {
     const changed = git(['diff-tree', '--no-commit-id', '--name-only', '-r', '--root', '-z', sha], dir);
@@ -89,16 +99,16 @@ function recordCommits(ctx: ToolContext, unit: LoadedUnit, dir: string, shas: st
   if (moved) drafts.push({ type: 'stage.advanced', data: { to: 'review' } });
   for (const c of commits) drafts.push(note(`commit ${c.sha.slice(0, 7)}: ${c.message}${moved && c.sha === sha ? ' (-> review)' : ''}`));
   const effect = {
-    happened: `Committed ${short} on ${safeText(branch ?? '(detached)', 100)}.`,
+    happened: `Committed ${short} on ${shown ?? '(detached)'}.`,
     retry: 'Repeating vcs commit records that commit instead of committing again.',
-    data: { sha, branch },
+    data: { sha, branch: shown },
   };
   const next = recordAfter(effect, () => record(ctx, unit, drafts)).state;
   fs.rmSync(pendingFile(unit), { force: true });
   const warn = warnings.length ? ` Warnings: ${warnings.map((g) => g.id).join(', ')}.` : '';
   return result(
-    `Committed ${short} on ${branch ?? '(detached)'}: ${safeText(message, 500)}.${moved ? ' Unit moved to review.' : ''}${warn}`,
-    envelope(true, `committed ${short}`, { id: unit.id, sha, branch, stage: next.stage, cycle: next.cycle, warnings }, [{ tool: 'unit', action: 'brief', why: `now at ${next.stage}; request the brief for ${unit.id}` }]),
+    `Committed ${short} on ${shown ?? '(detached)'}: ${safeText(message, 500)}.${moved ? ' Unit moved to review.' : ''}${warn}`,
+    envelope(true, `committed ${short}`, { id: unit.id, sha, branch: shown, stage: next.stage, cycle: next.cycle, warnings }, [{ tool: 'unit', action: 'brief', why: `now at ${next.stage}; request the brief for ${unit.id}` }]),
   );
 }
 
@@ -162,16 +172,17 @@ export const vcsTool = defineTool({
           const dir = workDir(unit, root);
           const name = unitBranchName(unit, input.title);
           const r = createOrCheckoutBranch(dir, name, startPoint(dir, unit.state.base_branch));
-          if (!r.ok) return fail(`vcs branch: ${r.error}`);
+          if (!r.ok) return fail(`vcs branch: ${gitError(r.error)}`);
           if (unit.state.branch !== name) {
             const effect = {
-              happened: `${r.created ? 'Created and checked out' : 'Checked out'} branch ${safeText(name, 100)}.`,
+              happened: `${r.created ? 'Created and checked out' : 'Checked out'} branch ${shownBranch(name)}.`,
               retry: 'Repeating vcs branch with the same title checks out that branch and records it.',
-              data: { branch: name, created: r.created },
+              data: { branch: shownBranch(name), created: r.created },
             };
             recordAfter(effect, () => record(ctx, unit, [setBranch(name), note(`branch ${r.created ? 'created' : 'checked out'}: ${name}`)]));
           }
-          return result(`${r.created ? 'Created' : 'Checked out'} branch ${name}.`, envelope(true, `branch ${name}`, { id: unit.id, branch: name, created: r.created }));
+          const shown = shownBranch(name);
+          return result(`${r.created ? 'Created' : 'Checked out'} branch ${shown}.`, envelope(true, `branch ${shown}`, { id: unit.id, branch: shown, created: r.created }));
         }),
     }),
 
@@ -186,36 +197,37 @@ export const vcsTool = defineTool({
           const base = startPoint(root, unit.state.base_branch);
           if (isolation === 'branch') {
             const r = createOrCheckoutBranch(root, branch, base);
-            if (!r.ok) return fail(`vcs worktree: ${r.error}`);
+            if (!r.ok) return fail(`vcs worktree: ${gitError(r.error)}`);
             const effect = {
-              happened: `${r.created ? 'Created and checked out' : 'Checked out'} branch ${safeText(branch, 100)} in place.`,
+              happened: `${r.created ? 'Created and checked out' : 'Checked out'} branch ${shownBranch(branch)} in place.`,
               retry: 'Repeating vcs worktree with the same title checks out that branch and records it.',
-              data: { branch, worktree: null, created: r.created },
+              data: { branch: shownBranch(branch), worktree: null, created: r.created },
             };
             recordAfter(effect, () => {
               record(ctx, unit, [setBranch(branch), note(`branch isolation: ${branch} in place`)]);
               writeLocal(unit.dir, { worktree: null }, ctx.env);
             });
-            return result(`Branch ${branch} ${r.created ? 'created' : 'checked out'} in place (isolation: branch).`, envelope(true, `branch ${branch} in place`, { id: unit.id, isolation, worktree: null, branch, created: r.created }));
+            const shown = shownBranch(branch);
+            return result(`Branch ${shown} ${r.created ? 'created' : 'checked out'} in place (isolation: branch).`, envelope(true, `branch ${shown} in place`, { id: unit.id, isolation, worktree: null, branch: shown, created: r.created }));
           }
           const dir = unit.state.worktree ?? worktreePathFor(root, unit.id);
           const present = fs.existsSync(dir) && git(['rev-parse', '--is-inside-work-tree'], dir).ok;
           if (present) {
             if (unit.state.worktree && unit.state.branch) {
-              return result(`Worktree already present at ${homeRelative(dir)}.`, envelope(true, 'worktree present', { id: unit.id, isolation, worktree: dir, branch, created: false }));
+              return result(`Worktree already present at ${homeRelative(dir)}.`, envelope(true, 'worktree present', { id: unit.id, isolation, worktree: dir, branch: shownBranch(branch), created: false }));
             }
             // An unrecorded one is left from a refused record. Only exactly what this action would have made is recorded.
             if (!isUnitWorktree(root, dir, branch)) {
-              return fail(`vcs worktree: ${homeRelative(dir)} exists but is not a worktree of this repo on branch ${safeText(branch, 100)}, so it was not adopted`);
+              return fail(`vcs worktree: ${homeRelative(dir)} exists but is not a worktree of this repo on branch ${shownBranch(branch)}, so it was not adopted`);
             }
           } else {
             const r = addWorktree(root, dir, branch, base);
-            if (!r.ok) return fail(`vcs worktree: ${r.error}`);
+            if (!r.ok) return fail(`vcs worktree: ${gitError(r.error)}`);
           }
           const effect = {
-            happened: `The worktree at ${homeRelative(dir)} is on branch ${safeText(branch, 100)}.`,
+            happened: `The worktree at ${homeRelative(dir)} is on branch ${shownBranch(branch)}.`,
             retry: 'Repeating vcs worktree with the same title records that worktree instead of creating another.',
-            data: { worktree: dir, branch },
+            data: { worktree: dir, branch: shownBranch(branch) },
           };
           recordAfter(effect, () => {
             // The worktree path is local to this machine: it goes to local.json, never into the store,
@@ -223,8 +235,9 @@ export const vcsTool = defineTool({
             record(ctx, unit, [setBranch(branch), note(`worktree ${present ? 'recorded' : 'created'} on ${branch}`)]);
             writeLocal(unit.dir, { worktree: dir }, ctx.env);
           });
-          if (present) return result(`Recorded the existing worktree at ${homeRelative(dir)} on branch ${safeText(branch, 100)}.`, envelope(true, `worktree ${homeRelative(dir)}`, { id: unit.id, isolation, worktree: dir, branch, created: false }));
-          return result(`Worktree created at ${homeRelative(dir)} on branch ${branch}.`, envelope(true, `worktree ${homeRelative(dir)}`, { id: unit.id, isolation, worktree: dir, branch, created: true }));
+          if (present) return result(`Recorded the existing worktree at ${homeRelative(dir)} on branch ${shownBranch(branch)}.`, envelope(true, `worktree ${homeRelative(dir)}`, { id: unit.id, isolation, worktree: dir, branch: shownBranch(branch), created: false }));
+          const shown = shownBranch(branch);
+          return result(`Worktree created at ${homeRelative(dir)} on branch ${shown}.`, envelope(true, `worktree ${homeRelative(dir)}`, { id: unit.id, isolation, worktree: dir, branch: shown, created: true }));
         }),
     }),
 
@@ -335,7 +348,8 @@ export const vcsTool = defineTool({
           } else {
             recordCleanup();
           }
-          return result(notes.join('\n') || 'Nothing to clean up.', envelope(true, 'cleanup done', { id: unit.id, worktree_removed: worktreeRemoved, branch_deleted: branchDeleted, notes }));
+          const shown = notes.map((line) => safeText(line, 500));
+          return result(shown.join('\n') || 'Nothing to clean up.', envelope(true, 'cleanup done', { id: unit.id, worktree_removed: worktreeRemoved, branch_deleted: branchDeleted, notes: shown }));
         }),
     }),
   },

@@ -40,9 +40,13 @@ export type ConfirmBy = 'acknowledge' | 'claim';
 /** The call needs a claim the actor does not hold. Empty `warnings`: the unit is free and only has to be claimed. */
 export declare class ClaimRequiredError extends Error {
     readonly id: string;
+    /** Who was refused: the token is theirs alone. */
+    readonly actor: Actor;
     readonly warnings: StartWarning[];
     readonly confirmBy: ConfirmBy;
-    constructor(id: string, warnings: StartWarning[], confirmBy: ConfirmBy);
+    constructor(id: string, 
+    /** Who was refused: the token is theirs alone. */
+    actor: Actor, warnings: StartWarning[], confirmBy: ConfirmBy);
 }
 /** Only the owner (the claim holder's email, whatever the session) answers a unit's questions (§5 D4). */
 export declare class NotOwnerError extends Error {

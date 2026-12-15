@@ -203,7 +203,7 @@ const taken = (claim: ClaimData): EventDraft => ({ type: 'claim.taken', data: cl
 /** The error for a write the actor may not make: the warnings to ask about, or none when the unit only has to be claimed. */
 function refusal(ctx: ToolContext, ns: string, id: string, actor: Actor, now: Date): ClaimRequiredError {
   const warnings = checkStart(id, actor, loadTeamView(ctx, { ns }), now, staleMinutesOf(ctx.config.config));
-  return new ClaimRequiredError(id, warnings, 'claim');
+  return new ClaimRequiredError(id, actor, warnings, 'claim');
 }
 
 /** Whether the actor may record work on the unit as loaded: holds it, or would resume it. Writes nothing. */
@@ -371,7 +371,7 @@ export function claimUnit(
     if (!exists && !create) throw new Error(`unit "${id}" not found in ${ns}`);
     if (exists) admitExisting?.(view.units.get(id)!);
     const decision = decideClaim(id, w.actor, view, w.at, staleMinutesOf(ctx.config.config), acknowledge);
-    if (decision.kind === 'confirm') throw new ClaimRequiredError(id, decision.warnings, 'acknowledge');
+    if (decision.kind === 'confirm') throw new ClaimRequiredError(id, w.actor, decision.warnings, 'acknowledge');
     if (decision.kind === 'held') return 'held';
     if (!exists) {
       commitNew(w, ns, id, create!, decision.claim.acknowledged);

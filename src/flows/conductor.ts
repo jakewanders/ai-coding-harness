@@ -1,3 +1,4 @@
+import { safeText } from '../text/safe.js';
 import { CORE_ORDER, registerRenderer, type BriefRenderer } from '../registry/stages.js';
 
 export const render: BriefRenderer = (ctx) => {
@@ -8,7 +9,7 @@ export const render: BriefRenderer = (ctx) => {
     '# conductor',
     '',
     'You are the conductor. You never do stage work yourself: one fresh subagent per stage, routed by the engine.',
-    `Unit: ${id}${ctx.state ? ` (currently at ${stage}, cycle ${ctx.state.cycle}, mode ${ctx.state.mode})` : ' (start one first with unit start)'}.`,
+    `Unit: ${id}${ctx.state ? ` (currently at ${stage}, cycle ${ctx.state.cycle}, mode ${safeText(ctx.state.mode)})` : ' (start one first with unit start)'}.`,
     '',
     '## Loop',
     '',

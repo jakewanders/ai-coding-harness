@@ -1,4 +1,5 @@
 import { own } from '../store/own.js';
+import { questionText } from '../text/safe.js';
 // Which questions are open (R39, R44). Free of runtime imports from the registry: replay and the store's claim
 // checks read it too.
 /** The standalone flows that report beside the core stages, whatever stage the unit is at. */
@@ -22,9 +23,10 @@ export function openQuestions(state, stages = [state.stage, ...REPORT_FLOWS]) {
 /** The reports with `answers` marked on the open questions they answer. */
 export function markAnswered(state, answers) {
     let reports = state.reports;
+    const given = new Set(Object.keys(answers).map(questionText));
     for (const stage of [state.stage, ...REPORT_FLOWS]) {
         const latest = latestReport(state, stage);
-        const now = unanswered(latest).filter((q) => Object.hasOwn(answers, q));
+        const now = unanswered(latest).filter((q) => given.has(questionText(q)));
         if (!latest || !now.length)
             continue;
         const marked = { ...latest, answered: [...(latest.answered ?? []), ...now] };

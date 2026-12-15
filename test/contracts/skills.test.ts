@@ -99,6 +99,22 @@ describe('skills', () => {
     expect(text).toMatch(/unwired/i);
   });
 
+  it('confirmation speaks of actions, and etiquette lets a subagent return the warnings (R45)', () => {
+    const rules = fs.readFileSync(path.join(sharedDir, 'standing-rules.md'), 'utf8');
+    expect(rules).toMatch(/for an action without that parameter/);
+    const etiquette = fs.readFileSync(path.join(sharedDir, 'subagent-etiquette.md'), 'utf8');
+    expect(etiquette).toMatch(/needs_confirmation.*return.*warnings.*conductor/i);
+  });
+
+  it('define records blocking links and reports the warnings, without waiting (P4, R43)', () => {
+    const { text } = skills.find((x) => x.name === 'define')!;
+    expect(extractToolCalls(text)).toContainEqual({ tool: 'unit', action: 'depend' });
+    expect(text).toMatch(/blocking links/i);
+    expect(text).toMatch(/don't guess/i);
+    expect(text).toMatch(/warnings.*define report's summary/i);
+    expect(text).toMatch(/doesn't block or wait/i);
+  });
+
   it('severity defines the four levels', () => {
     const text = fs.readFileSync(path.join(sharedDir, 'severity.md'), 'utf8');
     for (const level of ['blocker', 'major', 'minor', 'note']) expect(text).toMatch(new RegExp(`\\*\\*${level}\\*\\*`, 'i'));

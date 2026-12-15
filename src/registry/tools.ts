@@ -2,7 +2,7 @@ import { z } from 'zod';
 import type { LoadedConfig } from '../config/load.js';
 import { envelope, renderResponse, type Envelope } from '../contracts/envelope.js';
 import { ScreenError } from '../store/screen.js';
-import { ackToken, idText, type StartWarning } from '../team/check.js';
+import { ackToken, idText, shownWarnings, type StartWarning } from '../team/check.js';
 import { ClaimRequiredError } from '../team/decide.js';
 import type { Actor } from '../team/identity.js';
 
@@ -109,7 +109,7 @@ export function claimRefused(e: ClaimRequiredError, tool: string, actionName: st
     const next = [{ tool: 'unit', action: 'claim', why: `claim ${unit}${whyRepeat}` }];
     return result(text, envelope(false, 'claim_required', { id: e.id, warnings: [], ...unrecorded }, next));
   }
-  const acknowledge = ackToken(e.id, e.warnings);
+  const acknowledge = ackToken(e.id, e.actor, e.warnings);
   const viaClaim = e.confirmBy === 'claim';
   const goAhead = viaClaim
     ? `call \`unit claim\` with id ${unit} and acknowledge "${acknowledge}"${andRepeat}`
@@ -118,7 +118,7 @@ export function claimRefused(e: ClaimRequiredError, tool: string, actionName: st
   const next = viaClaim
     ? { tool: 'unit', action: 'claim', why: `ask the user first; if they agree, claim ${unit} with acknowledge "${acknowledge}"${whyRepeat}` }
     : { tool, action: actionName, why: `ask the user first; if they agree, repeat ${call} with acknowledge "${acknowledge}"` };
-  return result(text, envelope(false, 'needs_confirmation', { id: e.id, warnings: e.warnings, acknowledge, ...unrecorded }, [next]));
+  return result(text, envelope(false, 'needs_confirmation', { id: e.id, warnings: shownWarnings(e.warnings), acknowledge, ...unrecorded }, [next]));
 }
 
 /** `<description> Actions: a, b, c.` with the action list computed from the registry. */

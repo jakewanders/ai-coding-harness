@@ -1,10 +1,12 @@
 import type { UnitState } from '../store/state.js';
+import { idText, safeText } from '../text/safe.js';
 import type { Actor } from './identity.js';
+export { idText, safeText };
 export type WarningCode = 'claimed_by_other' | 'stale_claim' | 'same_person_parallel' | 'depends_unfinished' | 'file_overlap' | 'multiple_claims' | 'waiting_on_you';
 export interface StartWarning {
     code: WarningCode;
     message: string;
-    /** Unit ids the warning is about (sanitized). */
+    /** Every unit id the warning is about (sanitized). The token covers all of them; shownWarnings caps them. */
     units: string[];
     /** For the claim warnings: the id of the claim they describe, so an acknowledgement dies when the holder changes. */
     claim?: string;
@@ -20,12 +22,14 @@ export interface TeamView {
     /** Units with committed events but no state to replay from them. Never free and never creatable. */
     unreadable?: Set<string>;
 }
-/** Text that came from a teammate's event: control characters removed, whitespace collapsed, length capped. */
-export declare function safeText(raw: string, max?: number): string;
-/** An id for an instruction or a response: unsafe characters replaced, never shortened or respaced (ids are bounded). */
-export declare function idText(id: string): string;
+/** Most unit ids one response lists. */
+export declare const MAX_LISTED = 20;
 /** The holder's name, safe to show in messages. */
 export declare function holderName(claim: NonNullable<UnitState['claim']>): string;
+/** `a, b and c`; past `shown` items, `a, b and 7 more`. */
+export declare function list(items: string[], shown?: number): string;
+/** Warnings as a response carries them: each unit list capped. The token is computed over the full ones. */
+export declare function shownWarnings(warnings: StartWarning[]): StartWarning[];
 /**
  * Every warning that applies to starting or claiming `unitId` as `actor` (§7.5). Pure: reads only `view`.
  * The unit may be absent from the view (a new id): the checks about the actor's other units still apply.
@@ -38,8 +42,8 @@ export declare function checkStart(unitId: string, actor: Actor, view: TeamView,
  */
 export declare function editTimeWarnings(unitId: string, actor: Actor, view: TeamView, now: Date, staleMinutes: number): StartWarning[];
 /**
- * A short token for "I saw these warnings and want to go on": sha256 over the unit, the sorted codes, the sorted
- * units and, for claim warnings, the sorted claim ids. Stable across warning order and idle time; it stops
- * matching when a different holder takes the claim.
+ * A short token for "I saw these warnings and want to go on": sha256 over the unit, the actor's email and agent,
+ * and the sorted code:unit and code:claim pairs of the full warnings. Stable across warning order and idle time;
+ * it stops matching for another actor, another warning set, or when a different holder takes the claim.
  */
-export declare function ackToken(unitId: string, warnings: StartWarning[]): string;
+export declare function ackToken(unitId: string, actor: Pick<Actor, 'email' | 'agent'>, warnings: StartWarning[]): string;

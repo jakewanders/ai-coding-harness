@@ -366,4 +366,19 @@ describe('committed paths are data (C1)', () => {
     appendEvents(root, [ev(a, new Date(t), 'U-1')]);
     expect(readEvents(root, eventsDir(root, NS, ':(top)U-*'))).toEqual({ events: [], skipped: [] });
   });
+
+  it('two paths that differ only in bytes that are not UTF-8 stay apart', () => {
+    const root = makeTmpDir('log-t');
+    ensureStore(root);
+    const named = `U-${String.fromCharCode(0xfffd)}`; // what a lossy decode turns the bad byte into
+    const mine = ev(a, new Date(t), named);
+    appendEvents(root, [mine]);
+    const theirs = ev(a, new Date(t + 1000), named);
+    const blob = spawnSync('git', ['hash-object', '-w', '--stdin'], { cwd: root, input: JSON.stringify(theirs), encoding: 'utf8' }).stdout.trim();
+    const entry = Buffer.concat([Buffer.from(`100644 ${blob}\t${NS}/units/U-`), Buffer.from([0xff]), Buffer.from(`/events/${theirs.id}.json\0`)]);
+    expect(spawnSync('git', ['update-index', '-z', '--index-info'], { cwd: root, input: entry }).status).toBe(0);
+    gitOut(root, '-c', 'user.name=T', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'bytes');
+    expect(readNamespaceEvents(root, NS).get(named)).toEqual({ events: [mine], skipped: [] });
+    expectEqualReads(root, [named]);
+  });
 });

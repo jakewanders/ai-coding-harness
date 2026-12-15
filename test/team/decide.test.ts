@@ -53,7 +53,7 @@ describe('decideClaim', () => {
     const warnings = checkStart('U-1', bob, v, NOW, 120);
     expect(decideClaim('U-1', bob, v, NOW, 120)).toEqual({ kind: 'confirm', warnings });
     expect(decideClaim('U-1', bob, v, NOW, 120, 'nope')).toEqual({ kind: 'confirm', warnings });
-    expect(decideClaim('U-1', bob, v, NOW, 120, ackToken('U-1', warnings))).toEqual({
+    expect(decideClaim('U-1', bob, v, NOW, 120, ackToken('U-1', bob, warnings))).toEqual({
       kind: 'take', claim: { takeover_of: 'claim-1', acknowledged: ['claimed_by_other'] },
     });
   });

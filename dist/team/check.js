@@ -1,19 +1,18 @@
 import { createHash } from 'node:crypto';
 import { OVERLAP_THRESHOLD, jaccard } from '../conductor/cluster.js';
 import { openQuestions } from '../conductor/questions.js';
-import { UNSAFE_CHARS } from '../store/local.js';
+import { MAX_ID } from '../store/local.js';
+import { idText, safeText } from '../text/safe.js';
 import { claimIdleMinutes, claimRelation, deriveStatus, isStale } from './claims.js';
-const MAX_TEXT = 60;
-const UNSAFE_ALL = new RegExp(UNSAFE_CHARS.source, 'gu');
-/** Text that came from a teammate's event: control characters removed, whitespace collapsed, length capped. */
-export function safeText(raw, max = MAX_TEXT) {
-    const clean = raw.replace(UNSAFE_ALL, ' ').replace(/\s+/g, ' ').trim();
-    return clean.length > max ? `${clean.slice(0, max - 1)}…` : clean;
-}
-/** An id for an instruction or a response: unsafe characters replaced, never shortened or respaced (ids are bounded). */
-export function idText(id) {
-    return id.replace(UNSAFE_ALL, ' ');
-}
+export { idText, safeText };
+/** Most items one list in a message shows. */
+const MAX_ITEMS = 5;
+const MAX_MESSAGE = 500;
+const MAX_PATH = 80;
+/** Most files named for one overlapping unit, so that one unit always fits in a message. */
+const MAX_PATHS = 3;
+/** Most unit ids one response lists. */
+export const MAX_LISTED = 20;
 const STATUS_WORDS = {
     ready: 'ready',
     in_progress: 'in progress',
@@ -38,10 +37,24 @@ export function holderName(claim) {
 }
 const shortAgent = (agent) => safeText(agent).slice(0, 8) || 'unknown';
 const claimId = (claim) => claim.id ?? `${claim.email}|${claim.agent}|${claim.at}`;
-function list(items) {
+/** `a, b and c`; past `shown` items, `a, b and 7 more`. */
+export function list(items, shown = MAX_ITEMS) {
+    if (items.length > shown)
+        return `${items.slice(0, shown).join(', ')} and ${items.length - shown} more`;
     if (items.length <= 1)
         return items[0] ?? '';
     return `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`;
+}
+/** A sentence around a list, showing fewer items until it fits. Every part is capped, so one item always fits. */
+function sentence(items, write) {
+    let shown = MAX_ITEMS;
+    while (shown > 1 && write(list(items, shown)).length > MAX_MESSAGE)
+        shown--;
+    return write(list(items, shown));
+}
+/** Warnings as a response carries them: each unit list capped. The token is computed over the full ones. */
+export function shownWarnings(warnings) {
+    return warnings.map((w) => ({ ...w, units: w.units.slice(0, MAX_LISTED).map((id) => id.slice(0, MAX_ID)) }));
 }
 /** The warnings about who holds this unit's claim, from this actor's side. Never warns a holder about their own claim. */
 function claimWarnings(id, actor, view, now, staleMinutes) {
@@ -57,21 +70,21 @@ function claimWarnings(id, actor, view, now, staleMinutes) {
             return [{
                     code: 'claimed_by_other',
                     message: `${unit} is claimed by ${who} (agent ${agent}, active ${ago(claimIdleMinutes(state, now))}).`,
-                    units: [unit],
+                    units: [idText(id)],
                     claim: claimId(claim),
                 }];
         case 'other_stale':
             return [{
                     code: 'stale_claim',
                     message: `${unit} has a stale claim by ${who} (agent ${agent}, last active ${ago(claimIdleMinutes(state, now))}). You can take it over after confirming.`,
-                    units: [unit],
+                    units: [idText(id)],
                     claim: claimId(claim),
                 }];
         case 'mine_parallel':
             return [{
                     code: 'same_person_parallel',
                     message: `${unit} is also held by another of your sessions (agent ${agent}, active ${ago(claimIdleMinutes(state, now, true))}).`,
-                    units: [unit],
+                    units: [idText(id)],
                     claim: claimId(claim),
                 }];
         default:
@@ -86,13 +99,14 @@ function dependencyWarning(id, view, now, staleMinutes) {
         const status = other ? deriveStatus(other, view.units, now, staleMinutes) : null;
         if (status === 'done')
             continue;
-        open.push({ id: safeText(dep), text: `${safeText(dep)}, which ${status ? `is ${STATUS_WORDS[status]}` : 'has not been started'}` });
+        const how = status ? `is ${STATUS_WORDS[status]}` : view.unreadable?.has(dep) ? 'cannot be read' : 'has not been started';
+        open.push({ id: idText(dep), text: `${safeText(dep)}, which ${how}` });
     }
     if (open.length === 0)
         return [];
     return [{
             code: 'depends_unfinished',
-            message: `${safeText(id)} waits on ${list(open.map((o) => o.text))}.`,
+            message: sentence(open.map((o) => o.text), (listed) => `${safeText(id)} waits on ${listed}.`),
             units: open.map((o) => o.id),
         }];
 }
@@ -119,13 +133,12 @@ function fileOverlapWarning(id, view, now, staleMinutes) {
         return [];
     hits.sort((a, b) => a.id.localeCompare(b.id));
     const parts = hits.map((h) => {
-        const shown = h.shared.slice(0, 3).map((f) => safeText(f, 80));
-        return `${safeText(h.id)} (${shown.join(', ')}${h.shared.length > 3 ? ', and more' : ''})`;
+        return `${safeText(h.id)} (${list(h.shared.map((f) => safeText(f, MAX_PATH)), MAX_PATHS)})`;
     });
     return [{
             code: 'file_overlap',
-            message: `${safeText(id)} may touch files that ${list(parts)} also touch.`,
-            units: hits.map((h) => safeText(h.id)),
+            message: sentence(parts, (listed) => `${safeText(id)} may touch files that ${listed} also touch.`),
+            units: hits.map((h) => idText(h.id)),
         }];
 }
 function multipleClaimsWarning(id, actor, view, now, staleMinutes) {
@@ -136,14 +149,14 @@ function multipleClaimsWarning(id, actor, view, now, staleMinutes) {
             continue;
         if (isStale(other, now, staleMinutes) || deriveStatus(other, view.units, now, staleMinutes) === 'done')
             continue;
-        held.push(safeText(otherId));
+        held.push(idText(otherId));
     }
     if (held.length === 0)
         return [];
     held.sort();
     return [{
             code: 'multiple_claims',
-            message: `This agent already holds ${list(held)}. Starting ${safeText(id)} means juggling ${held.length + 1} units.`,
+            message: sentence(held.map((h) => safeText(h)), (listed) => `This agent already holds ${listed}. Starting ${safeText(id)} means juggling ${held.length + 1} units.`),
             units: held,
         }];
 }
@@ -154,7 +167,7 @@ function waitingOnYouWarning(actor, view, now, staleMinutes) {
             continue;
         if (deriveStatus(other, view.units, now, staleMinutes) === 'done')
             continue;
-        waiting.push({ id: safeText(otherId), n: Math.max(1, openQuestions(other).length) });
+        waiting.push({ id: idText(otherId), n: Math.max(1, openQuestions(other).length) });
     }
     if (waiting.length === 0)
         return [];
@@ -162,7 +175,7 @@ function waitingOnYouWarning(actor, view, now, staleMinutes) {
     const total = waiting.reduce((sum, w) => sum + w.n, 0);
     return [{
             code: 'waiting_on_you',
-            message: `${total} open question${total === 1 ? ' is' : 's are'} waiting on you in ${list(waiting.map((w) => w.id))}.`,
+            message: sentence(waiting.map((w) => safeText(w.id)), (listed) => `${total} open question${total === 1 ? ' is' : 's are'} waiting on you in ${listed}.`),
             units: waiting.map((w) => w.id),
         }];
 }
@@ -188,17 +201,16 @@ export function editTimeWarnings(unitId, actor, view, now, staleMinutes) {
     return claimWarnings(unitId, actor, view, now, staleMinutes);
 }
 /**
- * A short token for "I saw these warnings and want to go on": sha256 over the unit, the sorted codes, the sorted
- * units and, for claim warnings, the sorted claim ids. Stable across warning order and idle time; it stops
- * matching when a different holder takes the claim.
+ * A short token for "I saw these warnings and want to go on": sha256 over the unit, the actor's email and agent,
+ * and the sorted code:unit and code:claim pairs of the full warnings. Stable across warning order and idle time;
+ * it stops matching for another actor, another warning set, or when a different holder takes the claim.
  */
-export function ackToken(unitId, warnings) {
-    const sorted = (xs) => [...xs].sort();
-    const canonical = JSON.stringify([
-        unitId,
-        sorted(warnings.map((w) => w.code)),
-        sorted(warnings.flatMap((w) => w.units)),
-        sorted(warnings.flatMap((w) => (w.claim ? [w.claim] : []))),
+export function ackToken(unitId, actor, warnings) {
+    const pairs = warnings.flatMap((w) => [
+        [w.code],
+        ...w.units.map((unit) => [w.code, 'unit', unit]),
+        ...(w.claim ? [[w.code, 'claim', w.claim]] : []),
     ]);
+    const canonical = JSON.stringify([unitId, actor.email, actor.agent, pairs.map((pair) => JSON.stringify(pair)).sort()]);
     return createHash('sha256').update(canonical).digest('hex').slice(0, 12);
 }

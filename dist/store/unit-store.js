@@ -152,7 +152,7 @@ const taken = (claim) => ({ type: 'claim.taken', data: claim });
 /** The error for a write the actor may not make: the warnings to ask about, or none when the unit only has to be claimed. */
 function refusal(ctx, ns, id, actor, now) {
     const warnings = checkStart(id, actor, loadTeamView(ctx, { ns }), now, staleMinutesOf(ctx.config.config));
-    return new ClaimRequiredError(id, warnings, 'claim');
+    return new ClaimRequiredError(id, actor, warnings, 'claim');
 }
 /** Whether the actor may record work on the unit as loaded: holds it, or would resume it. Writes nothing. */
 export function canWrite(ctx, unit) {
@@ -284,7 +284,7 @@ export function claimUnit(ctx, unit, opts = {}) {
             admitExisting?.(view.units.get(id));
         const decision = decideClaim(id, w.actor, view, w.at, staleMinutesOf(ctx.config.config), acknowledge);
         if (decision.kind === 'confirm')
-            throw new ClaimRequiredError(id, decision.warnings, 'acknowledge');
+            throw new ClaimRequiredError(id, w.actor, decision.warnings, 'acknowledge');
         if (decision.kind === 'held')
             return 'held';
         if (!exists) {

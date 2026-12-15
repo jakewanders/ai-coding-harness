@@ -18,12 +18,12 @@ import { own } from '../store/own.js';
 import { applyTransition } from '../store/transition.js';
 import { actorOf, canWrite, claimUnit, listUnitIds, loadUnit, note, record, requireClaim, resolveUnit, toolNamespace, unreadableUnit, } from '../store/units.js';
 import { readSharedDoc } from '../store/workdir.js';
-import { ackToken, checkStart, holderName, idText, safeText } from '../team/check.js';
+import { MAX_LISTED, ackToken, checkStart, holderName, idText, list, safeText, shownWarnings } from '../team/check.js';
 import { isDone, staleMinutesOf } from '../team/claims.js';
 import { decideClaim } from '../team/decide.js';
 import { loadTeamView } from '../team/view.js';
-/** Most unit ids one response lists. */
-const MAX_LISTED = 20;
+import { questionText } from '../text/safe.js';
+const MAX_DEPENDS = 50;
 const SOURCE_KINDS = ['ticket', 'pr', 'url', 'file', 'conversation', 'text'];
 function statusLine(s) {
     return `${s.id} · ${s.stage} · cycle ${s.cycle} · ${s.mode} · ${s.branch ?? 'no branch'}`;
@@ -62,11 +62,11 @@ function notFound(id, ctx) {
         return fail(unreadableUnit(id).message);
     const known = listUnitIds(ctx.vault, toolNamespace(ctx));
     const more = known.length > MAX_LISTED ? ` and ${known.length - MAX_LISTED} more` : '';
-    const listed = known.length ? `; known: ${known.slice(0, MAX_LISTED).join(', ')}${more}` : '';
+    const listed = known.length ? `; known: ${known.slice(0, MAX_LISTED).map(idText).join(', ')}${more}` : '';
     return fail(`unit "${safeText(id, MAX_ID)}" not found in ${toolNamespace(ctx)}${listed}`);
 }
 function invalidIds(actionName, ids) {
-    const shown = ids.slice(0, 5).map((id) => `"${safeText(id)}"`).join(', ');
+    const shown = list(ids.map((id) => `"${safeText(id)}"`));
     return fail(`unit ${actionName}: invalid unit id ${shown}; an id has at most ${MAX_ID} characters and no slash, control character or whitespace at either end`);
 }
 function pinnedText(source, text, ref) {
@@ -178,7 +178,7 @@ export const unitTool = defineTool({
                 const { unit, outcome } = started;
                 const { state } = unit;
                 const existing = outcome !== 'created';
-                const data = { id, repo: ns, tracked: state.tracked, stage: state.stage, mode: state.mode, pinned: state.source.pinned, dir: unit.dir, existing };
+                const data = { id, repo: ns, tracked: state.tracked, stage: state.stage, mode: safeText(state.mode), pinned: state.source.pinned, dir: unit.dir, existing };
                 if (existing) {
                     const summary = `unit ${idText(id)} already exists; ${OUTCOME_WORDS[outcome]}`;
                     return result(`${summary}. Its source and mode are unchanged.`, envelope(true, summary, data, briefNext(id, `existing unit at ${state.stage}`)));
@@ -333,7 +333,8 @@ export const unitTool = defineTool({
                 const from = unit.state.stage;
                 const base = { id: unit.id, from, ...route };
                 if (route.decision === 'blocked') {
-                    return result([`Blocked at ${from}.`, ...route.questions.map((q) => `- ${q}`)].join('\n'), envelope(false, `blocked at ${from}`, base));
+                    const questions = route.questions.map(questionText);
+                    return result([`Blocked at ${from}.`, ...questions.map((q) => `- ${q}`)].join('\n'), envelope(false, `blocked at ${from}`, { ...base, questions }));
                 }
                 if (route.decision === 'done')
                     return result(`${unit.id} is done.`, envelope(true, 'done', base, [{ tool: 'digest', action: 'wrapup', why: 'render the wrap-up for the user' }]));
@@ -372,7 +373,8 @@ export const unitTool = defineTool({
                 ];
                 // The owner may answer from a session without the claim, and capturing docs would need it.
                 const { state } = record(ctx, unit, drafts, { captureDocs: false });
-                const { answers } = state;
+                // Earlier holders' answers are in there too.
+                const answers = Object.fromEntries(Object.entries(state.answers).slice(-MAX_LISTED).map(([q, a]) => [safeText(q, 200), safeText(a, 200)]));
                 const open = openQuestions(state).length;
                 const still = open ? ` ${open} question(s) still open: an answer's key is the question's exact text.` : '';
                 return result(`Stored ${Object.keys(input.answers).length} answer(s).${still}`, envelope(true, 'answers stored', { id: unit.id, answers }, [{ tool: 'unit', action: 'route', why: 'route again with the answers in state' }]));
@@ -405,7 +407,7 @@ export const unitTool = defineTool({
                     return notFound(input.id, ctx);
                 const { unit, outcome } = claimUnit(ctx, found, { acknowledge: input.acknowledge });
                 const summary = `unit ${idText(unit.id)} ${OUTCOME_WORDS[outcome]}`;
-                const acknowledged = (unit.state.claim?.acknowledged ?? []).map((code) => safeText(code));
+                const acknowledged = (unit.state.claim?.acknowledged ?? []).slice(0, MAX_LISTED).map((code) => safeText(code));
                 return result(`${summary}.`, envelope(true, summary, { id: unit.id, outcome, acknowledged, stage: unit.state.stage }, briefNext(unit.id, summary)));
             },
         }),
@@ -425,7 +427,7 @@ export const unitTool = defineTool({
         }),
         depend: action({
             describe: 'Set the units this one waits on (replaces the list; empty clears it) and return the current warnings for information.',
-            schema: z.object({ id: z.string().describe('Unit id.'), on: z.array(z.string()).describe('Ids of the units this one waits on.') }),
+            schema: z.object({ id: z.string().describe('Unit id.'), on: z.array(z.string()).max(MAX_DEPENDS).describe(`Ids of the units this one waits on, at most ${MAX_DEPENDS}.`) }),
             handler: async (input, ctx) => {
                 const unit = loadUnit(ctx, input.id);
                 if (!unit)
@@ -437,13 +439,13 @@ export const unitTool = defineTool({
                 if (on.includes(unit.id))
                     return fail(`unit depend: ${idText(unit.id)} cannot wait on itself`);
                 requireClaim(ctx, unit);
-                const listed = on.map((id) => safeText(id)).join(', ') || 'nothing';
-                const { state } = record(ctx, unit, [{ type: 'depends.set', data: { on } }, note(`waits on: ${listed}`)]);
+                const { state } = record(ctx, unit, [{ type: 'depends.set', data: { on } }, note(`waits on: ${on.map(idText).join(', ') || 'nothing'}`)]);
+                const listed = list(on.map(idText)) || 'nothing';
                 const warnings = checkStart(unit.id, actorOf(ctx), loadTeamView(ctx, { ns: unit.ns }), ctx.now(), staleMinutesOf(ctx.config.config));
                 const lines = [`${idText(unit.id)} waits on ${listed}.`];
                 if (warnings.length)
                     lines.push('', 'For information:', ...warnings.map((w) => `- ${w.message}`));
-                return result(lines.join('\n'), envelope(true, `waits on ${on.length} unit(s)`, { id: unit.id, depends: state.depends, warnings }));
+                return result(lines.join('\n'), envelope(true, `waits on ${on.length} unit(s)`, { id: unit.id, depends: (state.depends ?? []).slice(0, MAX_LISTED).map(idText), warnings: shownWarnings(warnings) }));
             },
         }),
         check: action({
@@ -459,12 +461,12 @@ export const unitTool = defineTool({
                 const warnings = checkStart(...args);
                 // Only someone who would be asked gets a token: a holder or a resuming session never is.
                 const asks = decideClaim(...args).kind === 'confirm';
-                const acknowledge = asks ? ackToken(input.id, warnings) : null;
+                const acknowledge = asks ? ackToken(input.id, actorOf(ctx), warnings) : null;
                 const exists = view.units.has(input.id);
                 const lines = asks
                     ? [...askUserLines(warnings), '', `Only if the user says to go ahead, pass acknowledge "${acknowledge}" to unit ${exists ? 'claim' : 'start'}.`]
                     : warnings.length ? ['For information:', ...warnings.map((w) => `- ${w.message}`)] : [`No warnings for ${idText(input.id)}.`];
-                return result(lines.join('\n'), envelope(true, `${warnings.length} warning(s)`, { id: input.id, exists, warnings, acknowledge }));
+                return result(lines.join('\n'), envelope(true, `${warnings.length} warning(s)`, { id: input.id, exists, warnings: shownWarnings(warnings), acknowledge }));
             },
         }),
     },

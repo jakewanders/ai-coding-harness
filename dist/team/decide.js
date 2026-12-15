@@ -22,7 +22,7 @@ export function decideClaim(unitId, actor, view, now, staleMinutes, acknowledge)
             return write;
     }
     const warnings = checkStart(unitId, actor, view, now, staleMinutes);
-    if (warnings.length && acknowledge !== ackToken(unitId, warnings))
+    if (warnings.length && acknowledge !== ackToken(unitId, actor, warnings))
         return { kind: 'confirm', warnings };
     return { kind: 'take', claim: { takeover_of: state?.claim?.id ?? null, acknowledged: warnings.map((w) => w.code) } };
 }
@@ -37,11 +37,15 @@ export function needsClaim(drafts, work) {
 /** The call needs a claim the actor does not hold. Empty `warnings`: the unit is free and only has to be claimed. */
 export class ClaimRequiredError extends Error {
     id;
+    actor;
     warnings;
     confirmBy;
-    constructor(id, warnings, confirmBy) {
+    constructor(id, 
+    /** Who was refused: the token is theirs alone. */
+    actor, warnings, confirmBy) {
         super(`unit "${idText(id)}" needs a claim by this agent`);
         this.id = id;
+        this.actor = actor;
         this.warnings = warnings;
         this.confirmBy = confirmBy;
         this.name = 'ClaimRequiredError';
