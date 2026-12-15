@@ -133,7 +133,7 @@ Engine housekeeping: version, health, kits, doctor, configuration, inference and
 - `version` — Report the engine version.
 - `health` — Report whether the vault is initialized and which Node runs the server.
 - `kits` — List the kits loaded for this checkout with their docs, rules and gate overrides.
-- `doctor` — Read-only report: inferred profile with evidence, config layers and errors, roles, kits, environments, vault and build health, plus a proposed .harness.yaml.
+- `doctor` — Read-only report: inferred profile with evidence, config layers and errors, roles, kits, environments, team (store, remote, identity, pending sync, last fetch, write lock, sync refusal) and build health, plus a proposed .harness.yaml keyed by the namespace the tools use.
 - `config` — merged: effective config with provenance; propose: the doctor proposal; write: save approved YAML as .harness.yaml (refuses to overwrite without overwrite: true).
 - `infer` — Zero-config inference of the repo profile, each guess with its evidence.
 - `roles` — Map the session's visible tool names onto roles by name heuristics; returns the mapping, the unmapped tools and a roles YAML fragment.

@@ -5,10 +5,15 @@ import { describe, expect, it } from 'vitest';
 import { HarnessConfigSchema } from '../../src/config/schema.js';
 import { VERSION } from '../../src/index.js';
 import { dispatch } from '../../src/registry/tools.js';
-import { ensureStore } from '../../src/store/log.js';
+import { ensureStore, withWriteLock } from '../../src/store/log.js';
+import { toolNamespace } from '../../src/store/namespace.js';
+import { runDoctor, type DoctorReport } from '../../src/system/doctor.js';
+import { fetchStampFile } from '../../src/team/sync.js';
 import { systemTool } from '../../src/tools/system.js';
+import type { ToolContext } from '../../src/registry/tools.js';
 import { makeCtx } from '../helpers/ctx.js';
 import { makeRepo } from '../helpers/git.js';
+import { makeTeam, teamGit } from '../helpers/team.js';
 
 function nodeRepo(extra: Record<string, string> = {}) {
   return makeRepo({
@@ -30,7 +35,7 @@ describe('system doctor', () => {
       roles: Record<string, unknown>;
       kits: unknown[];
       environments: unknown[];
-      vault: { path: string; exists: boolean; git: boolean; remote: string | null; configured_remote: string | null };
+      team: DoctorReport['team'];
       build: { dist: boolean; version: string | null; matches: boolean };
       proposed_repo_config: string;
       errors: unknown[];
@@ -40,8 +45,8 @@ describe('system doctor', () => {
     expect(data.layers.map((l) => l.name)).toEqual(['defaults', 'user', 'repo']);
     expect(data.roles.tracker).toBe('unwired');
     expect(data.kits).toEqual([]);
-    expect(data.vault).toMatchObject({ git: false, remote: null, configured_remote: null });
-    expect(data.vault.path.length).toBeGreaterThan(0);
+    expect(data.team).toMatchObject({ store: false, remote: null, notJoined: false, pending: 0, lastFetch: null, lockHeld: false, syncRefusal: null });
+    expect(data.team.path.length).toBeGreaterThan(0);
     expect(data.build).toMatchObject({ dist: true, matches: true });
     expect(data.build.version).toBe(VERSION);
     const proposed = parseYaml(data.proposed_repo_config) as Record<string, unknown>;
@@ -51,11 +56,11 @@ describe('system doctor', () => {
     expect(repos[data.profile.namespace]).toMatchObject({ base_branch: 'main', commands: { test: 'npm test', lint: 'npm run lint', typecheck: 'npm run typecheck' }, constraints: { package_manager: 'npm' } });
     expect(r.text).toContain('npm test');
     expect(r.text).toContain('scripts.test');
-    expect(r.text).toMatch(/vault/i);
+    expect(r.text).toContain('## Team');
     expect(r.text).toMatch(/dist/);
     ensureStore(ctx.vault);
-    const again = (await dispatch(systemTool, { action: 'doctor' }, ctx)).envelope.data as { vault: { exists: boolean; git: boolean } };
-    expect(again.vault).toMatchObject({ exists: true, git: true });
+    const again = (await dispatch(systemTool, { action: 'doctor' }, ctx)).envelope.data as { team: DoctorReport['team'] };
+    expect(again.team).toMatchObject({ store: true, remote: null, notJoined: false });
   });
 
   it('surfaces config errors and never writes anything', async () => {
@@ -65,6 +70,82 @@ describe('system doctor', () => {
     expect((r.envelope.data as { errors: Array<{ path: string }> }).errors[0]!.path).toBe('repos.x.bogus');
     expect(r.text).toContain('repos.x.bogus');
     expect(fs.readdirSync(repo).sort()).toEqual(before);
+  });
+});
+
+/** A ctx on a checkout with no origin, in team mode (team.remote set) on the store `vault`. */
+function teamCtx(vault: string, remote: string, cwd = nodeRepo()): ToolContext {
+  const base = makeCtx({ cwd, vault });
+  return { ...base, config: { ...base.config, config: { ...base.config.config, team: { ...base.config.config.team, remote } } } };
+}
+
+describe('system doctor: team', () => {
+  it('doctor reports team remote, identity, pending and lock', async () => {
+    const { machines } = makeTeam(1);
+    const root = machines[0]!;
+    teamGit(root, '-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', 'local only');
+    teamGit(root, 'remote', 'set-url', 'origin', 'https://ada:s3cretTok3n@example.test/acme/harness-team.git');
+    fs.writeFileSync(fetchStampFile(root), String(Date.parse('2026-12-15T10:00:00.000Z')));
+    const ctx = teamCtx(root, 'https://ada:s3cretTok3n@example.test/acme/harness-team.git');
+
+    const report = runDoctor(ctx);
+    expect(report.team).toMatchObject({
+      store: true,
+      remote: 'https://***@example.test/acme/harness-team.git',
+      notJoined: false,
+      identity: { email: 'harness@example.test', name: 'Harness Test' },
+      pending: 1,
+      lastFetch: '2026-12-15T10:00:00.000Z',
+      lockHeld: false,
+      syncRefusal: null,
+    });
+    expect(withWriteLock(root, () => runDoctor(ctx)).team.lockHeld).toBe(true);
+
+    const r = await dispatch(systemTool, { action: 'doctor' }, ctx);
+    expect(r.text).toContain('## Team');
+    expect(r.text).toContain('remote: https://***@example.test/acme/harness-team.git');
+    expect(r.text).toContain('Harness Test <harness@example.test>');
+    expect(r.text).toMatch(/1 change not synced yet/);
+    expect(r.text).toContain('2026-12-15T10:00:00.000Z');
+    expect(JSON.stringify(r.envelope)).not.toContain('s3cretTok3n');
+    expect(r.text).not.toContain('s3cretTok3n');
+  });
+
+  it('names a missing identity with its fix', async () => {
+    const vault = path.join(makeCtx().vault, 'none');
+    const ctx = { ...makeCtx({ vault, env: { ...process.env, HARNESS_IDENTITY: '', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' } }), actor: undefined };
+    expect(runDoctor(ctx).team.identity).toEqual({ email: null, name: null });
+    const r = await dispatch(systemTool, { action: 'doctor' }, ctx);
+    expect(r.text).toContain('git config --global user.email you@example.com');
+    expect(r.text).toContain('store: ');
+    expect(r.text).toContain('(none yet)');
+  });
+
+  it('reports a sync refusal', async () => {
+    const { remote, machines } = makeTeam(1);
+    const root = machines[0]!;
+    const tree = teamGit(root, 'mktree');
+    const orphan = teamGit(root, '-c', 'user.name=x', '-c', 'user.email=x@example.test', 'commit-tree', tree, '-m', 'rewritten');
+    teamGit(root, 'update-ref', 'refs/harness/incoming/main', orphan);
+    const ctx = teamCtx(root, remote);
+    expect(runDoctor(ctx).team.syncRefusal).toMatch(/history was rewritten upstream/);
+    const r = await dispatch(systemTool, { action: 'doctor' }, ctx);
+    expect(r.text).toMatch(/sync is stuck: refused: the team repo's history was rewritten upstream/);
+  });
+
+  it('says a configured team remote with no origin here is not joined, and proposes the key the tools use', async () => {
+    const vault = path.join(makeCtx().vault, 'solo-store');
+    ensureStore(vault);
+    const ctx = teamCtx(vault, 'git@example.test:acme/harness-team.git');
+    const report = runDoctor(ctx);
+    expect(report.team).toMatchObject({ store: true, remote: null, notJoined: true, pending: 0 });
+    const ns = toolNamespace(ctx);
+    expect(ns).toMatch(/^local\/[0-9a-f]{8}\//);
+    expect(report.profile.namespace).toBe(ns);
+    expect(Object.keys((parseYaml(report.proposed_repo_config) as { repos: Record<string, unknown> }).repos)).toEqual([ns]);
+    const r = await dispatch(systemTool, { action: 'doctor' }, ctx);
+    expect(r.text).toMatch(/not joined/);
+    expect(r.text).toContain('harness team join git@example.test:acme/harness-team.git');
   });
 });
 

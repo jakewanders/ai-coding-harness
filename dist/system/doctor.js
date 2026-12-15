@@ -7,9 +7,81 @@ import { inferProfile } from '../config/infer.js';
 import { findGitRoot, loadFileLayer, userConfigPath } from '../config/load.js';
 import { remoteUrl } from '../git/exec.js';
 import { VERSION } from '../index.js';
+import { lockHeld } from '../store/lock.js';
+import { writeLockFile } from '../store/log.js';
+import { toolNamespace } from '../store/namespace.js';
 import { homeRelative } from '../store/paths.js';
 import { displayRemote } from '../store/remote.js';
+import { resolveActor } from '../team/identity.js';
+import { lastFetchAt, pendingCount, scrubDetail, syncRefusal } from '../team/sync.js';
+import { hasOrigin } from '../team/wiring.js';
+import { safeText } from '../text/safe.js';
 const shownRemote = (url) => (url === null ? null : displayRemote(url));
+/** The identity fix, as the tools word it. */
+const IDENTITY_FIX = 'set it with `git config --global user.email you@example.com` (or set HARNESS_IDENTITY)';
+/**
+ * `harness team join <url>` with the url as `team status` shows it (userinfo of a scheme url dropped, an scp user
+ * kept), or null when the url has a query or fragment or still looks credential-shaped: then it is not printed.
+ */
+function joinCommandFor(url) {
+    const shown = scrubDetail(url);
+    if (/[?#]/.test(shown) || displayRemote(url).startsWith('('))
+        return null;
+    return `harness team join ${shown}`;
+}
+function teamHealth(ctx) {
+    const root = ctx.vault;
+    const store = fs.existsSync(path.join(root, '.git'));
+    const joined = store && hasOrigin(root);
+    const configured = ctx.config.config.team?.remote ?? null;
+    let actor = ctx.actor ?? null;
+    if (!actor) {
+        try {
+            actor = resolveActor(ctx.cwd, ctx.env);
+        }
+        catch {
+            actor = null;
+        }
+    }
+    const notJoined = Boolean(configured) && !joined;
+    const stamp = store ? lastFetchAt(root) : null;
+    const refusal = joined ? syncRefusal(root) : null;
+    return {
+        path: homeRelative(root),
+        store,
+        remote: joined ? shownRemote(remoteUrl(root)) : null,
+        notJoined,
+        configuredRemote: shownRemote(configured),
+        joinCommand: notJoined && configured ? joinCommandFor(configured) : null,
+        identity: { email: actor ? safeText(actor.email, 200) : null, name: actor ? safeText(actor.name, 200) : null },
+        pending: joined ? pendingCount(root) : 0,
+        lastFetch: stamp === null ? null : new Date(stamp).toISOString(),
+        lockHeld: store && lockHeld(writeLockFile(root)),
+        syncRefusal: refusal === null ? null : safeText(refusal, 500),
+    };
+}
+function renderTeam(t) {
+    const lines = ['## Team', ''];
+    lines.push(`- store: ${t.path}${t.store ? '' : ' (none yet)'}`);
+    if (t.remote)
+        lines.push(`- remote: ${t.remote}`);
+    else if (t.notJoined) {
+        const fix = t.joinCommand ? `Run \`${t.joinCommand}\` to join it.` : 'Run `harness team join` with the team.remote from your config to join it.';
+        lines.push(`- remote: not joined. team.remote is ${t.configuredRemote}, but this machine has not joined the team store yet, so nothing syncs. ${fix}`);
+    }
+    else
+        lines.push('- remote: none (solo, nothing leaves this machine)');
+    lines.push(`- identity: ${t.identity.email ? `${t.identity.name} <${t.identity.email}>` : `no email found; ${IDENTITY_FIX}`}`);
+    if (t.remote) {
+        lines.push(`- sync: ${t.pending === 0 ? 'nothing waiting to push' : `${t.pending} change${t.pending === 1 ? '' : 's'} not synced yet`}`);
+        lines.push(`- last fetch tried: ${t.lastFetch ?? 'never'}`);
+        if (t.syncRefusal)
+            lines.push(`- sync is stuck: ${t.syncRefusal}`);
+    }
+    if (t.store)
+        lines.push(`- write lock: ${t.lockHeld ? 'held by a running process' : 'free'}`);
+    return lines;
+}
 /** YAML for a `.harness.yaml` built from the inferred profile. */
 export function proposeRepoConfig(profile) {
     const get = (field) => profile.guesses.find((g) => g.field === field)?.value;
@@ -30,6 +102,19 @@ export function proposeRepoConfig(profile) {
     const header = ['# Proposed by `system doctor` from repository inference.', ...profile.guesses.map((g) => `# ${g.field}: ${g.value}  (${g.evidence})`)].join('\n');
     return `${header}\n${stringifyYaml(doc, { lineWidth: 0 })}`;
 }
+/**
+ * The namespace the tools use for this checkout, so the proposed `repos:` key matches it: in team mode a checkout
+ * without a usable origin is `local/<hash>/<dir>`, not the inferred `local/<dir>` (R58). The inferred one when no
+ * identity resolves (the tools refuse to write then anyway).
+ */
+function proposedNamespace(ctx, inferred) {
+    try {
+        return toolNamespace(ctx);
+    }
+    catch {
+        return inferred;
+    }
+}
 function buildHealth(root) {
     const file = path.join(root, 'dist', 'index.js');
     if (!fs.existsSync(file))
@@ -39,8 +124,8 @@ function buildHealth(root) {
 }
 /** Read-only health and configuration report for the current checkout. */
 export function runDoctor(ctx) {
-    const profile = inferProfile(ctx.cwd);
-    const vaultGit = fs.existsSync(path.join(ctx.vault, '.git'));
+    const inferred = inferProfile(ctx.cwd);
+    const profile = { ...inferred, namespace: proposedNamespace(ctx, inferred.namespace) };
     return {
         profile,
         layers: ctx.config.layers,
@@ -49,7 +134,7 @@ export function runDoctor(ctx) {
         roles: roleWiring(ctx.config.config),
         kits: ctx.config.kits.map((k) => ({ name: k.name, dir: k.dir, docs: k.docs.length, rules: k.rules.length })),
         environments: ctx.config.config.environments ?? [],
-        vault: { path: homeRelative(ctx.vault), exists: fs.existsSync(ctx.vault), git: vaultGit, remote: vaultGit ? shownRemote(remoteUrl(ctx.vault)) : null, configured_remote: shownRemote(ctx.config.config.team?.remote ?? null) },
+        team: teamHealth(ctx),
         build: buildHealth(ctx.root),
         proposed_repo_config: proposeRepoConfig(profile),
     };
@@ -65,7 +150,7 @@ export function renderDoctor(r) {
     lines.push('', '## Roles', '', ...Object.entries(r.roles).map(([role, w]) => `- ${role}: ${w === 'unwired' ? 'unwired' : w.join(', ')}`));
     lines.push('', '## Kits', '', ...(r.kits.length ? r.kits.map((k) => `- ${k.name}: ${k.docs} doc(s), ${k.rules} rule(s)`) : ['- none']));
     lines.push('', '## Environments', '', ...(r.environments.length ? r.environments.map((e) => `- ${e.name} (${e.role ?? 'no role'}): ${e.url ?? 'no url'}`) : ['- none']));
-    lines.push('', '## Team store', '', `- path: ${r.vault.path}`, `- exists: ${r.vault.exists}, git: ${r.vault.git}, remote: ${r.vault.remote ?? 'none'}`, `- team.remote (config): ${r.vault.configured_remote ?? 'none (solo)'}`);
+    lines.push('', ...renderTeam(r.team));
     lines.push('', '## Build', '', `- dist present: ${r.build.dist}; dist version ${r.build.version ?? 'unknown'} ${r.build.matches ? 'matches' : 'does NOT match'} package ${VERSION}`);
     lines.push('', '## Proposed .harness.yaml', '', '```yaml', r.proposed_repo_config.trimEnd(), '```');
     return lines.join('\n');

@@ -48,7 +48,7 @@ export const systemTool = defineTool({
             },
         }),
         doctor: action({
-            describe: 'Read-only report: inferred profile with evidence, config layers and errors, roles, kits, environments, vault and build health, plus a proposed .harness.yaml.',
+            describe: 'Read-only report: inferred profile with evidence, config layers and errors, roles, kits, environments, team (store, remote, identity, pending sync, last fetch, write lock, sync refusal) and build health, plus a proposed .harness.yaml keyed by the namespace the tools use.',
             schema: z.object({}),
             handler: async (_input, ctx) => {
                 const report = runDoctor(ctx);
