@@ -59,6 +59,8 @@ export interface Report {
     verdict?: ReviewVerdict;
     artifacts: Record<string, string>;
     at: string;
+    /** A build report that arrived after `vcs commit` moved the unit to review (R61). Kept, never routed on. */
+    late?: boolean;
     /** Set by replay, never by an event: the questions answered after this report was recorded. */
     answered?: string[];
 }

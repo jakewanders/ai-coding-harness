@@ -91,7 +91,8 @@ function pinnedText(source: SourceKind, text: string | undefined, ref: string | 
  * The cycle a late build report belongs to, or null (R61). `vcs commit` moves a unit from build to review, so the
  * build stage's closing report arrives at review. It lands when this review was entered after a commit of this
  * build (made since the previous review ended) and nothing has reported for review yet. It is stored on the cycle
- * the build ran in, so routing at review sees nothing new.
+ * the build ran in and marked `late`, so routing never reads it: not at review, and not at a retry build that runs
+ * on the same cycle.
  */
 function lateBuildCycle(state: UnitState): number | null {
   if (state.stage !== 'review') return null;
@@ -330,7 +331,7 @@ export const unitTool = defineTool({
         const flow = REPORT_FLOWS.includes(input.stage);
         const late = !flow && input.stage === 'build' ? lateBuildCycle(unit.state) : null;
         if (!flow && input.stage !== unit.state.stage && late === null) return fail(`unit report: ${unit.id} is at ${unit.state.stage}, not ${safeText(input.stage)}`);
-        const report: Report = { stage: input.stage, cycle: late ?? unit.state.cycle, outcome: input.outcome, summary: input.summary, questions: input.questions ?? [], artifacts: input.artifacts ?? {}, at: ctx.now().toISOString(), ...(input.verdict ? { verdict: input.verdict } : {}) };
+        const report: Report = { stage: input.stage, cycle: late ?? unit.state.cycle, outcome: input.outcome, summary: input.summary, questions: input.questions ?? [], artifacts: input.artifacts ?? {}, at: ctx.now().toISOString(), ...(input.verdict ? { verdict: input.verdict } : {}), ...(late !== null ? { late: true } : {}) };
         const releases = input.stage === 'wrap_up' && input.outcome === 'done';
         const drafts: EventDraft[] = [
           { type: 'report.recorded', data: { report } },

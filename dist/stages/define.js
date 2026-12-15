@@ -16,7 +16,7 @@ export const info = {
 const DEPENDENCIES = [
     'Record the blocking links with `unit depend`: the tracker\'s (when the tracker role is wired) or links stated in the given text.',
     "Don't guess others, and skip the call when there are none. When a new dependency is unfinished, depend returns",
-    'needs_confirmation and records nothing: ask the user, and repeat the call with its acknowledge token only if they say to go ahead.',
-    "Put any warnings it returns in the define report's summary.",
+    'needs_confirmation and records nothing: per @root/skills/_shared/subagent-etiquette.md, stop and return its warnings to the conductor,',
+    "who asks the user. Put any warnings a recorded depend returns in the define report's summary.",
 ];
 export const render = (ctx) => stageBrief(info, ctx, DEPENDENCIES);

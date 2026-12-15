@@ -62,6 +62,7 @@ export const ReportSchema = z.object({
     verdict: z.enum(REVIEW_VERDICTS).optional(),
     artifacts: z.record(z.string(), z.string()),
     at: iso,
+    late: z.boolean().optional(),
 });
 export const UnitStateSchema = z.object({
     schema: z.literal(STATE_SCHEMA),

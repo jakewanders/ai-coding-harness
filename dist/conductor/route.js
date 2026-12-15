@@ -1,9 +1,9 @@
 import { nextStageFor } from '../registry/stages.js';
 import { MAX_BUILD_FAILURES, MAX_OTHER_FAILURES, MAX_REVIEW_CYCLES } from './limits.js';
-import { unanswered } from './questions.js';
+import { stageReports, unanswered } from './questions.js';
 export { MAX_BUILD_FAILURES, MAX_OTHER_FAILURES, MAX_REVIEW_CYCLES };
 function reportsFor(state, stage) {
-    return (state.reports?.[stage] ?? []).filter((r) => r.cycle === state.cycle);
+    return stageReports(state, stage);
 }
 /**
  * Decide what the conductor does next from the unit's reports for the

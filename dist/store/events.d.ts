@@ -110,6 +110,7 @@ export declare const EVENT_DATA_SCHEMAS: {
             }>>;
             artifacts: z.ZodRecord<z.ZodString, z.ZodString>;
             at: z.ZodString;
+            late: z.ZodOptional<z.ZodBoolean>;
         }, z.core.$strip>;
     }, z.core.$strip>;
     'evidence.recorded': z.ZodObject<{

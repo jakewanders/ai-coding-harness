@@ -2,7 +2,7 @@ import type { ModeDef } from '../modes.js';
 import { nextStageFor } from '../registry/stages.js';
 import type { Report, ReviewVerdict, StageName, UnitState } from '../store/state.js';
 import { MAX_BUILD_FAILURES, MAX_OTHER_FAILURES, MAX_REVIEW_CYCLES } from './limits.js';
-import { unanswered } from './questions.js';
+import { stageReports, unanswered } from './questions.js';
 
 export type Decision = 'proceed' | 'retry' | 'blocked' | 'done';
 
@@ -16,7 +16,7 @@ export interface Route {
 export { MAX_BUILD_FAILURES, MAX_OTHER_FAILURES, MAX_REVIEW_CYCLES };
 
 function reportsFor(state: UnitState, stage: StageName): Report[] {
-  return (state.reports?.[stage] ?? []).filter((r) => r.cycle === state.cycle);
+  return stageReports(state, stage);
 }
 
 /**

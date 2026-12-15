@@ -91,6 +91,7 @@ export declare const ReportSchema: z.ZodObject<{
     }>>;
     artifacts: z.ZodRecord<z.ZodString, z.ZodString>;
     at: z.ZodString;
+    late: z.ZodOptional<z.ZodBoolean>;
 }, z.core.$strip>;
 export declare const UnitStateSchema: z.ZodObject<{
     schema: z.ZodLiteral<2>;
@@ -209,6 +210,7 @@ export declare const UnitStateSchema: z.ZodObject<{
         }>>;
         artifacts: z.ZodRecord<z.ZodString, z.ZodString>;
         at: z.ZodString;
+        late: z.ZodOptional<z.ZodBoolean>;
         answered: z.ZodOptional<z.ZodArray<z.ZodString>>;
     }, z.core.$strip>>>>;
     reviews: z.ZodOptional<z.ZodRecord<z.ZodString, z.ZodEnum<{

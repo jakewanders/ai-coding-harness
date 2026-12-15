@@ -396,15 +396,16 @@ describe('route after an answer (R44)', () => {
 });
 
 describe('define records dependencies (P4, R43)', () => {
-  it('the brief says to, and its call asks the user before recording unfinished work (R62)', async () => {
+  it('the brief says to, and its call stops for the conductor before recording unfinished work (R62)', async () => {
     const ctx = makeWorld().as(ada);
     await startUnit(ctx);
     const text = await brief(ctx, 'CL-1', 'define');
     expect(text).toMatch(/blocking links/i);
     expect(text).toMatch(/don't guess/i);
     expect(text).toMatch(/warnings.*define report's summary/i);
-    expect(text).toMatch(/needs_confirmation[\s\S]*ask the user[\s\S]*only if they say to go ahead/i);
-    expect(skill('define')).toMatch(/needs_confirmation[\s\S]*ask the user[\s\S]*only if they say to go ahead/i);
+    expect(text).toMatch(/needs_confirmation[\s\S]*subagent-etiquette[\s\S]*return its warnings to the conductor/i);
+    expect(text).not.toMatch(/ask the user/i);
+    expect(skill('define')).toMatch(/needs_confirmation[\s\S]*subagent-etiquette[\s\S]*return its warnings to the conductor/i);
     const call = callsIn(text, { '<blocking unit id>': 'CL-0' }).find((c) => c.action === 'depend')!;
     const asked = confirmationOf(await dispatch(unitTool, { action: 'depend', ...call.params }, ctx));
     expect(stateOf(ctx, 'CL-1').depends ?? []).toEqual([]);

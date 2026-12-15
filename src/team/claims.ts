@@ -1,4 +1,5 @@
 import { MAX_BUILD_FAILURES, MAX_OTHER_FAILURES, MAX_REVIEW_CYCLES } from '../conductor/limits.js';
+import { stageReports } from '../conductor/questions.js';
 import { DEFAULTS } from '../config/defaults.js';
 import type { HarnessConfig } from '../config/schema.js';
 import type { UnitState } from '../store/state.js';
@@ -97,7 +98,7 @@ function isFinished(state: UnitState): boolean {
 
 /** Mirrors every blocked branch of routeNext, without needing a run mode (R7, R22). */
 function stuck(state: UnitState): boolean {
-  const current = (state.reports?.[state.stage] ?? []).filter((r) => r.cycle === state.cycle);
+  const current = stageReports(state, state.stage);
   const latest = current.at(-1);
   // With questions it waits on the owner (awaiting_answer), and once they are answered routeNext proceeds (R44).
   if (latest?.outcome === 'blocked') return latest.questions.length === 0;

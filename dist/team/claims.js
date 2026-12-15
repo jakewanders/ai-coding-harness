@@ -1,4 +1,5 @@
 import { MAX_BUILD_FAILURES, MAX_OTHER_FAILURES, MAX_REVIEW_CYCLES } from '../conductor/limits.js';
+import { stageReports } from '../conductor/questions.js';
 import { DEFAULTS } from '../config/defaults.js';
 /** Board column order (§7.4). */
 export const STATUS_ORDER = ['ready', 'in_progress', 'waiting_on_human', 'blocked', 'stale', 'done'];
@@ -86,7 +87,7 @@ function isFinished(state) {
 }
 /** Mirrors every blocked branch of routeNext, without needing a run mode (R7, R22). */
 function stuck(state) {
-    const current = (state.reports?.[state.stage] ?? []).filter((r) => r.cycle === state.cycle);
+    const current = stageReports(state, state.stage);
     const latest = current.at(-1);
     // With questions it waits on the owner (awaiting_answer), and once they are answered routeNext proceeds (R44).
     if (latest?.outcome === 'blocked')

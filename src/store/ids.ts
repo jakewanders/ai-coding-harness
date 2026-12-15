@@ -26,10 +26,11 @@ export function syntheticId(sourceText: string): string {
 }
 
 /**
- * The id `unit start` gives a unit: the explicit id, else the ticket key, `pr-<number>`, or a synthetic id. For a pr
- * the synthetic id comes from the ref whenever there is one (two pulls can share a title), and from the text only
- * without a ref; for any other source from the text, else the ref. Null when there is nothing to derive one from: no id, and for a ticket no ref, for anything
- * else neither text nor ref (blank counts as none). Anything predicting start must use this.
+ * The id `unit start` gives a unit: the explicit id, else the ticket key, `pr-<number>`, or a synthetic id. For a
+ * pr the synthetic id comes from the ref whenever there is one (two pulls can share a title), and from the text
+ * only without a ref; for any other source from the text, else the ref. Null when there is nothing to derive one
+ * from: no id, and for a ticket no ref, for anything else neither text nor ref (blank counts as none). Anything
+ * predicting start must use this.
  */
 export function startUnitId(input: { source: SourceKind; ref?: string; id?: string; text?: string }): string | null {
   const { source, ref, id, text } = input;

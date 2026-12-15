@@ -27,7 +27,7 @@ If the header's `contract` is not `harness-brief/1`, stop and report.
 2. Normalize the requirement into a title and a body in your own words; keep the tracker url.
 3. Extract numbered acceptance criteria, each testable in one sentence. Infer the unit kind (bug when a defect is described).
 4. Cross-check against linked items, the parent and prior PRs; record them as related items. Stop and ask on a contradiction.
-5. Record blocking links with `unit depend`: the tracker's (when the tracker role is wired) or links stated in the given text. Don't guess others. When a new dependency is unfinished, depend returns `needs_confirmation` and records nothing: ask the user, and repeat the call with its `acknowledge` token only if they say to go ahead. Put any warnings it returns in the define report's summary.
+5. Record blocking links with `unit depend`: the tracker's (when the tracker role is wired) or links stated in the given text. Don't guess others. When a new dependency is unfinished, depend returns `needs_confirmation` and records nothing: per @root/skills/_shared/subagent-etiquette.md, stop and return its warnings to the conductor, who asks the user. Put any warnings a recorded depend returns in the define report's summary.
 6. Search prior decisions from the brief's "Prior decisions" section before finalizing.
 
 ## Calls
