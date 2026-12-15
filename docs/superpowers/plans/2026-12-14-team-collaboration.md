@@ -719,14 +719,14 @@ export function buildSnapshot(storeRoot: string, opts: { now: Date; staleMinutes
   - The page polls every 10 s and on `visibilitychange`.
 - Plain ES module with no dependencies. It renders the DOM through `textContent`/`createElement`, never `innerHTML` with snapshot strings, because those strings are teammate-authored.
 
-- [ ] **Step 1: Write failing static tests:**
+- [x] **Step 1: Write failing static tests:**
   - `page references no external origins` (no `http` in `src=`/`href=`/`@import`)
   - `board.js never assigns innerHTML`
   - `css defines the six status colors from the spec`
-- [ ] **Step 2:** Run. Expected: FAIL.
-- [ ] **Step 3:** Build the page.
-- [ ] **Step 4:** Run the tests. Expected: PASS. Then open the board with `harness demo --keep` (Task 22). If Task 22 isn't done yet, use a snapshot fixture served through `startBoard`. Check all three views, the card panel, keyboard focus, dark mode and a 375 px width with the Playwright MCP tools, taking screenshots and fixing what looks off.
-- [ ] **Step 5:** Commit: `feat(board): projects, project board and people views`.
+- [x] **Step 2:** Run. Expected: FAIL.
+- [x] **Step 3:** Build the page.
+- [x] **Step 4:** Run the tests. Expected: PASS. Then open the board with `harness demo --keep` (Task 22). If Task 22 isn't done yet, use a snapshot fixture served through `startBoard`. Check all three views, the card panel, keyboard focus, dark mode and a 375 px width with the Playwright MCP tools, taking screenshots and fixing what looks off.
+- [x] **Step 5:** Commit: `feat(board): projects, project board and people views`.
 
 ---
 
