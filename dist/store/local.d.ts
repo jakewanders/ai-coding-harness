@@ -4,9 +4,11 @@ export { localRoot };
 export declare const MAX_ID = 100;
 /** Control, format, line and paragraph separator characters, and lone surrogates. */
 export declare const UNSAFE_CHARS: RegExp;
+/** The id rule, for a refusal. */
+export declare const ID_RULE = "an id starts with a letter or digit, has only letters, digits, dots, underscores and hyphens (ASCII), and at most 100 characters";
 /**
- * A unit or ledger id usable as one path segment and in an instruction: non-empty, at most MAX_ID characters, not
- * `.`/`..`, no slash, backslash, unsafe character, or whitespace at either end.
+ * A unit or ledger id (R46): ASCII, so it is the same bytes on every filesystem and valid in a doc path, an
+ * instruction and a pathspec. Namespace segments are not ids; see isSafeNamespace.
  */
 export declare function isSafeId(id: string): boolean;
 /** A repo namespace usable as a relative path: non-empty `/`-separated segments, none `.`/`..`, no backslash or NUL. */

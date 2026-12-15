@@ -1,11 +1,16 @@
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { DEFAULTS } from '../../src/config/defaults.js';
 import { UnknownModeError, resolveMode } from '../../src/modes.js';
 import { dispatch } from '../../src/registry/tools.js';
-import { EVENT_SCHEMA, newEventId } from '../../src/store/events.js';
-import { createUnit, loadUnit, record } from '../../src/store/units.js';
+import { EVENT_SCHEMA, newEventId, newLedgerId } from '../../src/store/events.js';
+import { startUnitId } from '../../src/store/ids.js';
+import { isSafeId, isSafeNamespace } from '../../src/store/local.js';
+import { eventsDir, readEvents, readNamespaceEvents } from '../../src/store/log.js';
+import { createUnit, listUnitIds, loadUnit, record } from '../../src/store/units.js';
+import { loadTeamView } from '../../src/team/view.js';
 import { renderReplies } from '../../src/text/replies.js';
 import { unitTool } from '../../src/tools/unit.js';
 import { confirmationOf } from '../helpers/claims.js';
@@ -42,6 +47,12 @@ describe('unit ids (C1)', () => {
     ['a paragraph separator', 'ABC\u2029-1'],
     ['a lone surrogate', 'ABC\ud800-1'],
     ['more than 100 characters', 'A'.repeat(101)],
+    ['a space inside', 'my unit'],
+    ['a letter outside ASCII', '\u00c4B-1'],
+    ['a decomposed letter', 'CAFE\u0301-1'],
+    ['a hash', 'PR#12'],
+    ['a leading dot', '.AB-1'],
+    ['a leading dash', '-AB-1'],
   ] as const;
 
   it.each(bad)('start, depend, check and the store refuse an id with %s, writing nothing', async (_name, id) => {
@@ -62,6 +73,62 @@ describe('unit ids (C1)', () => {
     const created = { source: { kind: 'text' as const, ref: null, pinned: false }, mode: 'thorough', base_branch: 'main', tracked: true, kind: 'unknown' as const };
     expect(() => createUnit(w.as(bob), w.ns, id, created, null)).toThrow(/invalid unit id/);
     expect(w.head()).toBe(head);
+  });
+
+  it('the start refusal states the rule and suggests an explicit id', async () => {
+    const r = await dispatch(unitTool, { action: 'start', source: 'ticket', ref: 'PR#12' }, makeWorld().as(ada));
+    expect(r.envelope.summary).toContain('letters, digits, dots, underscores and hyphens');
+    expect(r.envelope.summary).toMatch(/explicit id/);
+  });
+
+  it('every id the engine derives is one, and namespace segments keep their own rule', () => {
+    const derived = [
+      startUnitId({ source: 'pr', ref: 'https://x.test/acme/app/pull/12' }),
+      startUnitId({ source: 'pr', ref: '#7' }),
+      startUnitId({ source: 'text', text: 'Gr\u00f6\u00dfe \u2028 #1' }),
+      startUnitId({ source: 'url', ref: 'https://x.test/a b' }),
+      newLedgerId(),
+    ];
+    for (const id of derived) expect(isSafeId(id!), id!).toBe(true);
+    expect(isSafeNamespace('github.com/Acme/caf\u00e9 app~2')).toBe(true);
+  });
+
+  it.each(['CAFE\u0301-1', '\u00c4B-1', 'my unit', 'PR#12'])('a committed unit %j is skipped alike by both read paths', async (id) => {
+    const w = makeWorld();
+    await startUnit(w.as(ada));
+    const { name, content } = createdFile(w, id);
+    const root = w.base.vault;
+    const blob = spawnSync('git', ['hash-object', '-w', '--stdin'], { cwd: root, input: content, encoding: 'utf8' }).stdout.trim();
+    // As the bytes a sync delivers: adding the file would let macOS recompose the name.
+    const entry = `100644 ${blob}\t${w.ns}/units/${id}/events/${name}\0`;
+    expect(spawnSync('git', ['-c', 'core.precomposeunicode=false', 'update-index', '-z', '--index-info'], { cwd: root, input: entry }).status).toBe(0);
+    runGit(['commit', '-q', '-m', 'synced'], root);
+
+    const bob1 = w.as(bob, 1);
+    expect(readNamespaceEvents(root, w.ns).get(id)?.events ?? []).toEqual([]);
+    expect(readEvents(root, eventsDir(root, w.ns, id)).events).toEqual([]);
+    expect(loadUnit(bob1, id)).toBeNull();
+    expect([...loadTeamView(bob1).units.keys()]).toEqual(['CL-1']);
+    expect(listUnitIds(root, w.ns)).toEqual(['CL-1']);
+    const head = w.head();
+    for (const params of [{ action: 'start', source: 'ticket', ref: id }, { action: 'claim', id }]) {
+      expect((await dispatch(unitTool, params, bob1)).envelope.ok, params.action).toBe(false);
+    }
+    expect(w.head()).toBe(head);
+    await startUnit(bob1, 'NEXT-1');
+  });
+
+  it.each(['abc-9', 'Abc-9'])('start refuses %s beside ABC-9 and names the existing id', async (id) => {
+    const w = makeWorld();
+    await startUnit(w.as(ada), 'ABC-9');
+    const head = w.head();
+    for (const actor of [ada, bob]) {
+      const r = await dispatch(unitTool, { action: 'start', source: 'ticket', ref: id }, w.as(actor, 1));
+      expect(r.envelope.ok).toBe(false);
+      expect(r.envelope.summary).toMatch(/only by (letter )?case.*ABC-9/);
+    }
+    expect(w.head()).toBe(head);
+    expect(runGit(['status', '--porcelain'], w.base.vault)).toBe('');
   });
 
   it('accepts an id of 100 characters', async () => {

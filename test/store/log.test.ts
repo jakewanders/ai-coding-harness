@@ -28,6 +28,14 @@ function ev(a: Actor, at: Date, unit = 'U-1', id?: string): HarnessEvent {
 const gitOut = (root: string, ...args: string[]): string =>
   spawnSync('git', args, { cwd: root, encoding: 'utf8' }).stdout.trim();
 
+function caseInsensitive(): boolean {
+  const dir = makeTmpDir('log-case');
+  fs.writeFileSync(path.join(dir, 'probe'), '');
+  const same = fs.existsSync(path.join(dir, 'PROBE'));
+  fs.rmSync(dir, { recursive: true });
+  return same;
+}
+
 describe('ensureStore', () => {
   it('is idempotent and commits harness-team.yaml once', () => {
     const root = path.join(makeTmpDir('log-t'), 'nested', 'store');
@@ -71,6 +79,38 @@ describe('appendEvents', () => {
     const e = ev(actor('a@x.io'), new Date());
     expect(() => appendEvents(root, [e])).toThrow(/nope-from-hook/);
     expect(fs.existsSync(path.join(eventsDir(root, NS, 'U-1'), `${e.id}.json`))).toBe(false);
+    expect(gitOut(root, 'status', '--porcelain')).toBe('');
+  });
+
+  it.skipIf(!caseInsensitive())('a failed commit under a case-variant namespace leaves the store clean (R47)', () => {
+    const root = makeTmpDir('log-t');
+    ensureStore(root);
+    const at = (repo: string, unit: string): HarnessEvent => ({ ...ev(actor('a@x.io'), new Date(), unit), repo });
+    appendEvents(root, [at('github.com/acme/web', 'U-1')]);
+    fs.writeFileSync(path.join(root, 'theirs.txt'), 'staged by someone else');
+    gitOut(root, 'add', 'theirs.txt');
+    const other = gitOut(root, 'status', '--porcelain');
+    for (const unit of ['U-1', 'U-2']) {
+      const ns = 'github.com/Acme/Web';
+      try {
+        appendEvents(root, [at(ns, unit)], [{ rel: `${ns}/units/${unit}/docs/plan.md`, content: 'x' }]);
+      } catch {
+        // the write may fail; what it leaves behind is the point
+      }
+      expect(gitOut(root, 'status', '--porcelain', '--untracked-files=all')).toBe(other);
+    }
+    gitOut(root, 'reset', '-q', '--', 'theirs.txt');
+    fs.rmSync(path.join(root, 'theirs.txt'));
+    expect(gitOut(root, 'status', '--porcelain')).toBe('');
+  });
+
+  it('a failed first commit leaves nothing staged', () => {
+    const root = makeTmpDir('log-t');
+    gitOut(root, 'init', '-q');
+    const hook = path.join(root, '.git', 'hooks', 'pre-commit');
+    fs.mkdirSync(path.dirname(hook), { recursive: true });
+    fs.writeFileSync(hook, '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+    expect(() => ensureStore(root)).toThrow(/could not commit/);
     expect(gitOut(root, 'status', '--porcelain')).toBe('');
   });
 
@@ -378,7 +418,10 @@ describe('committed paths are data (C1)', () => {
     const entry = Buffer.concat([Buffer.from(`100644 ${blob}\t${NS}/units/U-`), Buffer.from([0xff]), Buffer.from(`/events/${theirs.id}.json\0`)]);
     expect(spawnSync('git', ['update-index', '-z', '--index-info'], { cwd: root, input: entry }).status).toBe(0);
     gitOut(root, '-c', 'user.name=T', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'bytes');
-    expect(readNamespaceEvents(root, NS).get(named)).toEqual({ events: [mine], skipped: [] });
+    // The name is no id (R46), so its event is skipped; only its own file is, never the one with the bad byte.
+    const got = readNamespaceEvents(root, NS).get(named)!;
+    expect(got.events).toEqual([]);
+    expect(got.skipped.map((s) => s.file)).toEqual([`${NS}/units/${named}/events/${mine.id}.json`]);
     expectEqualReads(root, [named]);
   });
 });

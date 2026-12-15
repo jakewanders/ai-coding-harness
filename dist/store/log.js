@@ -33,6 +33,7 @@ export function ensureStore(root) {
             ? git([...authorArgs(BOT), 'commit', '-q', '-m', 'chore: init team store', '--', TEAM_FILE], root, GIT_ENV)
             : add;
         if (!c.ok) {
+            git(['reset', '-q', '--', TEAM_FILE], root, GIT_ENV);
             fs.rmSync(file, { force: true });
             throw new Error(`could not commit ${TEAM_FILE}: ${c.stderr}`);
         }
@@ -79,7 +80,9 @@ function commitBatch(root, events, docs = [], message) {
     const msg = message ?? `events: ${[...new Set(events.map((e) => e.type))].join(', ')} (${events.length})`;
     const written = [];
     const cleanup = () => {
-        git(['reset', '-q', '--', ...rels], root, GIT_ENV);
+        // With core.ignorecase git records a path in the case it already knows, so match ours without case (R47). Every
+        // path ends in a fresh event id, so this reaches no one else's.
+        git(['reset', '-q', '--', ...rels.map((rel) => `:(icase,literal)${rel}`)], root, GIT_ENV);
         for (const rel of written)
             fs.rmSync(path.join(root, rel), { force: true });
     };
@@ -87,8 +90,8 @@ function commitBatch(root, events, docs = [], message) {
         rels.forEach((rel, i) => {
             const abs = path.join(root, rel);
             fs.mkdirSync(path.dirname(abs), { recursive: true });
-            fs.writeFileSync(abs, contents[i]);
             written.push(rel);
+            fs.writeFileSync(abs, contents[i]);
         });
         const add = git(['add', '--', ...rels], root, GIT_ENV);
         if (!add.ok)

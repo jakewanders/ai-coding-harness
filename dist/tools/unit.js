@@ -13,7 +13,7 @@ import { CORE_ORDER, isCoreStage, nextStageFor, stageEntry } from '../registry/s
 import { action, askUserLines, defineTool, fail, result } from '../registry/tools.js';
 import { selectDocs } from '../kits/select.js';
 import { startUnitId } from '../store/ids.js';
-import { MAX_ID, isSafeId } from '../store/local.js';
+import { ID_RULE, MAX_ID, isSafeId } from '../store/local.js';
 import { own } from '../store/own.js';
 import { applyTransition } from '../store/transition.js';
 import { actorOf, canWrite, claimUnit, listUnitIds, loadUnit, note, record, requireClaim, resolveUnit, toolNamespace, unreadableUnit, } from '../store/units.js';
@@ -67,7 +67,8 @@ function notFound(id, ctx) {
 }
 function invalidIds(actionName, ids) {
     const shown = list(ids.map((id) => `"${safeText(id)}"`));
-    return fail(`unit ${actionName}: invalid unit id ${shown}; an id has at most ${MAX_ID} characters and no slash, control character or whitespace at either end`);
+    const explicit = actionName === 'start' ? '. Start again with an explicit id, such as "ABC-123"' : '';
+    return fail(`unit ${actionName}: invalid unit id ${shown}; ${ID_RULE}${explicit}`);
 }
 function pinnedText(source, text, ref) {
     if (source === 'file' && ref && !text?.trim())

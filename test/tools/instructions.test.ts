@@ -9,7 +9,7 @@ import { ada, bob, carol, makeWorld, ok, startUnit } from '../helpers/world.js';
 
 describe('an instruction carries the whole id (I4)', () => {
   const long = `LONG-${'x'.repeat(95)}`;
-  const spaced = 'TWO  SPACES';
+  const punctuated = 'Two..dots__and--dashes';
 
   async function told(id: string, tool: ToolDef, params: Record<string, unknown>, claimed: boolean): Promise<{ r: ToolResult; w: ReturnType<typeof makeWorld> }> {
     const w = makeWorld();
@@ -18,14 +18,14 @@ describe('an instruction carries the whole id (I4)', () => {
     return { r: await dispatch(tool, { id, ...params }, w.as(bob, 1)), w };
   }
 
-  it.each([long, spaced])('needs_confirmation names %s in full, and the claim it gives works', async (id) => {
+  it.each([long, punctuated])('needs_confirmation names %s in full, and the claim it gives works', async (id) => {
     const { r, w } = await told(id, unitTool, { action: 'report', stage: 'define', outcome: 'done', summary: 's' }, true);
     expect(r.text.split('```json')[0]).toContain(`with id ${id} and acknowledge`);
     expect(r.envelope.next[0]!.why).toContain(`claim ${id} with`);
     await ok(unitTool, { action: 'claim', id, acknowledge: confirmationOf(r).acknowledge }, w.as(bob, 1));
   });
 
-  it.each([long, spaced])('claim_required names %s in full', async (id) => {
+  it.each([long, punctuated])('claim_required names %s in full', async (id) => {
     const { r } = await told(id, execTool, { action: 'run', command: 'true' }, false);
     expect(r.text.split('```json')[0]).toContain(`with id ${id}, then`);
     expect(r.envelope.next[0]!.why).toContain(`claim ${id},`);

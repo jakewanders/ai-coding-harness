@@ -5,6 +5,7 @@ import { resolveMode } from '../../src/modes.js';
 import { routeNext } from '../../src/conductor/route.js';
 import { findTool } from '../../src/registry/index.js';
 import { dispatch, type ToolContext } from '../../src/registry/tools.js';
+import { isSafeId } from '../../src/store/local.js';
 import { loadUnit } from '../../src/store/units.js';
 import { deriveStatus } from '../../src/team/claims.js';
 import { checkStart } from '../../src/team/check.js';
@@ -137,6 +138,15 @@ describe('aftercare (I2, I3)', () => {
     expect(stateOf(ctx, 'CL-1')).toMatchObject({ stage: 'wrap_up', claim: null, reports: { aftercare: [{ outcome: 'done' }] } });
     expect(stateOf(ctx, 'CL-1-fix-1').claim?.agent).toBe(ada.agent);
     expect(deriveStatus(stateOf(ctx, 'CL-1'), new Map(), ctx.now(), 120)).toBe('done');
+  });
+
+  it('the follow-up id it suggests for a unit with the longest id is one start accepts (R46)', async () => {
+    const ctx = makeWorld().as(ada);
+    const id = 'L'.repeat(100);
+    await startUnit(ctx, id);
+    await ok(pullreqTool, { action: 'record', id, url: PR, base: 'main', head: 'long' }, ctx);
+    const fix = callsIn(await brief(ctx, id, 'aftercare'), { '<n>': '12' }).at(-1)!;
+    expect(isSafeId(String(fix.params.id))).toBe(true);
   });
 });
 

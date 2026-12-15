@@ -7,7 +7,7 @@ import { ClaimRequiredError, NotOwnerError, decideClaim, decideWrite, needsClaim
 import { resolveActor } from '../team/identity.js';
 import { loadTeamView } from '../team/view.js';
 import { EventSchema, newEventId } from './events.js';
-import { MAX_ID, isSafeId, isSafeNamespace, readLocal, workdirFor, workdirPath } from './local.js';
+import { ID_RULE, MAX_ID, isSafeId, isSafeNamespace, readLocal, workdirFor, workdirPath } from './local.js';
 import { ensureStore, eventsDir, ledgerEventsDir, readEvents, withWriteLock } from './log.js';
 import { namespaceFor, toolNamespace } from './namespace.js';
 import { replayUnit } from './replay.js';
@@ -230,7 +230,15 @@ function reload(ctx, ns, id) {
 }
 /** The error for an id the store does not accept. */
 function invalidId(id) {
-    return new Error(`invalid unit id "${safeText(id)}"`);
+    return new Error(`invalid unit id "${safeText(id)}"; ${ID_RULE}`);
+}
+/** Two ids that differ only by case are one directory on macOS and Windows, so only the first may exist (R47). */
+function refuseCaseVariant(id, known) {
+    for (const other of known) {
+        if (other !== id && other.toLowerCase() === id.toLowerCase()) {
+            throw new Error(`unit "${id}" differs only by case from the existing unit "${safeText(other, MAX_ID)}"; use that id or choose another`);
+        }
+    }
 }
 /** The error for a unit whose history yields no state: it is neither free to claim nor free to create. */
 export function unreadableUnit(id) {
@@ -282,6 +290,8 @@ export function claimUnit(ctx, unit, opts = {}) {
             throw new Error(`unit "${id}" not found in ${ns}`);
         if (exists)
             admitExisting?.(view.units.get(id));
+        else
+            refuseCaseVariant(id, [...view.units.keys(), ...(view.unreadable ?? [])]);
         const decision = decideClaim(id, w.actor, view, w.at, staleMinutesOf(ctx.config.config), acknowledge);
         if (decision.kind === 'confirm')
             throw new ClaimRequiredError(id, w.actor, decision.warnings, 'acknowledge');

@@ -15,7 +15,7 @@ import { CORE_STAGE_MODULES } from '../stages/index.js';
 import { selectDocs } from '../kits/select.js';
 import type { EventDraft } from '../store/events.js';
 import { startUnitId } from '../store/ids.js';
-import { MAX_ID, isSafeId } from '../store/local.js';
+import { ID_RULE, MAX_ID, isSafeId } from '../store/local.js';
 import { own } from '../store/own.js';
 import type { Report, SourceKind, StageName, UnitState } from '../store/state.js';
 import { applyTransition } from '../store/transition.js';
@@ -79,7 +79,8 @@ function notFound(id: string, ctx: ToolContext): ToolResult {
 
 function invalidIds(actionName: string, ids: string[]): ToolResult {
   const shown = list(ids.map((id) => `"${safeText(id)}"`));
-  return fail(`unit ${actionName}: invalid unit id ${shown}; an id has at most ${MAX_ID} characters and no slash, control character or whitespace at either end`);
+  const explicit = actionName === 'start' ? '. Start again with an explicit id, such as "ABC-123"' : '';
+  return fail(`unit ${actionName}: invalid unit id ${shown}; ${ID_RULE}${explicit}`);
 }
 
 function pinnedText(source: SourceKind, text: string | undefined, ref: string | undefined): string | null {

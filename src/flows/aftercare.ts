@@ -1,9 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { registerRenderer, type BriefRenderer } from '../registry/stages.js';
+import { MAX_ID } from '../store/local.js';
 import type { Thread } from '../store/state.js';
 import { safeText } from '../text/safe.js';
 import { FLOW_CLAIM, FLOW_FINISH, claimCall, finishCalls } from './_shared.js';
+
+/** Room for `-fix-<n>` in a follow-up's id, so it stays within the id rule. */
+const FIX_SUFFIX_ROOM = 10;
 
 export interface Triage {
   fix_now: Thread[];
@@ -77,7 +81,7 @@ export const render: BriefRenderer = (ctx) => {
     '## Calls', '', '```harness', claimCall(id), `pullreq threads { "id": "${id}", "threads": [] }`,
     `ledger add { "kind": "ask", "text": "<standing ask from a comment>", "id": "${id}" }`,
     ...finish,
-    `unit start { "source": "pr", "ref": ${JSON.stringify(safeText(pr.url, 500))}, "id": "${id}-fix-<n>" }`, '```');
+    `unit start { "source": "pr", "ref": ${JSON.stringify(safeText(pr.url, 500))}, "id": "${id.slice(0, MAX_ID - FIX_SUFFIX_ROOM)}-fix-<n>" }`, '```');
   return lines.join('\n');
 };
 

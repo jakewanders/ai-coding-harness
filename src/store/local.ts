@@ -10,12 +10,17 @@ export const MAX_ID = 100;
 /** Control, format, line and paragraph separator characters, and lone surrogates. */
 export const UNSAFE_CHARS = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Cs}]/u;
 
+const ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+/** The id rule, for a refusal. */
+export const ID_RULE = `an id starts with a letter or digit, has only letters, digits, dots, underscores and hyphens (ASCII), and at most ${MAX_ID} characters`;
+
 /**
- * A unit or ledger id usable as one path segment and in an instruction: non-empty, at most MAX_ID characters, not
- * `.`/`..`, no slash, backslash, unsafe character, or whitespace at either end.
+ * A unit or ledger id (R46): ASCII, so it is the same bytes on every filesystem and valid in a doc path, an
+ * instruction and a pathspec. Namespace segments are not ids; see isSafeNamespace.
  */
 export function isSafeId(id: string): boolean {
-  return Boolean(id) && id.length <= MAX_ID && id === id.trim() && id !== '.' && id !== '..' && !/[/\\]/.test(id) && !UNSAFE_CHARS.test(id);
+  return id.length <= MAX_ID && ID_PATTERN.test(id);
 }
 
 /** A repo namespace usable as a relative path: non-empty `/`-separated segments, none `.`/`..`, no backslash or NUL. */
