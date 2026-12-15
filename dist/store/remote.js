@@ -1,43 +1,77 @@
 import { createHash } from 'node:crypto';
 import { slugify } from './ids.js';
-/** `[user@]host:path` */
-const SCP_FORM = /^([\w.-]+@)?([\w.-]+):(?!\/\/)(.+)$/;
-/** `scheme://[userinfo@]host[:port]/path`; the userinfo runs to the last `@` before the path. */
-const URL_FORM = /^([a-z][a-z0-9+.-]*):\/\/(?:[^/]*@)?([\w.-]+)(:\d+)?\/(.+)$/i;
+import { screenOutgoing } from './screen.js';
+/** Strict `[user@]host:path`: not `host::address` (a remote helper) and not `host://`. */
+const SCP_FORM = /^([\w.-]+@)?([\w.-]+):(?!:|\/\/)(.+)$/;
+/** `scheme://[userinfo@]host[:port]/path` for the schemes git clones over; the userinfo runs to the last `@` before the path. */
+const URL_FORM = /^(https?|ssh|git):\/\/(?:([^/]*)@)?([\w.-]+)(:\d+)?\/(.+)$/i;
 /**
- * The host and repo path of a remote url, without userinfo or query. Null when
- * it cannot be parsed, or when a credential or query can't be told apart from
- * the path: a `:` with an `@` after it reads as `user:password@`, and a query
- * is dropped only after `.git`, since elsewhere it may be what names the repo.
+ * The host and repo path of a remote url (R54), or null. Only https, http, ssh
+ * and git urls and the strict scp form parse; a remote helper, a file path or
+ * any other scheme is null, like a repo with no remote. Null too when a
+ * credential could sit in the path, checked on the raw and on the
+ * percent-decoded path: a `:` with an `@` after it reads as `user:password@`,
+ * and an `@` inside a url path segment may end a userinfo that held a `/`. Any
+ * query is null (R58), since it may be what names the repo or hold a token; an
+ * http fragment is dropped only after `.git`. A path relative to the ssh
+ * user's home (`~/...`) names that user (`~user/...`), and is null without one.
  */
 export function parseRemote(url) {
     const scp = SCP_FORM.exec(url);
     if (scp) {
         const [, user, host, rest] = scp;
-        const repoPath = withoutQuery(rest, /\?/);
-        if (repoPath === null)
+        if (rest.includes('?'))
             return null;
+        const inPath = (p) => 
         // With no user before it, the host's own colon may be a password's; with one, the user may be an email.
-        if (/:.*@/.test(user ? repoPath : `:${repoPath}`) || /^\/*[^/]+@/.test(repoPath))
+        /:.*@/.test(user ? p : `:${p}`) || /^\/*[^/]+@/.test(p) || HOST_AFTER_AT.test(p);
+        if (inPath(rest) || inPath(percentDecode(rest)))
             return null;
-        return { host: host, repoPath };
+        const repoPath = homeOf(rest, user?.slice(0, -1));
+        return repoPath === null ? null : { host: host, repoPath };
     }
     const full = URL_FORM.exec(url);
     if (!full)
         return null;
-    const [, scheme, host, port = '', rest] = full;
-    // `#` starts a fragment in http(s) only; ssh and git paths may contain one.
-    const repoPath = withoutQuery(rest, /^https?$/i.test(scheme) ? /[?#]/ : /\?/);
-    if (repoPath === null || /:.*@/.test(`${port}/${repoPath}`))
+    const [, scheme, userinfo, host, port = '', rest] = full;
+    const http = /^https?$/i.test(scheme);
+    if (rest.includes('?'))
         return null;
-    return { host: host, repoPath };
+    let path = rest;
+    // `#` starts a fragment in http(s) only; ssh and git paths may contain one.
+    const hash = http ? path.indexOf('#') : -1;
+    if (hash >= 0) {
+        path = path.slice(0, hash);
+        if (!/\.git\/?$/i.test(path))
+            return null;
+    }
+    const inPath = (p) => /:.*@/.test(`${port}/${p}`) || /[^/]@/.test(p);
+    if (inPath(path) || inPath(percentDecode(path)))
+        return null;
+    // Over http the userinfo is a credential, never a home directory's owner.
+    const user = /^ssh$/i.test(scheme) && userinfo ? userinfo.split(':')[0] : undefined;
+    const repoPath = homeOf(path, user);
+    return repoPath === null ? null : { host: host, repoPath };
 }
-function withoutQuery(repoPath, start) {
-    const at = repoPath.search(start);
-    if (at < 0)
+/** An `@` before something shaped like a host name: the end of a userinfo, not part of a repo name. */
+const HOST_AFTER_AT = /@[\w-]+(?:\.[\w-]+)+(?=[/:]|$)/;
+/** `~/x` as `~user/x` (R58): the same path under two users' homes is two repos. Null when the user is unknown. */
+function homeOf(repoPath, user) {
+    const home = /^\/*~(?=\/|$)/.exec(repoPath);
+    if (!home)
         return repoPath;
-    const named = repoPath.slice(0, at);
-    return /\.git\/?$/i.test(named) ? named : null;
+    return user ? `~${user}${repoPath.slice(home[0].length)}` : null;
+}
+/**
+ * A remote url as safe to print: userinfo, query and fragment hidden, and a
+ * remote helper or anything still credential-shaped not shown at all.
+ */
+export function displayRemote(url) {
+    if (url.includes('::'))
+        return '(a remote helper, not shown)';
+    const scheme = /^([a-z][a-z0-9+.-]*:\/\/)(.*)$/is.exec(url);
+    const shown = (scheme ? scheme[1] + scheme[2].replace(/^.*@/s, '***@') : url.replace(/^[^/]*@/, '***@')).replace(/[?#].*$/s, '?***');
+    return screenOutgoing([{ where: 'remote', text: shown, kind: 'doc' }]).ok && !/[\p{Cc}]/u.test(shown) ? shown : '(not shown: it may hold a credential)';
 }
 /**
  * The namespace segments for a parsed remote (R50): one form per repo where a
@@ -49,7 +83,7 @@ export function namespaceSegments(host, segments) {
 }
 /**
  * `dev.azure.com/<org>/<project>/<repo>` for each clone url of that host and of
- * its older visualstudio.com names; null for anything else. A url without a
+ * its older visualstudio.com names, including the `_full`, `_optimized` and `_ssh` forms; null for anything else. A url without a
  * project means the project named after the repo.
  */
 function devAzureRepo(host, segments) {
@@ -63,7 +97,9 @@ function devAzureRepo(host, segments) {
     if (!org)
         return null;
     const rest = (orgHost ? segments : segments.slice(1)).join('/');
-    const web = /^(?:DefaultCollection\/)?(?:([^/]+)\/)?_git\/([^/]+)$/i.exec(rest);
+    // `_git/_full/` and `_git/_optimized/` are clone variants of `_git/`; `_ssh/` is the legacy ssh path (R58). No
+    // project is named `_git` or `_ssh`, so `_git/_git/x` is not one, and a namespace this returns is its own canonical form.
+    const web = /^(?:DefaultCollection\/)?(?:(?!(?:_git|_ssh)\/)([^/]+)\/)?(?:_git\/(?:_full\/|_optimized\/)?|_ssh\/)([^/]+)$/i.exec(rest);
     return web && [canonical, org, web[1] ?? web[2], web[2]];
 }
 /**

@@ -3,13 +3,14 @@ import path from 'node:path';
 import { gitRoot, mainCheckoutRoot, remoteUrl } from '../git/exec.js';
 import type { ToolContext } from '../registry/tools.js';
 import { resolveActor } from '../team/identity.js';
-import { localDirSegment, repoNamespace } from './paths.js';
+import { safeText } from '../text/safe.js';
+import { NAMESPACE_RULE, canonicalNamespace, localDirSegment, repoNamespace } from './paths.js';
 
 /**
  * Repo namespace for the checkout containing `cwd` (or `local/<dir>` outside
  * git; `<dir>` is the folder name slugged, see localDirSegment). With
  * `personalEmail` (team mode), a repo without a usable remote gets
- * `local/<sha256(email)[0..8]>/<dir>` so teammates' unrelated checkouts don't merge (§7.2).
+ * `local/<sha256(lowercased email)[0..8]>/<dir>` so teammates' unrelated checkouts don't merge (§7.2).
  */
 export function namespaceFor(cwd: string, opts: { personalEmail?: string } = {}): string {
   const root = gitRoot(cwd);
@@ -17,7 +18,8 @@ export function namespaceFor(cwd: string, opts: { personalEmail?: string } = {})
   const dir = localDirSegment(path.basename((root && mainCheckoutRoot(cwd)) ?? path.resolve(cwd)));
   const ns = repoNamespace(root ? remoteUrl(root) : null, dir);
   if (!opts.personalEmail || ns !== `local/${dir}`) return ns;
-  const hash = createHash('sha256').update(opts.personalEmail).digest('hex').slice(0, 8);
+  // One person, one hash, whatever case their email is typed in (R58).
+  const hash = createHash('sha256').update(opts.personalEmail.toLowerCase()).digest('hex').slice(0, 8);
   return `local/${hash}/${dir}`;
 }
 
@@ -31,4 +33,11 @@ export type NamespaceContext = Pick<ToolContext, 'cwd' | 'env'> & Partial<Pick<T
 export function toolNamespace(ctx: NamespaceContext): string {
   if (!ctx.config?.config.team?.remote) return namespaceFor(ctx.cwd);
   return namespaceFor(ctx.cwd, { personalEmail: (ctx.actor ?? resolveActor(ctx.cwd, ctx.env)).email });
+}
+
+/** canonicalNamespace for a typed `repo` input: throws, naming the rule, when it cannot be a namespace. */
+export function typedNamespace(typed: string): string {
+  const ns = canonicalNamespace(typed);
+  if (ns === null) throw new Error(`"${safeText(typed, 200)}" is not a repo namespace: ${NAMESPACE_RULE}`);
+  return ns;
 }

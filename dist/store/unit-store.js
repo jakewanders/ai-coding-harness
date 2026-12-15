@@ -111,6 +111,14 @@ function commitStream(w, ns, stream, drafts, docs, message) {
         actor,
         data: d.data,
     }));
+    // The namespace and every path become committed paths, which deleting a file later never removes from history:
+    // screen them before anything is written (R54).
+    const pathScreen = screenOutgoing([
+        { where: 'namespace', text: ns, kind: 'doc' },
+        ...docFiles.map((d) => ({ where: `doc ${d.name} path`, text: d.rel, kind: 'doc' })),
+    ]);
+    if (!pathScreen.ok)
+        throw new ScreenError(pathScreen.findings);
     const raw = build([...drafts, ...docDrafts]);
     for (const ev of raw) {
         const p = EventSchema.safeParse(ev);

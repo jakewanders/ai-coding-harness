@@ -11,20 +11,24 @@ import {
   markCaptured,
   materialize,
   readLocal,
+  readSharedDoc,
   workdirFor,
   writeLocal,
 } from '../../src/store/workdir.js';
+
+/** Where version `v` of doc `name` of unit `u1` in namespace `ns` lives in the store. */
+const docFile = (name: string, v: string): string => `ns/units/u1/docs/${name}/${v}${path.extname(name)}`;
 
 function setup(docs: Record<string, string>, history?: string[]) {
   const store = makeTmpDir('store');
   const rel: Record<string, string> = {};
   for (const [name, content] of Object.entries(docs)) {
-    const r = `docs/v1/${name}`;
+    const r = docFile(name, 'v1');
     fs.mkdirSync(path.dirname(path.join(store, r)), { recursive: true });
     fs.writeFileSync(path.join(store, r), content);
     rel[name] = r;
   }
-  const state = { docs: rel, history } as unknown as UnitState;
+  const state = { repo: 'ns', id: 'u1', docs: rel, history } as unknown as UnitState;
   const workdir = workdirFor(process.env, 'ns', 'u1');
   return { store, state, workdir };
 }
@@ -76,7 +80,7 @@ describe('workdir', () => {
     const { store, state, workdir } = setup({ 'plan.md': 'v1' });
     materialize(store, workdir, state);
     fs.writeFileSync(path.join(workdir, 'plan.md'), 'mine');
-    fs.writeFileSync(path.join(store, 'docs/v1/plan.md'), 'theirs');
+    fs.writeFileSync(path.join(store, docFile('plan.md', 'v1')), 'theirs');
     const r = materialize(store, workdir, state);
     expect(r.keptLocal).toEqual(['plan.md']);
     expect(fs.readFileSync(path.join(workdir, 'plan.md'), 'utf8')).toBe('mine');
@@ -85,7 +89,7 @@ describe('workdir', () => {
   it('overwrites an unedited local copy with the newer store version', () => {
     const { store, state, workdir } = setup({ 'plan.md': 'v1' });
     materialize(store, workdir, state);
-    fs.writeFileSync(path.join(store, 'docs/v1/plan.md'), 'v2');
+    fs.writeFileSync(path.join(store, docFile('plan.md', 'v1')), 'v2');
     expect(materialize(store, workdir, state).written).toEqual(['plan.md']);
     expect(fs.readFileSync(path.join(workdir, 'plan.md'), 'utf8')).toBe('v2');
   });
@@ -113,11 +117,12 @@ describe('workdir', () => {
     const { store, state, workdir } = setup({ 'plan.md': 'ok' });
     const outside = makeTmpDir('outside');
     fs.writeFileSync(path.join(outside, 'secret'), 'SECRET');
-    fs.symlinkSync(path.join(outside, 'secret'), path.join(store, 'docs/link'));
+    fs.mkdirSync(path.dirname(path.join(store, docFile('source.md', 'link'))), { recursive: true });
+    fs.symlinkSync(path.join(outside, 'secret'), path.join(store, docFile('source.md', 'link')));
     state.docs = {
       'requirement.md': path.relative(store, path.join(outside, 'secret')),
-      'source.md': 'docs/link',
-      'plan.md': 'docs/v1/plan.md',
+      'source.md': docFile('source.md', 'link'),
+      'plan.md': docFile('plan.md', 'v1'),
     };
     const r = materialize(store, workdir, state);
     expect(r.rejected.sort()).toEqual(['requirement.md', 'source.md']);
@@ -125,6 +130,19 @@ describe('workdir', () => {
     expect(fs.existsSync(path.join(workdir, 'requirement.md'))).toBe(false);
     expect(fs.existsSync(path.join(workdir, 'source.md'))).toBe(false);
   });
+
+  it.each(['.git/config', 'ns/units/u2/docs/plan.md/v1.md', 'other/units/u1/docs/plan.md/v1.md', 'ns/units/u1/docs/source.md/v1.md', 'ns/units/u1/docs/plan.md/.x'])(
+    'both readers refuse %s, a file outside the unit\'s own docs (R57)',
+    (file) => {
+      const { store, state, workdir } = setup({ 'plan.md': 'ok' });
+      fs.mkdirSync(path.dirname(path.join(store, file)), { recursive: true });
+      fs.writeFileSync(path.join(store, file), 'SECRET');
+      state.docs = { 'plan.md': file };
+      expect(materialize(store, workdir, state).rejected).toEqual(['plan.md']);
+      expect(readSharedDoc(store, state, 'plan.md')).toBeNull();
+      expect(fs.existsSync(path.join(workdir, 'plan.md'))).toBe(false);
+    },
+  );
 
   it('materialize does not write through a symlinked doc', () => {
     const { store, state, workdir } = setup({ 'plan.md': 'v1' });
@@ -139,9 +157,10 @@ describe('workdir', () => {
     fs.rmSync(path.join(workdir, 'reviews'), { recursive: true });
     fs.symlinkSync(outside, path.join(workdir, 'reviews'));
     const s2 = setup({}).store;
-    fs.mkdirSync(path.join(s2, 'd'), { recursive: true });
-    fs.writeFileSync(path.join(s2, 'd/c.json'), '{}');
-    state.docs = { 'reviews/cycle-1.json': 'd/c.json' };
+    const review = docFile('reviews/cycle-1.json', 'c');
+    fs.mkdirSync(path.dirname(path.join(s2, review)), { recursive: true });
+    fs.writeFileSync(path.join(s2, review), '{}');
+    state.docs = { 'reviews/cycle-1.json': review };
     const r2 = materialize(s2, workdir, state);
     expect(r2.rejected).toEqual(['reviews/cycle-1.json']);
     expect(fs.existsSync(path.join(outside, 'cycle-1.json'))).toBe(false);

@@ -3,11 +3,11 @@ import { envelope } from '../contracts/envelope.js';
 import '../gates/index.js';
 import { action, defineTool, fail, result, type ToolContext } from '../registry/tools.js';
 import { addLedgerEntry, readLedger, readLedgerEntry, updateLedgerEntry, type LedgerEntry } from '../store/ledger.js';
-import { canonicalNamespace } from '../store/paths.js';
+import { typedNamespace } from '../store/namespace.js';
 import { toolNamespace } from '../store/units.js';
 
 function repoOf(ctx: ToolContext, repo?: string): string {
-  return repo === undefined ? toolNamespace(ctx) : canonicalNamespace(repo);
+  return repo === undefined ? toolNamespace(ctx) : typedNamespace(repo);
 }
 
 function line(e: LedgerEntry): string {

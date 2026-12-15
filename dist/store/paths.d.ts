@@ -19,16 +19,29 @@ export declare function localDirSegment(folder: string): string;
 /**
  * `<host>/<owner>/<name>` from an origin remote url (ssh scp-style, ssh://,
  * https://, with or without `.git`), or `local/<dirName>` when there is no
- * remote or it cannot be parsed safely. Every segment is store-safe, see remote.ts (R50).
+ * remote or it cannot be parsed safely. Every segment is store-safe, see remote.ts (R50, R54).
  */
 export declare function repoNamespace(remoteUrl: string | null, dirName: string): string;
 /**
- * The one spelling of a namespace (R51): lower case. Namespaces derived from a
- * remote, `repos:` keys and typed namespaces all go through it, so letter case
- * never splits a repo. The accepted cost: on a case-sensitive host, two repos
- * whose paths differ only in case share a namespace.
+ * A repo namespace usable as a store path: `/`-separated segments that each
+ * match NAMESPACE_SEGMENT, so none is empty, `.`, `..` or `.git` in any case.
+ * Checked at the store boundary before anything is created.
  */
-export declare function canonicalNamespace(ns: string): string;
+export declare function isSafeNamespace(ns: string): boolean;
+/** What a namespace is, for a refusal. */
+export declare const NAMESPACE_RULE = "a namespace is a host or `local` followed by at least one path segment, like `example.com/acme/web`, with no empty, `.`, `..` or `.git` segment";
+/**
+ * The one spelling of a typed namespace (R51, R55): the segment rules of a
+ * namespace derived from a remote, then lower case, so a `repos:` key, a
+ * ticket rule's repo or a `repo` input written like the url
+ * (`dev.azure.com/org/project/_git/repo`, `example.test/My Project/web`) names
+ * the same repo as its clones. Idempotent: a derived or `local/...` namespace
+ * is returned unchanged. Null when the value cannot be one: fewer than two
+ * segments, an empty segment, or a segment that is or decodes to `.`, `..` or
+ * `.git` in any case (R57). The accepted cost: on a case-sensitive host, two
+ * repos whose paths differ only in case share a namespace.
+ */
+export declare function canonicalNamespace(ns: string): string | null;
 /** Local (never shared) data root: HARNESS_LOCAL, else `<home>/.harness/local`. */
 export declare function localRoot(env?: NodeJS.ProcessEnv): string;
 /**

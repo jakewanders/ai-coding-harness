@@ -1,13 +1,25 @@
-/**
- * The host and repo path of a remote url, without userinfo or query. Null when
- * it cannot be parsed, or when a credential or query can't be told apart from
- * the path: a `:` with an `@` after it reads as `user:password@`, and a query
- * is dropped only after `.git`, since elsewhere it may be what names the repo.
- */
-export declare function parseRemote(url: string): {
+/** A parsed remote: its host and repo path, with no userinfo, query or fragment. */
+export interface ParsedRemote {
     host: string;
     repoPath: string;
-} | null;
+}
+/**
+ * The host and repo path of a remote url (R54), or null. Only https, http, ssh
+ * and git urls and the strict scp form parse; a remote helper, a file path or
+ * any other scheme is null, like a repo with no remote. Null too when a
+ * credential could sit in the path, checked on the raw and on the
+ * percent-decoded path: a `:` with an `@` after it reads as `user:password@`,
+ * and an `@` inside a url path segment may end a userinfo that held a `/`. Any
+ * query is null (R58), since it may be what names the repo or hold a token; an
+ * http fragment is dropped only after `.git`. A path relative to the ssh
+ * user's home (`~/...`) names that user (`~user/...`), and is null without one.
+ */
+export declare function parseRemote(url: string): ParsedRemote | null;
+/**
+ * A remote url as safe to print: userinfo, query and fragment hidden, and a
+ * remote helper or anything still credential-shaped not shown at all.
+ */
+export declare function displayRemote(url: string): string;
 /**
  * The namespace segments for a parsed remote (R50): one form per repo where a
  * host has several, then every segment made safe as a store path.

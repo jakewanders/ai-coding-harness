@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { z } from 'zod';
 import type { Actor } from '../team/identity.js';
-import { isSafeId } from './local.js';
+import { isSafeId, isSafeNamespace } from './local.js';
 import {
   CommitRecordSchema,
   EvidenceRecordSchema,
@@ -154,6 +154,19 @@ export const EventSchema = z
     if (e.unit !== null && e.unit !== undefined && !isSafeId(e.unit)) ctx.addIssue({ code: 'custom', message: 'unit is not a safe id' });
     if (e.ledger !== undefined && !isSafeId(e.ledger)) ctx.addIssue({ code: 'custom', message: 'ledger is not a safe id' });
   }) as unknown as z.ZodType<HarnessEvent>;
+
+const FILE_SEGMENT = /^(?!\.)[A-Za-z0-9._-]+$/;
+
+/**
+ * Whether `file` is where a version of doc `name` of unit `unit` in namespace `repo` lives (R57):
+ * `<repo>/units/<unit>/docs/<name>/<one file name>`. Anything else, such as the store's `.git` or another unit's
+ * docs, is refused by replay and by both doc readers.
+ */
+export function isOwnDocFile(repo: string, unit: string, name: string, file: string): boolean {
+  if (!isSafeNamespace(repo) || !isSafeId(unit) || !name.split('/').every((seg) => FILE_SEGMENT.test(seg))) return false;
+  const prefix = `${repo}/units/${unit}/docs/${name}/`;
+  return file.startsWith(prefix) && FILE_SEGMENT.test(file.slice(prefix.length));
+}
 
 const pad = (n: number, w: number): string => String(n).padStart(w, '0');
 

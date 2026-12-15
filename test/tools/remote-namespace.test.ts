@@ -37,7 +37,7 @@ describe('a unit in a repo with an odd remote url', () => {
 
     const unit = loaded(a, 'RM-1');
     expect(unit.state.source.pinned).toBe(true);
-    expect(unit.state.docs['source.md']).toContain(`${namespaceFor(a.cwd)}/units/RM-1/docs/`);
+    expect(unit.state.docs?.['source.md']).toContain(`${namespaceFor(a.cwd)}/units/RM-1/docs/`);
 
     const b = checkout(second, bob);
     expect(namespaceFor(b.cwd)).toBe(namespaceFor(a.cwd));

@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { defaultHome, expandHome, homeRelative, localRoot } from './paths.js';
+import { defaultHome, expandHome, homeRelative, isSafeNamespace, localRoot } from './paths.js';
+export { isSafeNamespace };
 /** Longest unit or ledger id, so an instruction can always carry the whole id. */
 export const MAX_ID = 100;
 /** Control, format, line and paragraph separator characters, and lone surrogates. */
@@ -14,12 +15,6 @@ export const ID_RULE = `an id starts with a letter or digit, has only letters, d
  */
 export function isSafeId(id) {
     return id.length <= MAX_ID && ID_PATTERN.test(id);
-}
-/** A repo namespace usable as a relative path: non-empty `/`-separated segments, none `.`/`..`, no backslash or NUL. */
-export function isSafeNamespace(ns) {
-    if (!ns || ns.includes('\0') || ns.includes('\\'))
-        return false;
-    return !ns.split('/').some((seg) => seg === '' || seg === '.' || seg === '..');
 }
 /** Path of a unit's local working directory, validated but not created. */
 export function workdirPath(env, ns, id) {

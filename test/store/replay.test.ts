@@ -127,11 +127,11 @@ describe('replayUnit', () => {
       ev('run.recorded', { run: { id: 'r', command: 'c', exit: 0, summary: 's', log: 'l', started_at: 'a', ended_at: 'b' } }),
       ev('commit.recorded', { commit: { sha: 'abc', message: 'm', at: 'a', cycle: 0 } }),
       ev('evidence.recorded', { record: { kind: 'self_critique', cycle: 0, recorded_at: 'a', payload: {} } }),
-      ev('doc.written', { name: 'plan', file: 'old.md' }),
-      ev('doc.written', { name: 'plan', file: 'new.md' }),
+      ev('doc.written', { name: 'plan', file: `${NS}/units/U-1/docs/plan/old.md` }),
+      ev('doc.written', { name: 'plan', file: `${NS}/units/U-1/docs/plan/new.md` }),
       ev('history.note', { text: 'hello' }, { at: '2026-12-14T12:00:00.000Z' }),
     ]);
-    expect(state).toMatchObject({ branch: 'feat/x', mode: 'fast', answers: { a: '1', b: '2' }, depends: ['U-2'], docs: { plan: 'new.md' } });
+    expect(state).toMatchObject({ branch: 'feat/x', mode: 'fast', answers: { a: '1', b: '2' }, depends: ['U-2'], docs: { plan: `${NS}/units/U-1/docs/plan/new.md` } });
     expect(state?.runs).toHaveLength(1);
     expect(state?.commits).toHaveLength(1);
     expect(state?.evidence).toHaveLength(1);

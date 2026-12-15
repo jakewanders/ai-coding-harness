@@ -1,0 +1,259 @@
+import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { dispatch, type ToolContext, type ToolResult } from '../../src/registry/tools.js';
+import { EVENT_SCHEMA, newEventId, type HarnessEvent } from '../../src/store/events.js';
+import { indexPath } from '../../src/store/index.js';
+import { isSafeNamespace } from '../../src/store/local.js';
+import { storeHead } from '../../src/store/log.js';
+import { canonicalNamespace, localRoot, repoNamespace } from '../../src/store/paths.js';
+import { loadUnit, namespaceFor } from '../../src/store/units.js';
+import { digestTool } from '../../src/tools/digest.js';
+import { execTool } from '../../src/tools/exec.js';
+import { ledgerTool } from '../../src/tools/ledger.js';
+import { recallTool } from '../../src/tools/recall.js';
+import { systemTool } from '../../src/tools/system.js';
+import { unitTool } from '../../src/tools/unit.js';
+import { makeCtx } from '../helpers/ctx.js';
+import { makeRepo, runGit } from '../helpers/git.js';
+import { appendEvents } from '../helpers/store.js';
+import { makeTmpDir } from '../helpers/tmp.js';
+import { T0, bob } from '../helpers/world.js';
+
+/** A checkout whose origin is `remote` (only added, never contacted), with its own local root. */
+function checkout(remote: string): ToolContext {
+  const cwd = makeRepo({ 'README.md': 'x\n' }, { remote });
+  const env = { ...process.env, HARNESS_LOCAL: path.join(makeTmpDir('ns-safety-machine'), 'local') };
+  return makeCtx({ cwd, env });
+}
+
+const call = (ctx: ToolContext, tool: Parameters<typeof dispatch>[0], params: Record<string, unknown>): Promise<ToolResult> =>
+  dispatch(tool, params, ctx);
+
+/** Every path and every byte committed to the store, plus everything under the local root. */
+function everythingWritten(ctx: ToolContext): string {
+  const files = runGit(['ls-files'], ctx.vault);
+  const contents = runGit(['log', '-p', '--all', '--format=%H %s'], ctx.vault);
+  const walk = (dir: string): string[] =>
+    fs.existsSync(dir) ? fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => [e.name, ...(e.isDirectory() ? walk(path.join(dir, e.name)) : [])]) : [];
+  return [files, contents, ...walk(localRoot(ctx.env))].join('\n');
+}
+
+describe('secrets in remote urls never reach the store (issue 1, R54)', () => {
+  const SECRET = 'fakesecret9';
+  const shapes = [
+    'https://tok/en-fakesecret9@host.test/o/r',
+    'ext::sh -c helper --token=fakesecret9 https://host.test/o/r',
+    'https://proxy.test/https:%2F%2Fuser:fakesecret9%40mirror/o/r',
+  ];
+
+  it.each(shapes.flatMap((url) => [[url, 'with text'], [url, 'without text']]))('%s, %s', async (url, how) => {
+    const ctx = checkout(url);
+    expect(namespaceFor(ctx.cwd)).toMatch(/^local\//);
+    const outputs: ToolResult[] = [];
+    const start = await call(ctx, unitTool, { action: 'start', source: 'ticket', ref: 'SEC-1', ...(how === 'with text' ? { text: 'x' } : {}) });
+    expect(start.envelope.ok, start.text).toBe(true);
+    outputs.push(start);
+    outputs.push(await call(ctx, ledgerTool, { action: 'add', kind: 'ask', text: 'keep it' }));
+    outputs.push(await call(ctx, unitTool, { action: 'brief', id: 'SEC-1', stage: 'define' }));
+    outputs.push(await call(ctx, systemTool, { action: 'doctor' }));
+    for (const r of outputs) expect(r.text + JSON.stringify(r.envelope)).not.toContain(SECRET);
+    expect(everythingWritten(ctx)).not.toContain(SECRET);
+  });
+
+  it('doctor never prints a credential of the store remote', async () => {
+    const ctx = checkout('https://github.com/acme/web.git');
+    await call(ctx, unitTool, { action: 'start', source: 'ticket', ref: 'SEC-2' });
+    runGit(['remote', 'add', 'origin', `https://user:${SECRET}@host.test/team.git`], ctx.vault);
+    const r = await call(ctx, systemTool, { action: 'doctor' });
+    expect(r.text).toContain('host.test');
+    expect(r.text + JSON.stringify(r.envelope)).not.toContain(SECRET);
+  });
+});
+
+describe('typed namespaces take the derived form (issue 2, R55)', () => {
+  const rows: Array<[string, string]> = [
+    ['https://dev.azure.com/org/project/_git/repo', 'dev.azure.com/org/project/_git/repo'],
+    ['https://dev.azure.com/org/My%20P/_git/repo', 'dev.azure.com/org/My%20P/_git/repo'],
+    ['https://example.test/My%20Project/web', 'example.test/My%20Project/web'],
+    ['https://example.test/My%20Project/web', 'example.test/My Project/web'],
+    ['https://github.com/Acme/Web.git', 'github.com/Acme/Web'], // harness-lint: allow
+  ];
+
+  it.each(rows)('%s: canonical(%j) is the derived namespace', (url, typed) => {
+    expect(canonicalNamespace(typed)).toBe(repoNamespace(url, 'dir'));
+  });
+
+  it.each(rows)('%s: the repos key %j configures the repo', async (url, typed) => {
+    fs.writeFileSync(process.env.HARNESS_CONFIG!, `repos:\n  ${typed}:\n    commands:\n      check: echo CONFIGURED\n`);
+    const ctx = checkout(url);
+    await call(ctx, unitTool, { action: 'start', source: 'ticket', ref: 'CFG-1' });
+    const r = await call(ctx, execTool, { action: 'commands', id: 'CFG-1' });
+    expect(r.text).toContain('CONFIGURED');
+  });
+
+  it.each(rows)('%s: ledger and recall take %j', async (url, typed) => {
+    const ctx = checkout(url);
+    await call(ctx, unitTool, { action: 'start', source: 'ticket', ref: 'CFG-2' });
+    expect((await call(ctx, ledgerTool, { action: 'add', repo: typed, kind: 'ask', text: 'x' })).envelope.ok).toBe(true);
+    const list = await call(ctx, ledgerTool, { action: 'list' });
+    expect((list.envelope.data as { entries: unknown[] }).entries).toHaveLength(1);
+    await call(ctx, digestTool, { action: 'write', id: 'CFG-2', summary: 'zebra migration', decisions: [] });
+    const hits = await call(ctx, recallTool, { action: 'search', query: 'zebra', repo: typed });
+    expect((hits.envelope.data as { hits: unknown[] }).hits).toHaveLength(1);
+  });
+
+  it('doctor notes an old spelling with the namespace it is read as', async () => {
+    fs.writeFileSync(process.env.HARNESS_CONFIG!, 'repos:\n  dev.azure.com/org/project/_git/repo:\n    base_branch: main\n');
+    const ctx = checkout('https://dev.azure.com/org/project/_git/repo');
+    const r = await call(ctx, systemTool, { action: 'doctor' });
+    expect(r.text).toContain('read as dev.azure.com/org/project/repo');
+  });
+
+  it('two spellings of one repo in one layer are an error', () => {
+    fs.writeFileSync(process.env.HARNESS_CONFIG!, 'repos:\n  example.test/My Project/web: {}\n  example.test/My%20Project/web: {}\n');
+    const ctx = checkout('https://example.test/My%20Project/web');
+    expect(ctx.config.errors.map((e) => e.message).join('\n')).toMatch(/same repo/);
+  });
+
+  it.each(['.git/hooks', 'example.test', 'a//b', 'x/.GIT', 'x/../y'])('a key that cannot be a namespace (%j) shows up in doctor', async (key) => {
+    fs.writeFileSync(process.env.HARNESS_CONFIG!, `repos:\n  ${JSON.stringify(key)}: {}\n`);
+    const ctx = checkout('https://github.com/acme/web.git');
+    expect(ctx.config.errors).toHaveLength(1);
+    const r = await call(ctx, systemTool, { action: 'doctor' });
+    expect(r.text).toContain('not a repo namespace');
+  });
+
+  it('a ticket rule whose repo cannot be a namespace is an error for its layer', () => {
+    fs.writeFileSync(process.env.HARNESS_CONFIG!, "tickets:\n  - { pattern: '^ABC-', repo: '.git/hooks' }\n");
+    const ctx = checkout('https://github.com/acme/web.git');
+    expect(ctx.config.errors).toEqual([expect.objectContaining({ path: 'tickets.0.repo', message: expect.stringMatching(/not a repo namespace/) })]);
+  });
+
+  it('is idempotent on local namespaces', () => {
+    for (const ns of ['local/my-repo', 'local/0a1b2c3d/my-repo-abc123', 'local/repo-ffffff']) expect(canonicalNamespace(ns)).toBe(ns);
+  });
+});
+
+describe('recall finds digests by their shape (issue 3, R56)', () => {
+  const origins = [
+    'https://github.com/acme/Units.git',
+    'https://github.com/Units/web.git',
+    'https://dev.azure.com/org/Units/_git/web',
+    'https://github.com/acme/web.git',
+    'https://github.com/acme/units.git',
+    'https://github.com/units/units.git',
+  ];
+
+  it.each(origins)('%s', async (url) => {
+    const ctx = checkout(url);
+    await call(ctx, unitTool, { action: 'start', source: 'ticket', ref: 'REC-1' });
+    await call(ctx, digestTool, { action: 'write', id: 'REC-1', summary: 'zebra migration', decisions: [] });
+    const r = await call(ctx, recallTool, { action: 'search', query: 'zebra' });
+    const hits = (r.envelope.data as { hits: Array<{ id: string; repo: string }> }).hits;
+    expect(hits.map((h) => [h.id, h.repo])).toEqual([['REC-1', namespaceFor(ctx.cwd)]]);
+  });
+
+  it('rebuilds a cache written by an older version', async () => {
+    const ctx = checkout('https://github.com/acme/Units.git');
+    await call(ctx, unitTool, { action: 'start', source: 'ticket', ref: 'REC-2' });
+    await call(ctx, digestTool, { action: 'write', id: 'REC-2', summary: 'zebra migration', decisions: [] });
+    const file = indexPath(ctx.env);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify({ schema: 1, store: path.resolve(ctx.vault), head: storeHead(ctx.vault), entries: [] }));
+    const r = await call(ctx, recallTool, { action: 'search', query: 'zebra' });
+    expect((r.envelope.data as { hits: unknown[] }).hits).toHaveLength(1);
+  });
+});
+
+describe('the store .git and foreign doc paths (issue 5, R57)', () => {
+  it.each(['.git', '.git/hooks', '.GIT', 'x/.git', 'x/.Git/y', 'example.test/.git/web', '.git%2Fhooks/x'])('ledger add refuses repo %j and creates nothing', async (repo) => {
+    const ctx = checkout('https://github.com/acme/web.git');
+    await call(ctx, unitTool, { action: 'start', source: 'ticket', ref: 'LED-1' });
+    const head = runGit(['rev-parse', 'HEAD'], ctx.vault);
+    const before = fs.readdirSync(path.join(ctx.vault, '.git'), { recursive: true }).length;
+    const r = await call(ctx, ledgerTool, { action: 'add', repo, kind: 'ask', text: 'x' });
+    expect(r.envelope.ok).toBe(false);
+    expect(r.envelope.summary).toMatch(/not a repo namespace/);
+    expect(fs.existsSync(path.join(ctx.vault, '.git', 'hooks', 'ledger'))).toBe(false);
+    expect(fs.existsSync(path.join(ctx.vault, '.git', 'ledger'))).toBe(false);
+    expect(fs.readdirSync(path.join(ctx.vault, '.git'), { recursive: true }).length).toBe(before);
+    expect(runGit(['rev-parse', 'HEAD'], ctx.vault)).toBe(head);
+    expect(runGit(['status', '--porcelain', '--untracked-files=all'], ctx.vault)).toBe('');
+  });
+
+  it('a normal ledger add still works', async () => {
+    const ctx = checkout('https://github.com/acme/web.git');
+    const r = await call(ctx, ledgerTool, { action: 'add', repo: 'github.com/acme/other', kind: 'ask', text: 'x' });
+    expect(r.envelope.ok, r.text).toBe(true);
+  });
+
+  it.each(['.git', 'a/.git/b', 'a/.GIT', 'a/.hidden', 'a/b c', 'a/café', 'a//b', 'a/./b', 'a/../b', '', 'a\\b'])('isSafeNamespace refuses %j', (ns) => {
+    expect(isSafeNamespace(ns)).toBe(false);
+  });
+
+  const injectDoc = (ctx: ToolContext, unit: string, file: string): HarnessEvent => {
+    const at = new Date(T0 + 1000);
+    const ev: HarnessEvent = { schema: EVENT_SCHEMA, id: newEventId(at, bob), repo: namespaceFor(ctx.cwd), unit, type: 'doc.written', at: at.toISOString(), actor: bob, data: { name: 'source.md', file } };
+    appendEvents(ctx.vault, [ev]);
+    return ev;
+  };
+
+  it('a doc.written pointing into .git is skipped and reported, and never read', async () => {
+    const ctx = checkout('https://github.com/acme/web.git');
+    await call(ctx, unitTool, { action: 'start', source: 'ticket', ref: 'DOC-1', text: 'mine' });
+    runGit(['remote', 'add', 'origin', 'https://user:fakesecret9@host.test/team.git'], ctx.vault);
+    const ev = injectDoc(ctx, 'DOC-1', '.git/config');
+    const r = await call(ctx, unitTool, { action: 'brief', id: 'DOC-1', stage: 'define' });
+    expect(r.text).not.toContain('fakesecret9');
+    const unit = loadUnit(ctx, 'DOC-1', { materialize: false })!;
+    expect(unit.notes?.skipped.map((s) => s.ref)).toContain(ev.id);
+    expect(fs.readFileSync(path.join(loadUnit(ctx, 'DOC-1')!.dir, 'source.md'), 'utf8')).toBe('mine');
+  });
+
+  it("a doc.written pointing at another unit's docs is skipped", async () => {
+    const ctx = checkout('https://github.com/acme/web.git');
+    await call(ctx, unitTool, { action: 'start', source: 'ticket', ref: 'DOC-2', text: 'mine' });
+    const other = await call({ ...ctx, actor: bob }, unitTool, { action: 'start', source: 'ticket', ref: 'DOC-3', text: 'theirs' });
+    expect(other.envelope.ok, other.text).toBe(true);
+    const theirs = loadUnit(ctx, 'DOC-3', { materialize: false })!.state.docs!['source.md']!;
+    const ev = injectDoc(ctx, 'DOC-2', theirs);
+    const unit = loadUnit(ctx, 'DOC-2')!;
+    expect(unit.notes?.skipped.map((s) => s.ref)).toContain(ev.id);
+    expect(fs.readFileSync(path.join(unit.dir, 'source.md'), 'utf8')).toBe('mine');
+  });
+});
+
+describe('namespace rows from EI1 and EI2 (R58)', () => {
+  it.each([
+    'https://example.test/o/r.git?token=s3cr3t',
+    'https://example.test/serve.git?repo=a',
+    'git@example.test:o/r.git?x=1',
+  ])('a url with a query (%s) has no remote namespace', (url) => {
+    expect(repoNamespace(url, 'dir')).toBe('local/dir');
+  });
+
+  it('keeps the user of a home-relative ssh path', () => {
+    const tilde = (user: string) => `${user}-${createHash('sha256').update(`~${user}`).digest('hex').slice(0, 6)}`;
+    expect(repoNamespace('alice@host.test:~/repos/web', 'dir')).toBe(`host.test/${tilde('alice')}/repos/web`);
+    expect(repoNamespace('ssh://alice@host.test/~/repos/web', 'dir')).toBe(`host.test/${tilde('alice')}/repos/web`);
+    expect(repoNamespace('bob@host.test:~/repos/web', 'dir')).toBe(`host.test/${tilde('bob')}/repos/web`);
+    expect(repoNamespace('host.test:~/repos/web', 'dir')).toBe('local/dir');
+  });
+
+  it.each([
+    'https://dev.azure.com/org/project/_git/_full/repo',
+    'https://dev.azure.com/org/project/_git/_optimized/repo',
+    'https://org.visualstudio.com/project/_git/_full/repo',
+    'ssh://org@org.visualstudio.com:22/project/_ssh/repo',
+    'ssh://org@org.visualstudio.com:22/DefaultCollection/project/_ssh/repo',
+  ])('%s is the canonical azure namespace', (url) => {
+    expect(repoNamespace(url, 'dir')).toBe('dev.azure.com/org/project/repo');
+  });
+
+  it('one email in any case gives one personal namespace', () => {
+    const repo = makeRepo({ a: '1' });
+    expect(namespaceFor(repo, { personalEmail: 'Ada@Example.COM' })).toBe(namespaceFor(repo, { personalEmail: 'ada@example.com' }));
+  });
+});

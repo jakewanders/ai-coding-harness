@@ -8,6 +8,8 @@ import { findGitRoot, loadFileLayer, userConfigPath } from '../config/load.js';
 import { remoteUrl } from '../git/exec.js';
 import { VERSION } from '../index.js';
 import { homeRelative } from '../store/paths.js';
+import { displayRemote } from '../store/remote.js';
+const shownRemote = (url) => (url === null ? null : displayRemote(url));
 /** YAML for a `.harness.yaml` built from the inferred profile. */
 export function proposeRepoConfig(profile) {
     const get = (field) => profile.guesses.find((g) => g.field === field)?.value;
@@ -47,7 +49,7 @@ export function runDoctor(ctx) {
         roles: roleWiring(ctx.config.config),
         kits: ctx.config.kits.map((k) => ({ name: k.name, dir: k.dir, docs: k.docs.length, rules: k.rules.length })),
         environments: ctx.config.config.environments ?? [],
-        vault: { path: homeRelative(ctx.vault), exists: fs.existsSync(ctx.vault), git: vaultGit, remote: vaultGit ? remoteUrl(ctx.vault) : null, configured_remote: ctx.config.config.team?.remote ?? null },
+        vault: { path: homeRelative(ctx.vault), exists: fs.existsSync(ctx.vault), git: vaultGit, remote: vaultGit ? shownRemote(remoteUrl(ctx.vault)) : null, configured_remote: shownRemote(ctx.config.config.team?.remote ?? null) },
         build: buildHealth(ctx.root),
         proposed_repo_config: proposeRepoConfig(profile),
     };

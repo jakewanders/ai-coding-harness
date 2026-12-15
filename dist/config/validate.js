@@ -1,4 +1,4 @@
-import { canonicalNamespace } from '../store/paths.js';
+import { NAMESPACE_RULE, canonicalNamespace } from '../store/paths.js';
 import { REMOVED_KEYS, upgradeLegacyConfig } from './legacy.js';
 import { HarnessConfigSchema } from './schema.js';
 import { lineOfPath } from './yaml.js';
@@ -47,30 +47,56 @@ export function validKeysAt(root, segments) {
     const d = defOf(s);
     return d.type === 'object' && d.shape ? Object.keys(d.shape) : undefined;
 }
-// ---- namespaces (R51) ---------------------------------------------------------
 /**
- * One layer with every namespace it names canonicalized, so layers merge on one key.
- * An error when two of its `repos:` keys differ only in letter case.
+ * One layer with every namespace it names canonicalized, so layers merge on one
+ * key. A key spelled other than its namespace (beyond letter case) is kept with
+ * a note naming what it is read as. An error when a key cannot be a namespace,
+ * or when two `repos:` keys name the same repo.
  */
 function canonicalizeLayer(config, file, located) {
     const out = { ...config };
+    const notes = [];
+    const error = (segments, message) => ({
+        error: { file, path: segments.join('.'), line: located ? lineOfPath(located, segments) : null, message },
+    });
+    const canonical = (typed, where) => {
+        const ns = canonicalNamespace(typed);
+        if (ns === null)
+            return { bad: true };
+        if (ns !== typed.toLowerCase())
+            notes.push(`${where} "${typed}" is read as ${ns}`);
+        return ns;
+    };
     if (config.repos) {
         const typed = new Map();
-        for (const key of Object.keys(config.repos)) {
-            const ns = canonicalNamespace(key);
+        const repos = {};
+        for (const [key, profile] of Object.entries(config.repos)) {
+            const ns = canonical(key, 'repos key');
+            if (typeof ns !== 'string')
+                return error(['repos', key], `repos key "${key}" is not a repo namespace: ${NAMESPACE_RULE}`);
             const first = typed.get(ns);
-            if (first !== undefined) {
-                const message = `repos keys "${first}" and "${key}" differ only in letter case, which namespaces ignore; keep one`;
-                return { error: { file, path: `repos.${key}`, line: located ? lineOfPath(located, ['repos', key]) : null, message } };
-            }
+            if (first !== undefined)
+                return error(['repos', key], `repos keys "${first}" and "${key}" name the same repo (${ns}); keep one`);
             typed.set(ns, key);
+            repos[ns] = profile;
         }
-        out.repos = Object.fromEntries(Object.entries(config.repos).map(([key, profile]) => [canonicalNamespace(key), profile]));
+        out.repos = repos;
     }
     if (config.tickets) {
-        out.tickets = config.tickets.map((rule) => (rule.repo ? { ...rule, repo: canonicalNamespace(rule.repo) } : rule));
+        const tickets = [];
+        for (const [i, rule] of config.tickets.entries()) {
+            if (!rule.repo) {
+                tickets.push(rule);
+                continue;
+            }
+            const ns = canonical(rule.repo, `tickets[${i}].repo`);
+            if (typeof ns !== 'string')
+                return error(['tickets', i, 'repo'], `"${rule.repo}" is not a repo namespace: ${NAMESPACE_RULE}`);
+            tickets.push({ ...rule, repo: ns });
+        }
+        out.tickets = tickets;
     }
-    return { config: out };
+    return { config: out, notes };
 }
 // ---- layer validation ---------------------------------------------------------
 function issueToError(issue, file, located) {
@@ -129,5 +155,6 @@ export function validateLayer(raw, file, located) {
     const canonical = canonicalizeLayer(result.data, file, located);
     if ('error' in canonical)
         return canonical;
-    return upgraded.notes.length ? { ...canonical, deprecations: upgraded.notes.map((n) => `${file}: ${n}`) } : canonical;
+    const notes = [...upgraded.notes, ...canonical.notes];
+    return notes.length ? { config: canonical.config, deprecations: notes.map((n) => `${file}: ${n}`) } : { config: canonical.config };
 }

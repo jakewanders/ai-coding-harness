@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { isOwnDocFile } from './events.js';
 export { workdirFor, readLocal, writeLocal } from './local.js';
 export const SHARED_DOCS = ['source.md', 'requirement.md', 'related.md', 'plan.md', 'digest.md'];
 const REVIEW_RE = /^reviews\/cycle-\d+\.json$/;
@@ -83,6 +84,10 @@ export function materialize(storeRoot, workdir, state) {
     for (const [name, rel] of Object.entries(state.docs ?? {})) {
         if (!isSharedDoc(name))
             continue;
+        if (!isOwnDocFile(state.repo, state.id, name, rel)) {
+            rejected.push(name);
+            continue;
+        }
         let src;
         try {
             src = fs.realpathSync(path.join(storeRoot, rel));
@@ -182,7 +187,7 @@ export function staleDocs(storeRoot, workdir, state, docs) {
 /**
  * Read-only: the store's current version of shared doc `name` for a unit, as
  * pinned by its doc.written events, or null when there is none or the pinned
- * file is missing, a symlink out of the store, or not a regular file. Writes nothing.
+ * file is outside the unit's own docs (R57), missing, a symlink out of the store, or not a regular file. Writes nothing.
  */
 export function readSharedDoc(storeRoot, state, name) {
     return readPinned(storeRoot, state, name)?.toString('utf8') ?? null;
@@ -191,7 +196,7 @@ function readPinned(storeRoot, state, name) {
     if (!isSharedDoc(name))
         return null;
     const rel = state.docs?.[name];
-    if (!rel)
+    if (!rel || !isOwnDocFile(state.repo, state.id, name, rel))
         return null;
     try {
         const realStore = fs.realpathSync(storeRoot);

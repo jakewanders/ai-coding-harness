@@ -1,4 +1,5 @@
-export declare const INDEX_SCHEMA = 1;
+/** Version of the digest cache; a cache of any other version is rebuilt (R56). 2: digests found by their shape. */
+export declare const INDEX_SCHEMA = 2;
 export interface DigestEntry {
     id: string;
     repo: string;
@@ -9,7 +10,7 @@ export interface DigestEntry {
     updated_at: string;
 }
 export interface DigestIndex {
-    schema: 1;
+    schema: typeof INDEX_SCHEMA;
     entries: DigestEntry[];
 }
 export interface Digest {
@@ -40,8 +41,11 @@ export declare function renderDigest(id: string, digest: Digest): string;
 export declare function parseDigest(md: string): Digest;
 /**
  * Every unit in the store with a current `digest.md` doc: its namespace, id,
- * the doc's content and when it was written. Only units with a
- * `docs/digest.md` directory are replayed.
+ * the doc's content and when it was written. A unit is found by its whole
+ * shape, `<ns>/units/<id>/docs/digest.md` beside `<ns>/units/<id>/events`
+ * (R56), so a namespace with a segment named `units` (`example.com/acme/units`,
+ * `units/units`) is walked through, not mistaken for a unit container. Only
+ * those units are replayed.
  */
 export declare function findDigests(vault: string): Array<{
     repo: string;

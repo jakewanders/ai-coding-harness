@@ -1,9 +1,14 @@
 import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
-import { repoNamespace } from '../../src/store/paths.js';
+import { canonicalNamespace, repoNamespace } from '../../src/store/paths.js';
 
 const FALLBACK = 'local/dir';
-const ns = (url: string) => repoNamespace(url, 'dir');
+/** Every remote any test here derives a namespace from, for the canonical-form check at the end. */
+const derived = new Set<string>();
+const ns = (url: string) => {
+  derived.add(url);
+  return repoNamespace(url, 'dir');
+};
 /** A segment that had to be rewritten: its slug plus a hash of the decoded, lowercased value. */
 const hashed = (slug: string, decoded: string) =>
   `${slug}-${createHash('sha256').update(decoded.toLowerCase(), 'utf8').digest('hex').slice(0, 6)}`;
@@ -148,11 +153,7 @@ describe('repoNamespace: credentials and queries', () => {
     'https://ada@corp.test:s3cr3t@example.test/o/r.git',
     'https://user:s3#cr3t@example.test/o/r.git',
     's3cr3t@example.test:o/r.git',
-    'https://example.test/o/r.git?token=s3cr3t',
-    'https://example.test/o/r.git/?token=s3cr3t',
-    'https://example.test/o/r.git?next=https://user:s3cr3t@mirror.test/x',
     'https://example.test/o/r.git#token=s3cr3t',
-    'git@example.test:o/r.git?token=s3cr3t',
   ])('%s names only the repo', (url) => {
     expect(ns(url)).toBe('example.test/o/r');
   });
@@ -170,12 +171,17 @@ describe('repoNamespace: credentials and queries', () => {
     expect(ns(url)).toBe(FALLBACK);
   });
 
-  // Without `.git` before it, a query may be what names the repo, so dropping it would merge repos.
+  // A query may be what names the repo, so dropping it would merge repos; and it may hold a token (R58).
   it.each([
     'https://example.test/o/r?token=s3cr3t',
     'https://example.test/cgi-bin/serve?repo=web.git',
     'git@example.test:o/what?',
-  ])('%s falls back when its query may name the repo', (url) => {
+    'https://example.test/o/r.git?token=s3cr3t',
+    'https://example.test/o/r.git/?token=s3cr3t',
+    'https://example.test/o/r.git?next=https://user:s3cr3t@mirror.test/x',
+    'git@example.test:o/r.git?token=s3cr3t',
+    'https://example.test/serve.git?repo=a',
+  ])('%s falls back on any query', (url) => {
     expect(ns(url)).toBe(FALLBACK);
   });
 
@@ -219,5 +225,13 @@ describe('repoNamespace: hostile remotes', () => {
       return got !== FALLBACK && !got.split('/').every((s) => SEGMENT.test(s));
     });
     expect(bad.slice(0, 10)).toEqual([]);
+  });
+});
+
+describe('canonicalNamespace over every remote above (R55)', () => {
+  it('leaves each derived namespace as it is', () => {
+    expect(derived.size).toBeGreaterThan(1000);
+    const moved = [...derived].map((url) => [url, ns(url)]).filter(([, got]) => canonicalNamespace(got!) !== got);
+    expect(moved.slice(0, 10)).toEqual([]);
   });
 });

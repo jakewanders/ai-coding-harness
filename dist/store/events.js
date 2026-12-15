@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { z } from 'zod';
-import { isSafeId } from './local.js';
+import { isSafeId, isSafeNamespace } from './local.js';
 import { CommitRecordSchema, EvidenceRecordSchema, PrRecordSchema, REVIEW_VERDICTS, ReportSchema, RunRecordSchema, SOURCE_KINDS, STAGE_NAMES, ThreadSchema, UNIT_KINDS, } from './schema.js';
 /** Version of the event file format. */
 export const EVENT_SCHEMA = 1;
@@ -108,6 +108,18 @@ export const EventSchema = z
     if (e.ledger !== undefined && !isSafeId(e.ledger))
         ctx.addIssue({ code: 'custom', message: 'ledger is not a safe id' });
 });
+const FILE_SEGMENT = /^(?!\.)[A-Za-z0-9._-]+$/;
+/**
+ * Whether `file` is where a version of doc `name` of unit `unit` in namespace `repo` lives (R57):
+ * `<repo>/units/<unit>/docs/<name>/<one file name>`. Anything else, such as the store's `.git` or another unit's
+ * docs, is refused by replay and by both doc readers.
+ */
+export function isOwnDocFile(repo, unit, name, file) {
+    if (!isSafeNamespace(repo) || !isSafeId(unit) || !name.split('/').every((seg) => FILE_SEGMENT.test(seg)))
+        return false;
+    const prefix = `${repo}/units/${unit}/docs/${name}/`;
+    return file.startsWith(prefix) && FILE_SEGMENT.test(file.slice(prefix.length));
+}
 const pad = (n, w) => String(n).padStart(w, '0');
 /** Sortable event id: UTC timestamp, short hash of the actor email, 4 random hex chars. */
 export function newEventId(at, actor, rand = () => randomBytes(2).toString('hex')) {

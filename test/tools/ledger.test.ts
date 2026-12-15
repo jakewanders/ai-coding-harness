@@ -68,7 +68,10 @@ describe('ledger add and list', () => {
     expect((await dispatch(ledgerTool, { action: 'close', entry: 'L-ZZZZZZ', reason: 'x' }, ctx)).envelope.ok).toBe(false);
     expect((await dispatch(ledgerTool, { action: 'close', entry: '../x', reason: 'x' }, ctx)).envelope.ok).toBe(false);
     expect((await dispatch(ledgerTool, { action: 'add', kind: 'ask', text: 't', repo: '../../escape' }, ctx)).envelope.ok).toBe(false);
-    expect((await dispatch(ledgerTool, { action: 'list', repo: '../../escape' }, ctx)).envelope.data).toMatchObject({ entries: [] });
+    // R55: a typed repo that cannot be a namespace is an error, not an empty list.
+    const list = await dispatch(ledgerTool, { action: 'list', repo: '../../escape' }, ctx);
+    expect(list.envelope.ok).toBe(false);
+    expect(list.envelope.summary).toMatch(/not a repo namespace/);
   });
 
   it('ledger ids from two actors never collide', async () => {

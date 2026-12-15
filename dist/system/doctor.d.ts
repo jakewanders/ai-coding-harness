@@ -16,7 +16,7 @@ export interface DoctorReport {
         rules: number;
     }>;
     environments: NonNullable<HarnessConfig['environments']>;
-    /** The team store clone (`team.path`, or HARNESS_VAULT): its git remote, and the `team.remote` the config asks for. */
+    /** The team store clone (`team.path`, or HARNESS_VAULT): its git remote with any credential hidden (R54), and the `team.remote` the config asks for. */
     vault: {
         path: string;
         exists: boolean;

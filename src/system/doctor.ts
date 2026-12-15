@@ -11,6 +11,9 @@ import { remoteUrl } from '../git/exec.js';
 import { VERSION } from '../index.js';
 import type { ToolContext } from '../registry/tools.js';
 import { homeRelative } from '../store/paths.js';
+import { displayRemote } from '../store/remote.js';
+
+const shownRemote = (url: string | null): string | null => (url === null ? null : displayRemote(url));
 
 export interface DoctorReport {
   profile: InferredProfile;
@@ -20,7 +23,7 @@ export interface DoctorReport {
   roles: Record<RoleName, string[] | 'unwired'>;
   kits: Array<{ name: string; dir: string; docs: number; rules: number }>;
   environments: NonNullable<HarnessConfig['environments']>;
-  /** The team store clone (`team.path`, or HARNESS_VAULT): its git remote, and the `team.remote` the config asks for. */
+  /** The team store clone (`team.path`, or HARNESS_VAULT): its git remote with any credential hidden (R54), and the `team.remote` the config asks for. */
   vault: { path: string; exists: boolean; git: boolean; remote: string | null; configured_remote: string | null };
   build: { dist: boolean; version: string | null; matches: boolean };
   proposed_repo_config: string;
@@ -63,7 +66,7 @@ export function runDoctor(ctx: ToolContext): DoctorReport {
     roles: roleWiring(ctx.config.config),
     kits: ctx.config.kits.map((k) => ({ name: k.name, dir: k.dir, docs: k.docs.length, rules: k.rules.length })),
     environments: ctx.config.config.environments ?? [],
-    vault: { path: homeRelative(ctx.vault), exists: fs.existsSync(ctx.vault), git: vaultGit, remote: vaultGit ? remoteUrl(ctx.vault) : null, configured_remote: ctx.config.config.team?.remote ?? null },
+    vault: { path: homeRelative(ctx.vault), exists: fs.existsSync(ctx.vault), git: vaultGit, remote: vaultGit ? shownRemote(remoteUrl(ctx.vault)) : null, configured_remote: shownRemote(ctx.config.config.team?.remote ?? null) },
     build: buildHealth(ctx.root),
     proposed_repo_config: proposeRepoConfig(profile),
   };

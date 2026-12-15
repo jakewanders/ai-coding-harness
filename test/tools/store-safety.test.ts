@@ -94,7 +94,9 @@ describe('unit ids (C1)', () => {
       newLedgerId(),
     ];
     for (const id of derived) expect(isSafeId(id!), id!).toBe(true);
-    expect(isSafeNamespace('github.com/Acme/caf\u00e9 app~2')).toBe(true);
+    // R57: a namespace segment is ASCII letters, digits, `.`, `_` and `-`, not starting with a dot.
+    expect(isSafeNamespace('github.com/Acme/caf\u00e9 app~2')).toBe(false);
+    expect(isSafeNamespace('github.com/Acme/cafe-app-2')).toBe(true);
   });
 
   it.each(['CAFE\u0301-1', '\u00c4B-1', 'my unit', 'PR#12'])('a committed unit %j is skipped alike by both read paths', async (id) => {

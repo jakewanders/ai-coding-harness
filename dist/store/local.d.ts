@@ -1,3 +1,5 @@
+import { isSafeNamespace } from './paths.js';
+export { isSafeNamespace };
 /** Longest unit or ledger id, so an instruction can always carry the whole id. */
 export declare const MAX_ID = 100;
 /** Control, format, line and paragraph separator characters, and lone surrogates. */
@@ -9,8 +11,6 @@ export declare const ID_RULE = "an id starts with a letter or digit, has only le
  * instruction and a pathspec. Namespace segments are not ids; see isSafeNamespace.
  */
 export declare function isSafeId(id: string): boolean;
-/** A repo namespace usable as a relative path: non-empty `/`-separated segments, none `.`/`..`, no backslash or NUL. */
-export declare function isSafeNamespace(ns: string): boolean;
 /** Path of a unit's local working directory, validated but not created. */
 export declare function workdirPath(env: NodeJS.ProcessEnv, ns: string, id: string): string;
 /** Local working directory for a unit; creates reviews/, runs/ and drafts/. */

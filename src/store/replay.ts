@@ -1,5 +1,5 @@
 import { REPORT_FLOWS, markAnswered, openQuestions } from '../conductor/questions.js';
-import { EVENT_DATA_SCHEMAS, EVENT_TYPES, EVENT_SCHEMA, type EventData, type EventType, type HarnessEvent } from './events.js';
+import { EVENT_DATA_SCHEMAS, EVENT_TYPES, EVENT_SCHEMA, isOwnDocFile, type EventData, type EventType, type HarnessEvent } from './events.js';
 import type { LedgerEntry } from './ledger.js';
 import { own } from './own.js';
 import { createState, type UnitState } from './state.js';
@@ -108,6 +108,9 @@ function step(state: UnitState, ev: HarnessEvent): UnitState | string {
       return { ...state, depends: [...data<'depends.set'>(ev).on] };
     case 'doc.written': {
       const d = data<'doc.written'>(ev);
+      if (ev.repo !== state.repo || ev.unit !== state.id || !isOwnDocFile(state.repo, state.id, d.name, d.file)) {
+        return `doc ${d.name} points outside this unit's docs`;
+      }
       return { ...state, docs: { ...(state.docs ?? {}), [d.name]: d.file } };
     }
     case 'field.set': {

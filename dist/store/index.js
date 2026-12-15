@@ -5,7 +5,8 @@ import { readEvents, storeHead } from './log.js';
 import { cacheRoot } from './paths.js';
 import { replayUnit } from './replay.js';
 import { readSharedDoc } from './workdir.js';
-export const INDEX_SCHEMA = 1;
+/** Version of the digest cache; a cache of any other version is rebuilt (R56). 2: digests found by their shape. */
+export const INDEX_SCHEMA = 2;
 const STOPWORDS = new Set([
     'a', 'an', 'and', 'are', 'as', 'at', 'be', 'by', 'for', 'from', 'has', 'he', 'in', 'is', 'it', 'its', 'of', 'on',
     'or', 'that', 'the', 'to', 'was', 'were', 'will', 'with', 'we', 'this', 'these', 'those', 'not', 'but', 'so',
@@ -27,7 +28,7 @@ export function indexPath(env = process.env) {
 function readCache(file) {
     try {
         const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
-        if (!Array.isArray(raw.entries) || typeof raw.store !== 'string')
+        if (raw.schema !== INDEX_SCHEMA || !Array.isArray(raw.entries) || typeof raw.store !== 'string')
             return null;
         return { schema: INDEX_SCHEMA, store: raw.store, head: typeof raw.head === 'string' ? raw.head : null, entries: raw.entries };
     }
@@ -94,39 +95,51 @@ export function parseDigest(md) {
 }
 /**
  * Every unit in the store with a current `digest.md` doc: its namespace, id,
- * the doc's content and when it was written. Only units with a
- * `docs/digest.md` directory are replayed.
+ * the doc's content and when it was written. A unit is found by its whole
+ * shape, `<ns>/units/<id>/docs/digest.md` beside `<ns>/units/<id>/events`
+ * (R56), so a namespace with a segment named `units` (`example.com/acme/units`,
+ * `units/units`) is walked through, not mistaken for a unit container. Only
+ * those units are replayed.
  */
 export function findDigests(vault) {
     const out = [];
-    const walk = (dir, segments) => {
-        if (!fs.existsSync(dir))
-            return;
-        for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-            if (!entry.isDirectory() || entry.name === '.git')
-                continue;
-            const abs = path.join(dir, entry.name);
-            if (entry.name === 'units') {
-                for (const unit of fs.readdirSync(abs, { withFileTypes: true })) {
-                    if (!unit.isDirectory() || !isSafeId(unit.name) || !fs.existsSync(path.join(abs, unit.name, 'docs', 'digest.md')))
-                        continue;
-                    // The unit's current digest.md is the doc its events last pinned.
-                    const { events } = readEvents(vault, path.join(abs, unit.name, 'events'));
-                    const { state } = replayUnit(events);
-                    const rel = state?.docs?.['digest.md'];
-                    const content = state ? readSharedDoc(vault, state, 'digest.md') : null;
-                    const written = events.filter((e) => e.type === 'doc.written' && e.data.file === rel).at(-1);
-                    if (content !== null && written)
-                        out.push({ repo: segments.join('/'), id: unit.name, content, at: written.at });
-                }
-            }
-            else {
-                walk(abs, [...segments, entry.name]);
-            }
+    const isDir = (p) => {
+        try {
+            return fs.lstatSync(p).isDirectory();
+        }
+        catch {
+            return false;
         }
     };
-    walk(vault, []);
+    const walk = (dir, segments) => {
+        for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+            // No namespace segment starts with a dot, so `.git` and the like are never walked.
+            if (!entry.isDirectory() || entry.name.startsWith('.'))
+                continue;
+            const abs = path.join(dir, entry.name);
+            const ns = segments.slice(0, -1);
+            if (segments.at(-1) === 'units' && ns.length > 0 && isSafeId(entry.name)
+                && isDir(path.join(abs, 'docs', 'digest.md')) && isDir(path.join(abs, 'events'))) {
+                const digest = unitDigest(vault, abs);
+                if (digest)
+                    out.push({ repo: ns.join('/'), id: entry.name, ...digest });
+                continue;
+            }
+            walk(abs, [...segments, entry.name]);
+        }
+    };
+    if (isDir(vault))
+        walk(vault, []);
     return out;
+}
+/** The current digest.md of the unit at `dir`: the doc its events last pinned, and when it was written. */
+function unitDigest(vault, dir) {
+    const { events } = readEvents(vault, path.join(dir, 'events'));
+    const { state } = replayUnit(events);
+    const rel = state?.docs?.['digest.md'];
+    const content = state ? readSharedDoc(vault, state, 'digest.md') : null;
+    const written = events.filter((e) => e.type === 'doc.written' && e.data.file === rel).at(-1);
+    return content !== null && written ? { content, at: written.at } : null;
 }
 /** Rebuild the index from every unit's current digest.md doc and write the cache, stamped with the store head. */
 export function rebuildIndex(vault, env = process.env) {

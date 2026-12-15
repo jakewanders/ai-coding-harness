@@ -269,6 +269,12 @@ export declare const EVENT_DATA_SCHEMAS: {
 export type EventData<T extends EventType> = z.infer<(typeof EVENT_DATA_SCHEMAS)[T]>;
 /** Validates a whole event file: envelope, per-type data, and the unit/ledger addressing rule. */
 export declare const EventSchema: z.ZodType<HarnessEvent>;
+/**
+ * Whether `file` is where a version of doc `name` of unit `unit` in namespace `repo` lives (R57):
+ * `<repo>/units/<unit>/docs/<name>/<one file name>`. Anything else, such as the store's `.git` or another unit's
+ * docs, is refused by replay and by both doc readers.
+ */
+export declare function isOwnDocFile(repo: string, unit: string, name: string, file: string): boolean;
 /** Sortable event id: UTC timestamp, short hash of the actor email, 4 random hex chars. */
 export declare function newEventId(at: Date, actor: Actor, rand?: () => string): string;
 /** Ledger entry id: `L-` plus 6 Crockford base32 characters. */

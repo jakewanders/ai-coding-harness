@@ -24,7 +24,7 @@ export type UnitCreatedData = EventData<'unit.created'>;
 export interface LoadNotes {
   /** Event files or events replay skipped, with the reason. */
   skipped: Array<{ ref: string; reason: string }>;
-  /** Docs refused by materialize (symlink or outside the store). */
+  /** Docs refused by materialize (outside the unit's own docs, a symlink, or outside the store). */
   rejected: string[];
   /** Docs edited locally and not yet captured, so the store version was not copied in. */
   keptLocal: string[];
@@ -163,6 +163,13 @@ function commitStream(
     actor,
     data: d.data,
   })) as HarnessEvent[];
+  // The namespace and every path become committed paths, which deleting a file later never removes from history:
+  // screen them before anything is written (R54).
+  const pathScreen = screenOutgoing([
+    { where: 'namespace', text: ns, kind: 'doc' },
+    ...docFiles.map((d) => ({ where: `doc ${d.name} path`, text: d.rel, kind: 'doc' as const })),
+  ]);
+  if (!pathScreen.ok) throw new ScreenError(pathScreen.findings);
   const raw = build([...drafts, ...docDrafts]);
   for (const ev of raw) {
     const p = EventSchema.safeParse(ev);

@@ -1,5 +1,5 @@
 import { REPORT_FLOWS, markAnswered, openQuestions } from '../conductor/questions.js';
-import { EVENT_DATA_SCHEMAS, EVENT_TYPES, EVENT_SCHEMA } from './events.js';
+import { EVENT_DATA_SCHEMAS, EVENT_TYPES, EVENT_SCHEMA, isOwnDocFile } from './events.js';
 import { own } from './own.js';
 import { createState } from './state.js';
 import { applyTransition } from './transition.js';
@@ -102,6 +102,9 @@ function step(state, ev) {
             return { ...state, depends: [...data(ev).on] };
         case 'doc.written': {
             const d = data(ev);
+            if (ev.repo !== state.repo || ev.unit !== state.id || !isOwnDocFile(state.repo, state.id, d.name, d.file)) {
+                return `doc ${d.name} points outside this unit's docs`;
+            }
             return { ...state, docs: { ...(state.docs ?? {}), [d.name]: d.file } };
         }
         case 'field.set': {
