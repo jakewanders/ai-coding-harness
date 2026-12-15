@@ -45,7 +45,8 @@ async function main() {
       process.stderr.write(`BLOCKED: ${BUILD_HINT}\n`);
       process.exit(2);
     }
-    process.stdout.write(JSON.stringify({ systemMessage: `warning: harness hooks not built; safety guards inactive for this command (${detail}). Run npm install && npm run build.` }) + '\n');
+    const what = guard === 'session_start' ? 'no team summary or session id this session' : 'safety guards inactive for this command';
+    process.stdout.write(JSON.stringify({ systemMessage: `warning: harness hooks not built; ${what} (${detail}). Run npm install && npm run build.` }) + '\n');
     process.exit(0);
   }
   try {
@@ -56,7 +57,8 @@ async function main() {
   } catch (e) {
     const command = commandOf(payload);
     const dangerous = guard === 'pre-bash' && DANGEROUS.some((re) => re.test(command));
-    const msg = e && e.stack ? e.stack : String(e);
+    // A session start never shows a stack trace; the guards keep theirs for debugging a blocked command.
+    const msg = guard === 'session_start' ? (e && e.message ? String(e.message).split('\n')[0] : String(e)) : e && e.stack ? e.stack : String(e);
     if (dangerous) {
       process.stdout.write(JSON.stringify({ decision: 'block', reason: `harness hook failed while checking a dangerous command: ${msg}` }) + '\n');
       process.exit(2);

@@ -36,6 +36,14 @@ export declare function fetchThrottled(root: string, opts?: {
 /** How many local commits have not reached the team remote yet; 0 for a solo store (or no store). */
 export declare function pendingCount(root: string): number;
 /**
+ * Why sync is stuck, read from the store's refs with local git only (no network), or null. Sync keeps a refused
+ * upstream in its incoming ref and never moves the accepted one, so a refusal stays visible here until it is fixed:
+ * - the upstream was rewritten (R75): the accepted upstream is not in what was fetched;
+ * - the fetched range was refused (R73): it is not in the local branch and the incoming check says no.
+ * A range that is merely not applied yet (another process between its fetch and its integration) is not stuck.
+ */
+export declare function syncRefusal(root: string): string | null;
+/**
  * Whether the store file at `rel` is on the team remote, as far as this machine knows: the last upstream it
  * accepted has it. Local only (no network); false for a solo store or before the first push.
  */

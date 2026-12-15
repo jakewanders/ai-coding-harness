@@ -69,8 +69,29 @@ function ago(mins: number): string {
 }
 
 /** The holder's name, safe to show in messages. */
-export function holderName(claim: NonNullable<UnitState['claim']>): string {
+export function holderName(claim: Pick<NonNullable<UnitState['claim']>, 'name' | 'email'>): string {
   return safeText(claim.name) || safeText(claim.email.split('@')[0] ?? '') || 'someone';
+}
+
+/** Holder names that two or more people (emails) go by among these units' claims and creators. */
+export function sharedNames(states: Iterable<UnitState>): Set<string> {
+  const emails = new Map<string, Set<string>>();
+  const add = (name: string, email: string): void => {
+    const set = emails.get(name) ?? new Set<string>();
+    set.add(email.toLowerCase());
+    emails.set(name, set);
+  };
+  for (const s of states) {
+    if (s.claim) add(holderName(s.claim), s.claim.email);
+    if (s.created_by) add(holderName(s.created_by), s.created_by.email);
+  }
+  return new Set([...emails].filter(([, set]) => set.size > 1).map(([name]) => name));
+}
+
+/** Who holds a claim, as status and list show it: the name, plus the email's local part when the name is shared. */
+export function holderLabel(claim: Pick<NonNullable<UnitState['claim']>, 'name' | 'email'>, shared: Set<string>): string {
+  const name = holderName(claim);
+  return shared.has(name) ? `${name} (${safeText(claim.email.split('@')[0] ?? '')})` : name;
 }
 
 const shortAgent = (agent: string): string => safeText(agent).slice(0, 8) || 'unknown';

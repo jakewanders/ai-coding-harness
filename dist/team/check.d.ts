@@ -27,7 +27,11 @@ export declare const asksUser: (w: StartWarning) => boolean;
 /** Most unit ids one response lists. */
 export declare const MAX_LISTED = 20;
 /** The holder's name, safe to show in messages. */
-export declare function holderName(claim: NonNullable<UnitState['claim']>): string;
+export declare function holderName(claim: Pick<NonNullable<UnitState['claim']>, 'name' | 'email'>): string;
+/** Holder names that two or more people (emails) go by among these units' claims and creators. */
+export declare function sharedNames(states: Iterable<UnitState>): Set<string>;
+/** Who holds a claim, as status and list show it: the name, plus the email's local part when the name is shared. */
+export declare function holderLabel(claim: Pick<NonNullable<UnitState['claim']>, 'name' | 'email'>, shared: Set<string>): string;
 /** `a, b and c`; past `shown` items, `a, b and 7 more`. */
 export declare function list(items: string[], shown?: number): string;
 /** Warnings as a response carries them: each unit list capped. The token is computed over the full ones. */

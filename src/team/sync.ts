@@ -154,6 +154,12 @@ function fetchRemote(root: string, timeoutMs: number): { ok: boolean; detail: st
   return r.ok ? { ok: true, detail: 'fetched' } : { ok: false, detail: scrubDetail(`fetch failed: ${r.stderr || 'no output'}`) };
 }
 
+/** The refusal of an upstream that no longer holds what this store last accepted from it (R75). */
+function rewrittenDetail(branch: string, accepted: string): string {
+  return `refused: the team repo's history was rewritten upstream (its ${branch} no longer contains ${accepted.slice(0, 12)}). ` +
+    'Nothing was applied and local commits are kept. To recover, whoever rewrote it restores the old history, or everyone joins the team again';
+}
+
 /**
  * Bring the fetched upstream into the store's branch, under the write lock: undo a rebase a killed process left,
  * unstage leftovers, check the incoming range (R73), then fast-forward, or rebase the local commits onto it.
@@ -168,11 +174,7 @@ function integrate(root: string): { ok: boolean; detail: string } {
       const up = revParse(root, incomingRef(branch));
       const accepted = revParse(root, upstreamRef(branch));
       if (accepted && (!up || !isAncestor(root, accepted, up))) {
-        return {
-          ok: false,
-          detail: `refused: the team repo's history was rewritten upstream (its ${branch} no longer contains ${accepted.slice(0, 12)}). ` +
-            'Nothing was applied and local commits are kept. To recover, whoever rewrote it restores the old history, or everyone joins the team again',
-        };
+        return { ok: false, detail: rewrittenDetail(branch, accepted) };
       }
       if (!up) return { ok: true, detail: 'the team remote has no commits yet' };
       const accept = (): void => void git(['update-ref', upstreamRef(branch), up], root, storeEnv());
@@ -276,6 +278,29 @@ export function pendingCount(root: string): number {
   const store = checkStore(root);
   if (!store.ok || store.solo) return 0;
   return pending(root, storeBranch(root));
+}
+
+/**
+ * Why sync is stuck, read from the store's refs with local git only (no network), or null. Sync keeps a refused
+ * upstream in its incoming ref and never moves the accepted one, so a refusal stays visible here until it is fixed:
+ * - the upstream was rewritten (R75): the accepted upstream is not in what was fetched;
+ * - the fetched range was refused (R73): it is not in the local branch and the incoming check says no.
+ * A range that is merely not applied yet (another process between its fetch and its integration) is not stuck.
+ */
+export function syncRefusal(root: string): string | null {
+  const store = checkStore(root);
+  if (!store.ok || store.solo) return null;
+  const branch = storeBranch(root);
+  const up = revParse(root, incomingRef(branch));
+  const accepted = revParse(root, upstreamRef(branch));
+  if (!up) return null; // never fetched, or the branch is gone upstream (not told apart from a failed fetch here)
+  if (accepted && !isAncestor(root, accepted, up)) {
+    return rewrittenDetail(branch, accepted);
+  }
+  const base = revParse(root, `refs/heads/${branch}`);
+  if (base && isAncestor(root, up, base)) return null;
+  const verdict = validateIncoming(root, base, up);
+  return verdict.ok ? null : scrubDetail(verdict.detail);
 }
 
 /**

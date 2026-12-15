@@ -39,6 +39,27 @@ function ago(mins) {
 export function holderName(claim) {
     return safeText(claim.name) || safeText(claim.email.split('@')[0] ?? '') || 'someone';
 }
+/** Holder names that two or more people (emails) go by among these units' claims and creators. */
+export function sharedNames(states) {
+    const emails = new Map();
+    const add = (name, email) => {
+        const set = emails.get(name) ?? new Set();
+        set.add(email.toLowerCase());
+        emails.set(name, set);
+    };
+    for (const s of states) {
+        if (s.claim)
+            add(holderName(s.claim), s.claim.email);
+        if (s.created_by)
+            add(holderName(s.created_by), s.created_by.email);
+    }
+    return new Set([...emails].filter(([, set]) => set.size > 1).map(([name]) => name));
+}
+/** Who holds a claim, as status and list show it: the name, plus the email's local part when the name is shared. */
+export function holderLabel(claim, shared) {
+    const name = holderName(claim);
+    return shared.has(name) ? `${name} (${safeText(claim.email.split('@')[0] ?? '')})` : name;
+}
 const shortAgent = (agent) => safeText(agent).slice(0, 8) || 'unknown';
 const claimId = (claim) => claim.id ?? `${claim.email}|${claim.agent}|${claim.at}`;
 /** `a, b and c`; past `shown` items, `a, b and 7 more`. */

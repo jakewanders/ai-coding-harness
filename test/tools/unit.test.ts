@@ -104,12 +104,34 @@ describe('unit status and list', () => {
     await dispatch(unitTool, { action: 'start', source: 'text', id: 'ABC-1', text: 'a', mode: 'sketch' }, ctx);
     await startAnother(ctx, { source: 'text', id: 'ABC-2', text: 'b' });
     const status = await dispatch(unitTool, { action: 'status', id: 'ABC-1' }, ctx);
-    expect(status.text.split('\n')[0]).toBe('ABC-1 · define · cycle 0 · sketch · no branch');
+    expect(status.text.split('\n')[0]).toBe('ABC-1 · define · cycle 0 · sketch · no branch · held by Harness Test');
     const list = await dispatch(unitTool, { action: 'list' }, ctx);
     const units = (list.envelope.data as { units: Array<{ id: string }> }).units;
     expect(units.map((u) => u.id).sort()).toEqual(['ABC-1', 'ABC-2']);
     const missing = await dispatch(unitTool, { action: 'status', id: 'ZZZ-9' }, ctx);
     expect(missing.envelope.ok).toBe(false);
+  });
+
+  it('status and list show the claim holder, telling apart two people with the same name, and unclaimed units', async () => {
+    const ctx = ctxInRepo();
+    const sam1 = { ...ctx, actor: { email: 'sam@one.example', name: 'Sam Ito', agent: 's1', machine: 'm1' } };
+    const sam2 = { ...ctx, actor: { email: 'sito@two.example', name: 'Sam Ito', agent: 's2', machine: 'm2' } };
+    const ann = { ...ctx, actor: { email: 'ann@example.test', name: 'Ann\u001b[2J Lee', agent: 'a1', machine: 'm3' } };
+    for (const [c, id] of [[sam1, 'H-1'], [sam2, 'H-2'], [ann, 'H-3'], [ann, 'H-4']] as const) {
+      const r = await dispatch(unitTool, { action: 'start', source: 'ticket', ref: id }, c);
+      expect(r.envelope.ok, r.text).toBe(true);
+    }
+    expect((await dispatch(unitTool, { action: 'release', id: 'H-4' }, ann)).envelope.ok).toBe(true);
+    const line = async (id: string) => (await dispatch(unitTool, { action: 'status', id }, ctx)).text.split('\n')[0];
+    expect(await line('H-1')).toMatch(/ · held by Sam Ito \(sam\)$/);
+    expect(await line('H-2')).toMatch(/ · held by Sam Ito \(sito\)$/);
+    expect(await line('H-3')).toMatch(/ · held by Ann \[2J Lee$/);
+    expect(await line('H-4')).toMatch(/ · unclaimed$/);
+    const status = await dispatch(unitTool, { action: 'status', id: 'H-1' }, ctx);
+    expect(status.envelope.data).toMatchObject({ id: 'H-1', holder: 'Sam Ito (sam)' });
+    const list = await dispatch(unitTool, { action: 'list' }, ctx);
+    expect(list.text.split('\n').slice(0, 4).map((l) => l.split(' · ').at(-1))).toEqual(['held by Sam Ito (sam)', 'held by Sam Ito (sito)', 'held by Ann [2J Lee', 'unclaimed']);
+    expect((list.envelope.data as { units: Array<{ holder: string | null }> }).units.map((u) => u.holder)).toEqual(['Sam Ito (sam)', 'Sam Ito (sito)', 'Ann [2J Lee', null]);
   });
 });
 

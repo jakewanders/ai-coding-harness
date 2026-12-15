@@ -19,7 +19,7 @@ import { own } from '../store/own.js';
 import { applyTransition } from '../store/transition.js';
 import { actorOf, canWrite, claimUnit, listUnitIds, loadUnit, note, record, refreshIfTentative, requireClaim, resolveUnit, toolNamespace, unreadableUnit, } from '../store/units.js';
 import { readSharedDoc } from '../store/workdir.js';
-import { MAX_LISTED, ackToken, asksUser, checkStart, holderName, idText, list, safeText, shownWarnings, unfinishedDependencies } from '../team/check.js';
+import { MAX_LISTED, ackToken, asksUser, checkStart, holderLabel, holderName, idText, list, safeText, sharedNames, shownWarnings, unfinishedDependencies, } from '../team/check.js';
 import { isDone, staleMinutesOf } from '../team/claims.js';
 import { ClaimRequiredError, decideClaim } from '../team/decide.js';
 import { loadTeamView } from '../team/view.js';
@@ -29,6 +29,10 @@ const MAX_DEPENDS = 50;
 const SOURCE_KINDS = ['ticket', 'pr', 'url', 'file', 'conversation', 'text'];
 function statusLine(s) {
     return `${s.id} · ${s.stage} · cycle ${s.cycle} · ${s.mode} · ${s.branch ?? 'no branch'}`;
+}
+/** The holder part of a status or list line (Run 6: same-name teammates are told apart by holderLabel). */
+function heldBy(holder) {
+    return holder === null ? 'unclaimed' : `held by ${holder}`;
 }
 function briefNext(id, why) {
     return [{ tool: 'unit', action: 'brief', why: `${why}; request the brief for ${id}` }];
@@ -222,26 +226,34 @@ export const unitTool = defineTool({
             },
         }),
         status: action({
-            describe: 'One-line status of a unit.',
+            describe: 'One-line status of a unit, with who holds its claim.',
             schema: z.object({ id: z.string().optional().describe('Unit id; defaults to the unit implied by the current branch.') }),
             handler: async (input, ctx) => {
                 const unit = resolveUnit(ctx, input.id, { materialize: false });
                 if (!unit)
                     return input.id ? notFound(input.id, ctx) : fail('unit status: no id given and none implied by the current branch');
                 const s = unit.state;
-                return result(statusLine(s), envelope(true, statusLine(s), { id: s.id, stage: s.stage, cycle: s.cycle, mode: s.mode, branch: s.branch, worktree: s.worktree, tracked: s.tracked }));
+                const holder = s.claim ? holderLabel(s.claim, sharedNames(loadTeamView(ctx, { ns: unit.ns, files: false }).units.values())) : null;
+                const line = `${statusLine(s)} · ${heldBy(holder)}`;
+                return result(line, envelope(true, line, { id: s.id, stage: s.stage, cycle: s.cycle, mode: s.mode, branch: s.branch, worktree: s.worktree, tracked: s.tracked, holder }));
             },
         }),
         list: action({
-            describe: 'List every unit in the current repo namespace.',
+            describe: 'List every unit in the current repo namespace, with who holds each claim.',
             schema: z.object({}),
             handler: async (_input, ctx) => {
                 const ns = toolNamespace(ctx);
-                const units = listUnitIds(ctx.vault, ns)
+                const loaded = listUnitIds(ctx.vault, ns)
                     .map((id) => loadUnit(ctx, id, { materialize: false, ns }))
-                    .filter((u) => u !== null)
-                    .map((u) => ({ id: u.id, stage: u.state.stage, cycle: u.state.cycle, mode: u.state.mode, branch: u.state.branch }));
-                const text = units.length ? units.map((u) => `${u.id} · ${u.stage} · cycle ${u.cycle} · ${u.mode} · ${u.branch ?? 'no branch'}`).join('\n') : `No units in ${ns}.`;
+                    .filter((u) => u !== null);
+                const shared = sharedNames(loaded.map((u) => u.state));
+                const units = loaded.map((u) => ({
+                    id: u.id, stage: u.state.stage, cycle: u.state.cycle, mode: u.state.mode, branch: u.state.branch,
+                    holder: u.state.claim ? holderLabel(u.state.claim, shared) : null,
+                }));
+                const text = units.length
+                    ? units.map((u) => `${u.id} · ${u.stage} · cycle ${u.cycle} · ${u.mode} · ${u.branch ?? 'no branch'} · ${heldBy(u.holder)}`).join('\n')
+                    : `No units in ${ns}.`;
                 return result(text, envelope(true, `${units.length} unit(s) in ${ns}`, { namespace: ns, units }));
             },
         }),

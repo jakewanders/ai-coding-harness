@@ -10,7 +10,7 @@ import { readSharedDoc } from '../store/workdir.js';
  * Every unit in the namespace, replayed from the local clone of the team store, with the files each is expected
  * to touch (the `Files:` lines and backticked paths in its requirement and plan) and has touched (its commits).
  * Reads the store only: no network, no workdirs, nothing written. One unit's bad history stops at that unit: a bad
- * id is left out, and a unit nothing can be replayed for is `unreadable`.
+ * id is left out, and a unit nothing can be replayed for is `unreadable`. `files: false` leaves the file lists empty.
  */
 export function loadTeamView(ctx, opts = {}) {
     const ns = opts.ns ?? toolNamespace(ctx);
@@ -28,7 +28,8 @@ export function loadTeamView(ctx, opts = {}) {
                 continue;
             }
             view.units.set(id, state);
-            view.files.set(id, { predicted: predictedFiles(ctx.vault, state), committed: committedFiles(state) });
+            if (opts.files !== false)
+                view.files.set(id, { predicted: predictedFiles(ctx.vault, state), committed: committedFiles(state) });
         }
         catch {
             if (!view.units.has(id))
