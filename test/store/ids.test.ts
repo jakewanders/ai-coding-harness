@@ -20,17 +20,43 @@ describe('startUnitId for a pr', () => {
     ['https://example.test/o/n/pull/7 ', 'pr-7'],
     [' #7 ', 'pr-7'],
     ['PR #7', 'pr-7'],
+    ['!7', 'pr-7'],
+    ['group/project!7', 'pr-7'],
+    ['group/sub/project!7', 'pr-7'],
+    ['MR !7', 'pr-7'],
+    ['mr 7', 'pr-7'],
+    ['PR !7', 'pr-7'],
+    ['pull/7', 'pr-7'],
+    ['merge_requests/7', 'pr-7'],
+    ['group/sub/project#7', 'pr-7'],
+    ['https://git.example.test/~ada/web/patches/12', 'pr-12'],
+    ['https://review.example.test/c/web/+/123', 'pr-123'],
+    ['https://review.example.test/c/web/+/123/2', 'pr-123'],
   ])('%j gives %s', (ref, id) => {
     expect(startUnitId({ source: 'pr', ref })).toBe(id);
+    expect(startUnitId({ source: 'pr', ref, text: 'the change' })).toBe(id);
   });
 
   it.each([
     'https://example.test/o/n/issues/3?next=/pull/9',
     'https://example.test/o/n/tree/v2#L120',
     'feature/retry-2',
-  ])('%j has no number in its path, so it gets a synthetic id', (ref) => {
+    'https://gitlab.example.test/o/n/-/issues/3',
+  ])('%j has no number in its path, so it gets a synthetic id from the ref', (ref) => {
     expect(startUnitId({ source: 'pr', ref })).toBe(syntheticId(ref));
-    expect(startUnitId({ source: 'pr', ref, text: 'the change' })).toBe(syntheticId('the change'));
+    expect(startUnitId({ source: 'pr', ref, text: 'the change' })).toBe(syntheticId(ref));
+  });
+
+  it('takes the synthetic id from the text only when there is no ref', () => {
+    expect(startUnitId({ source: 'pr', text: 'the change' })).toBe(syntheticId('the change'));
+    expect(startUnitId({ source: 'pr', ref: '  ', text: 'the change' })).toBe(syntheticId('the change'));
+  });
+
+  it('never gives two different refs with the same text one id', () => {
+    const a = startUnitId({ source: 'pr', ref: 'feature/a', text: 'Bump dependencies' });
+    const b = startUnitId({ source: 'pr', ref: 'feature/b', text: 'Bump dependencies' });
+    expect(a).not.toBe(b);
+    expect(startUnitId({ source: 'pr', ref: '!7', text: 'Bump dependencies' })).not.toBe(startUnitId({ source: 'pr', ref: '!8', text: 'Bump dependencies' }));
   });
 });
 
