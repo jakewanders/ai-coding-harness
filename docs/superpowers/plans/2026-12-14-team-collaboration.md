@@ -656,16 +656,16 @@ export function buildSnapshot(storeRoot: string, opts: { now: Date; staleMinutes
   - `null`
 - People are named by the latest `actor.name` seen for each email.
 
-- [ ] **Step 1: Write failing tests:**
+- [x] **Step 1: Write failing tests:**
   - `cards carry derived status and owner name`
   - `done older than 14 days is left out`
   - `counts per project per status`
   - `title comes from requirement heading`
   - `unknown events are counted in skipped and the snapshot still builds`
-- [ ] **Step 2:** Run. Expected: FAIL.
-- [ ] **Step 3:** Implement.
-- [ ] **Step 4:** Run. Expected: PASS.
-- [ ] **Step 5:** Commit: `feat(board): snapshot builder`.
+- [x] **Step 2:** Run. Expected: FAIL.
+- [x] **Step 3:** Implement.
+- [x] **Step 4:** Run. Expected: PASS.
+- [x] **Step 5:** Commit: `feat(board): snapshot builder`.
 
 ### Task 20: Board server and command
 
