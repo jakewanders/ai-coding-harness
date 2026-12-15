@@ -1,0 +1,53 @@
+import { ackToken, checkStart, holderName, safeText } from './check.js';
+import { claimRelation } from './claims.js';
+/** May `actor` record work on this unit? The holder may; the same person's later session may, by moving the claim. */
+export function decideWrite(state, actor, now, staleMinutes) {
+    const relation = claimRelation(state, actor, now, staleMinutes);
+    if (relation === 'mine')
+        return { kind: 'held' };
+    if (relation !== 'mine_resume')
+        return { kind: 'refused' };
+    const claim = state.claim;
+    return { kind: 'resume', claim: { takeover_of: claim.id ?? null, acknowledged: claim.acknowledged } };
+}
+/**
+ * What claiming `unitId` (or starting it, when the view has no such unit) does. Someone who may already write is
+ * never asked. Anyone else is asked about the warnings until `acknowledge` matches the token for those warnings.
+ */
+export function decideClaim(unitId, actor, view, now, staleMinutes, acknowledge) {
+    const state = view.units.get(unitId);
+    if (state) {
+        const write = decideWrite(state, actor, now, staleMinutes);
+        if (write.kind !== 'refused')
+            return write;
+    }
+    const warnings = checkStart(unitId, actor, view, now, staleMinutes);
+    if (warnings.length && acknowledge !== ackToken(unitId, warnings))
+        return { kind: 'confirm', warnings };
+    return { kind: 'take', claim: { takeover_of: state?.claim?.id ?? null, acknowledged: warnings.map((w) => w.code) } };
+}
+const CLAIM_FREE = ['answers.recorded', 'history.note', 'activity'];
+/** True when a write needs the claim: it records work, or it captures changed docs (even alongside notes only). */
+export function needsClaim(drafts, capturesDocs) {
+    return capturesDocs || drafts.some((d) => !CLAIM_FREE.includes(d.type));
+}
+/** The call needs a claim the actor does not hold. Empty `warnings`: the unit is free and only has to be claimed. */
+export class ClaimRequiredError extends Error {
+    id;
+    warnings;
+    confirmBy;
+    constructor(id, warnings, confirmBy) {
+        super(`unit "${safeText(id)}" needs a claim by this agent`);
+        this.id = id;
+        this.warnings = warnings;
+        this.confirmBy = confirmBy;
+        this.name = 'ClaimRequiredError';
+    }
+}
+/** Only the owner (the claim holder's email, whatever the session) answers a unit's questions (§5 D4). */
+export class NotOwnerError extends Error {
+    constructor(id, claim) {
+        super(`questions on ${safeText(id)} are for its owner, ${holderName(claim)}; only they can answer`);
+        this.name = 'NotOwnerError';
+    }
+}

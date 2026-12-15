@@ -3,6 +3,7 @@ import { cluster, jaccard, predictFiles } from '../../src/conductor/cluster.js';
 import { dispatch } from '../../src/registry/tools.js';
 import { stageEntry } from '../../src/registry/stages.js';
 import { unitTool } from '../../src/tools/unit.js';
+import { startAnother } from '../helpers/claims.js';
 import { makeCtx } from '../helpers/ctx.js';
 import { stateOf } from '../helpers/units.js';
 import { makeRepo } from '../helpers/git.js';
@@ -48,7 +49,8 @@ describe('cluster', () => {
 describe('unit link', () => {
   it('records batch siblings symmetrically', async () => {
     const ctx = makeCtx({ cwd: makeRepo({ 'README.md': 'x' }) });
-    for (const id of ['CV-1', 'CV-2', 'CV-3']) await dispatch(unitTool, { action: 'start', source: 'ticket', ref: id }, ctx);
+    await dispatch(unitTool, { action: 'start', source: 'ticket', ref: 'CV-1' }, ctx);
+    for (const id of ['CV-2', 'CV-3']) await startAnother(ctx, { source: 'ticket', ref: id });
     const r = await dispatch(unitTool, { action: 'link', id: 'CV-1', related: ['CV-2', 'CV-3'] }, ctx);
     expect(r.envelope.ok).toBe(true);
     expect(stateOf(ctx, 'CV-1').siblings).toEqual(['CV-2', 'CV-3']);

@@ -6,6 +6,7 @@ import { parseRequirement, renderRequirement } from '../../src/spec/requirement.
 import { unitDirFor } from '../../src/store/units.js';
 import { specTool } from '../../src/tools/spec.js';
 import { unitTool } from '../../src/tools/unit.js';
+import { startAnother } from '../helpers/claims.js';
 import { makeCtx } from '../helpers/ctx.js';
 import { stateOf } from '../helpers/units.js';
 import { makeRepo } from '../helpers/git.js';
@@ -46,7 +47,7 @@ describe('spec record', () => {
     const ctx = await unitCtx();
     await dispatch(specTool, { action: 'record', id: 'ABC-1', title: 'Crash on save', body: 'x', kind: 'chore' }, ctx);
     expect(stateOf(ctx, 'ABC-1').kind).toBe('chore');
-    await dispatch(unitTool, { action: 'start', source: 'ticket', ref: 'ABC-2' }, ctx);
+    await startAnother(ctx, { source: 'ticket', ref: 'ABC-2' });
     await dispatch(specTool, { action: 'record', id: 'ABC-2', title: 'Add export button', body: 'Nice to have.' }, ctx);
     expect(stateOf(ctx, 'ABC-2').kind).toBe('feature');
   });

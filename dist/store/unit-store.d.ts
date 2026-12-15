@@ -1,9 +1,10 @@
 import type { ToolContext } from '../registry/tools.js';
 import { type Actor } from '../team/identity.js';
 import { type EventData, type EventDraft } from './events.js';
+import { namespaceFor, toolNamespace, type NamespaceContext } from './namespace.js';
 import { ScreenError, screenOutgoing } from './screen.js';
 import type { UnitState } from './state.js';
-export { ScreenError, screenOutgoing };
+export { ScreenError, screenOutgoing, namespaceFor, toolNamespace, type NamespaceContext };
 export type UnitCreatedData = EventData<'unit.created'>;
 /** What loadUnit could not apply or chose not to overwrite. */
 export interface LoadNotes {
@@ -25,22 +26,6 @@ export interface LoadedUnit {
     ns: string;
     notes?: LoadNotes;
 }
-/**
- * Repo namespace for the checkout containing `cwd` (or `local/<dir>` outside
- * git; `<dir>` is the folder name slugged, see localDirSegment). With
- * `personalEmail` (team mode), a repo without a usable remote gets
- * `local/<sha256(email)[0..8]>/<dir>` so teammates' unrelated checkouts don't merge (§7.2).
- */
-export declare function namespaceFor(cwd: string, opts?: {
-    personalEmail?: string;
-}): string;
-/** What toolNamespace needs: the checkout, and (for team mode) the config and acting person. */
-export type NamespaceContext = Pick<ToolContext, 'cwd' | 'env'> & Partial<Pick<ToolContext, 'config' | 'actor'>>;
-/**
- * The namespace tools use for `ctx.cwd`: namespaceFor, made per-person
- * (R15) when `team.remote` is configured.
- */
-export declare function toolNamespace(ctx: NamespaceContext): string;
 /** The acting person: ctx.actor when set, else resolved from git config / HARNESS_IDENTITY. */
 export declare function actorOf(ctx: ToolContext): Actor;
 /** Ids of every unit under the namespace that has an events/ directory, sorted. */
@@ -65,21 +50,59 @@ export declare function loadUnit(ctx: NamespaceContext & Pick<ToolContext, 'vaul
 export declare function recordLedger(ctx: ToolContext, ns: string, ledgerId: string, drafts: EventDraft[], opts?: {
     message?: string;
 }): void;
+/** Whether the actor may record work on the unit as loaded: holds it, or would resume it. Writes nothing. */
+export declare function canWrite(ctx: ToolContext, unit: Pick<LoadedUnit, 'state'>): boolean;
+/**
+ * The preflight every writing action runs BEFORE its side effects (files, git, commands). Throws
+ * ClaimRequiredError, writes nothing. record decides again under the lock whatever this said.
+ */
+export declare function requireClaim(ctx: ToolContext, unit: LoadedUnit): void;
+export interface RecordOptions {
+    message?: string;
+    /**
+     * False records the drafts alone and leaves changed docs in the working directory. For writes allowed to someone
+     * who does not hold the claim (the owner's answer, a heartbeat): capturing docs always needs the claim.
+     */
+    captureDocs?: boolean;
+}
 /**
  * Record events for a unit: capture changed shared docs from its working
- * directory, screen everything, append one commit, and return the reloaded
- * unit. Throws ScreenError (nothing written) on a screen hit; a commit failure
- * propagates and leaves the docs uncaptured.
+ * directory, enforce the claim (§7.4), screen everything, append one commit,
+ * and return the reloaded unit. The claim is judged under the write lock on the
+ * state being appended to; a resuming session's claim.taken leads the commit.
+ * Throws ClaimRequiredError, NotOwnerError or ScreenError (nothing written); a
+ * commit failure propagates and leaves the docs uncaptured.
  */
 export declare function record(ctx: ToolContext, unit: {
     id: string;
     ns: string;
     dir: string;
-}, drafts: EventDraft[], opts?: {
-    message?: string;
-}): LoadedUnit;
+}, drafts: EventDraft[], opts?: RecordOptions): LoadedUnit;
+/** What a new unit starts with. */
+export interface NewUnit {
+    created: UnitCreatedData;
+    source: string | null;
+    more?: EventDraft[];
+}
 /**
  * Create a unit: unit.created, then any `more` drafts (e.g. a history.note),
  * plus its pinned source.md when given, in one commit. Refuses an existing unit.
+ * No pre-start check: `unit start` goes through claimUnit.
  */
 export declare function createUnit(ctx: ToolContext, ns: string, id: string, created: UnitCreatedData, source: string | null, more?: EventDraft[]): LoadedUnit;
+export type ClaimOutcome = 'created' | 'claimed' | 'resumed' | 'held';
+/**
+ * Claim a unit, or create and claim it when `create` is given and it does not exist. The check, the takeover
+ * target and the exists check are all evaluated under the write lock, so of several racing callers exactly one
+ * takes the claim. Throws ClaimRequiredError (nothing written) while there are warnings `acknowledge` does not match.
+ */
+export declare function claimUnit(ctx: ToolContext, unit: {
+    id: string;
+    ns: string;
+}, opts?: {
+    acknowledge?: string;
+    create?: NewUnit;
+}): {
+    unit: LoadedUnit;
+    outcome: ClaimOutcome;
+};

@@ -11,6 +11,7 @@ import { namespaceFor, unitDirFor } from '../../src/store/units.js';
 import { readEvents, eventsDir } from '../../src/store/log.js';
 import { specTool } from '../../src/tools/spec.js';
 import { unitTool } from '../../src/tools/unit.js';
+import { startAnother } from '../helpers/claims.js';
 import { makeCtx } from '../helpers/ctx.js';
 import { makeRepo, runGit } from '../helpers/git.js';
 import { makeTmpDir } from '../helpers/tmp.js';
@@ -51,17 +52,18 @@ describe('unit start', () => {
     const ctx = ctxInRepo();
     const a = await dispatch(unitTool, { action: 'start', source: 'text', id: 'ABC-1', text: 'thing' }, ctx);
     expect(a.envelope.data).toMatchObject({ id: 'ABC-1', tracked: true });
-    const b = await dispatch(unitTool, { action: 'start', source: 'ticket', ref: 'ABC-2' }, ctx);
+    const b = await startAnother(ctx, { source: 'ticket', ref: 'ABC-2' });
     expect(b.envelope.data).toMatchObject({ id: 'ABC-2', tracked: true });
     expect(stateOf(ctx, 'ABC-2').source).toEqual({ kind: 'ticket', ref: 'ABC-2', pinned: false });
   });
 
-  it('refuses a duplicate id, an unknown mode, and a ticket without a ref', async () => {
+  it('treats a duplicate id as a claim, and refuses an unknown mode and a ticket without a ref', async () => {
     const ctx = ctxInRepo();
     await dispatch(unitTool, { action: 'start', source: 'text', id: 'ABC-1', text: 'thing' }, ctx);
     const dup = await dispatch(unitTool, { action: 'start', source: 'text', id: 'ABC-1', text: 'thing' }, ctx);
-    expect(dup.envelope.ok).toBe(false);
-    expect(dup.envelope.summary).toContain('exists');
+    expect(dup.envelope.ok).toBe(true);
+    expect(dup.envelope.summary).toBe('unit ABC-1 already exists; already held by this agent');
+    expect(dup.envelope.data).toMatchObject({ existing: true });
     const mode = await dispatch(unitTool, { action: 'start', source: 'text', text: 'x', mode: 'nope' }, ctx);
     expect(mode.envelope.ok).toBe(false);
     expect(mode.envelope.summary).toContain('nope');
@@ -78,8 +80,8 @@ describe('unit start', () => {
     expect(events.map((e) => e.type).sort()).toEqual(['doc.written', 'history.note', 'unit.created']);
     expect(fs.existsSync(path.join(ctx.vault, namespaceFor(ctx.cwd), 'units', 'ONE-1', 'state.json'))).toBe(false);
     const dup = await dispatch(unitTool, { action: 'start', source: 'text', id: 'ONE-1', text: 'Pinned.' }, ctx);
-    expect(dup.envelope.ok).toBe(false);
-    expect(readEvents(ctx.vault, eventsDir(ctx.vault, namespaceFor(ctx.cwd), 'ONE-1')).events.filter((e) => e.type === 'unit.created')).toHaveLength(1);
+    expect(dup.envelope.ok).toBe(true);
+    expect(readEvents(ctx.vault, eventsDir(ctx.vault, namespaceFor(ctx.cwd), 'ONE-1')).events).toEqual(events);
   });
 
   it('pins a file source from disk', async () => {
@@ -100,7 +102,7 @@ describe('unit status and list', () => {
     expect(empty.envelope.ok).toBe(true);
     expect(empty.envelope.data).toEqual({ namespace: namespaceFor(ctx.cwd), units: [] });
     await dispatch(unitTool, { action: 'start', source: 'text', id: 'ABC-1', text: 'a', mode: 'sketch' }, ctx);
-    await dispatch(unitTool, { action: 'start', source: 'text', id: 'ABC-2', text: 'b' }, ctx);
+    await startAnother(ctx, { source: 'text', id: 'ABC-2', text: 'b' });
     const status = await dispatch(unitTool, { action: 'status', id: 'ABC-1' }, ctx);
     expect(status.text.split('\n')[0]).toBe('ABC-1 · define · cycle 0 · sketch · no branch');
     const list = await dispatch(unitTool, { action: 'list' }, ctx);
@@ -202,7 +204,7 @@ describe('unit advance', () => {
     satisfyBuildGates(ctx, 'ABC-1');
     const r = await dispatch(unitTool, { action: 'advance', id: 'ABC-1' }, ctx);
     expect(r.envelope.data).toMatchObject({ from: 'build', to: 'pr' });
-    await dispatch(unitTool, { action: 'start', source: 'text', id: 'ABC-2', text: 'b' }, ctx);
+    await startAnother(ctx, { source: 'text', id: 'ABC-2', text: 'b' });
     expect((await dispatch(unitTool, { action: 'advance', id: 'ABC-2', to: 'build' }, ctx)).envelope.ok).toBe(true);
     satisfyBuildGates(ctx, 'ABC-2');
     expect((await dispatch(unitTool, { action: 'advance', id: 'ABC-2', to: 'review' }, ctx)).envelope.ok).toBe(true);

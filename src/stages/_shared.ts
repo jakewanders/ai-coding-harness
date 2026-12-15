@@ -125,9 +125,12 @@ export function stageBrief(info: StageInfo, ctx: BriefContext, body: string[] = 
   lines.push('## Produces', '', ...info.outputs.map((o) => `- ${o}`), '');
   const calls = info.calls(id);
   if (calls.length) lines.push('## Calls', '', '```harness', ...calls, '```', '');
+  lines.push('## Next', '');
+  if (info.name === 'wrap_up') {
+    lines.push('Finish with `unit report` for wrap_up, outcome done. It releases the claim, so make it the last write; no stage follows.');
+    return lines.join('\n');
+  }
   lines.push(
-    '## Next',
-    '',
     `When this stage is complete, call \`unit advance\` with id \`${id}\`. If it refuses, follow the remedies it lists,`,
     `then call \`unit brief\` with id \`${id}\` for the next stage's brief.`,
   );

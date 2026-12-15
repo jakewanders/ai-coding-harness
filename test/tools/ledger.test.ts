@@ -9,6 +9,7 @@ import { namespaceFor } from '../../src/store/units.js';
 import { evidenceTool } from '../../src/tools/evidence.js';
 import { ledgerTool } from '../../src/tools/ledger.js';
 import { unitTool } from '../../src/tools/unit.js';
+import { startAnother } from '../helpers/claims.js';
 import { makeCtx } from '../helpers/ctx.js';
 import { moveTo, stateOf } from '../helpers/units.js';
 import { makeRepo } from '../helpers/git.js';
@@ -17,7 +18,10 @@ const LEDGER_ID = /^L-[0-9A-HJKMNP-TV-Z]{6}$/;
 
 async function ctxWithUnits(ids = ['LG-1', 'LG-2']) {
   const ctx = makeCtx({ cwd: makeRepo({ 'README.md': 'x' }) });
-  for (const id of ids) await dispatch(unitTool, { action: 'start', source: 'ticket', ref: id }, ctx);
+  for (const [i, id] of ids.entries()) {
+    if (i === 0) await dispatch(unitTool, { action: 'start', source: 'ticket', ref: id }, ctx);
+    else await startAnother(ctx, { source: 'ticket', ref: id });
+  }
   return ctx;
 }
 

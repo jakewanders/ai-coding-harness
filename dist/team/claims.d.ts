@@ -1,8 +1,11 @@
+import type { HarnessConfig } from '../config/schema.js';
 import type { UnitState } from '../store/state.js';
 import type { Actor } from './identity.js';
 export type UnitStatus = 'ready' | 'in_progress' | 'waiting_on_human' | 'blocked' | 'stale' | 'done';
 /** Board column order (§7.4). */
 export declare const STATUS_ORDER: readonly UnitStatus[];
+/** Minutes without activity after which a claim is stale: `team.stale_after_minutes`, else the built-in default. */
+export declare function staleMinutesOf(config: HarnessConfig): number;
 /** Latest activity ISO string for a person (optionally one agent), or null. */
 export declare function lastActivity(state: UnitState, email: string, agent?: string): string | null;
 /** True when the unit has a claim whose holder has had no event for more than `staleMinutes`. */

@@ -41,17 +41,21 @@ describe('replayUnit', () => {
     expect(UnitStateSchema.safeParse(state).success).toBe(true);
   });
 
-  it('second unit.created becomes a claim by its actor', () => {
-    const { state } = replayUnit([created(), created({ actor: bob })]);
-    expect(state?.claim).toMatchObject({ email: 'bob@example.com', name: 'Bob', agent: 's2', acknowledged: [], takeover_of: null });
+  it('second unit.created claims only an unclaimed unit and never changes the creation fields', () => {
+    const first = created();
+    const again = ev('unit.created', { source: { kind: 'ticket', ref: 'U-1', pinned: true }, mode: 'sketch', base_branch: 'dev', tracked: false, kind: 'bug' }, { actor: bob });
+    expect(replayUnit([first, again]).state?.claim).toMatchObject({ id: first.id, email: 'ada@example.com', agent: 's1' });
+    const { state } = replayUnit([first, ev('claim.released', { reason: 'manual' }), again]);
+    expect(state?.claim).toMatchObject({ id: again.id, email: 'bob@example.com', name: 'Bob', agent: 's2', acknowledged: [], takeover_of: null });
     expect(state?.created_by?.email).toBe('ada@example.com');
     expect(state).toMatchObject({ stage: 'define', mode: 'standard', kind: 'feature', source: { kind: 'text', ref: null, pinned: false } });
   });
 
   it('claim.taken and claim.released set and clear claim', () => {
-    const taken = ev('claim.taken', { acknowledged: ['x'], takeover_of: 'ada@example.com' }, { actor: bob });
-    expect(replayUnit([created(), taken]).state?.claim).toMatchObject({ email: 'bob@example.com', acknowledged: ['x'], takeover_of: 'ada@example.com', at: taken.at });
-    expect(replayUnit([created(), taken, ev('claim.released', { reason: 'manual' })]).state?.claim).toBeNull();
+    const first = created();
+    const taken = ev('claim.taken', { acknowledged: ['x'], takeover_of: first.id }, { actor: bob });
+    expect(replayUnit([first, taken]).state?.claim).toMatchObject({ email: 'bob@example.com', acknowledged: ['x'], takeover_of: first.id, at: taken.at });
+    expect(replayUnit([first, taken, ev('claim.released', { reason: 'manual' }, { actor: bob })]).state?.claim).toBeNull();
   });
 
   it('report with verdict sets reviews[cycle]', () => {
@@ -244,10 +248,89 @@ describe('replayUnit awaiting_answer', () => {
 describe('claim identity', () => {
   it('records the id of the event that set the claim, and a new id on every taking', () => {
     const first = created();
-    const taken = ev('claim.taken', { acknowledged: [], takeover_of: null }, { actor: bob });
+    const taken = ev('claim.taken', { acknowledged: [], takeover_of: first.id }, { actor: bob });
     const { state } = replayUnit([first, taken]);
     expect(state?.claim).toMatchObject({ id: taken.id, email: 'bob@example.com' });
     expect(replayUnit([first]).state?.claim?.id).toBe(first.id);
     expect(UnitStateSchema.safeParse(state).success).toBe(true);
+  });
+});
+
+describe('claim compare-and-swap', () => {
+  const carol: Actor = { email: 'carol@example.com', name: 'Carol', agent: 's3', machine: 'm3' };
+  const adaTwo: Actor = { ...ada, agent: 's1b' };
+  const take = (actor: Actor, of: string | null, acknowledged: string[] = []): HarnessEvent =>
+    ev('claim.taken', { acknowledged, takeover_of: of }, { actor });
+  const release = (actor: Actor): HarnessEvent => ev('claim.released', { reason: 'manual' }, { actor });
+
+  /** Replay both orders of two racing events; whichever comes first in history wins, and losing is not an error. */
+  function eitherOrder(before: HarnessEvent[], a: HarnessEvent, b: HarnessEvent): void {
+    for (const [winner, loser] of [[a, b], [b, a]] as const) {
+      const { state, skipped } = replayUnit([...before, winner, loser]);
+      expect(state?.claim).toMatchObject({ id: winner.id, email: winner.actor.email, agent: winner.actor.agent });
+      expect(skipped).toEqual([]);
+    }
+  }
+
+  it('two claims of an unclaimed unit: the first in history wins', () => {
+    eitherOrder([created(), release(ada)], take(bob, null), take(carol, null));
+  });
+
+  it('two takeovers of one stale claim: the first in history wins', () => {
+    const first = created();
+    eitherOrder([first], take(bob, first.id), take(carol, first.id));
+  });
+
+  it('two sessions of one person racing to resume: the first in history wins', () => {
+    const first = created();
+    eitherOrder([first], take(adaTwo, first.id), take({ ...ada, agent: 's1c' }, first.id));
+  });
+
+  it('a duplicate create: the first creator holds the unit in both orders', () => {
+    const a = created();
+    const b = created({ actor: bob });
+    for (const [winner, loser] of [[a, b], [b, a]] as const) {
+      const { state, skipped } = replayUnit([winner, loser]);
+      expect(state?.claim).toMatchObject({ id: winner.id, email: winner.actor.email });
+      expect(state?.created_by?.email).toBe(winner.actor.email);
+      expect(skipped).toEqual([]);
+    }
+  });
+
+  it('the acknowledgement of a losing create does not move or touch the claim', () => {
+    const a = created();
+    const { state } = replayUnit([a, created({ actor: bob }), take(bob, null, ['multiple_claims'])]);
+    expect(state?.claim).toMatchObject({ id: a.id, email: ada.email, acknowledged: [] });
+  });
+
+  it('a late release by a former holder does not clear the new claim, in either order', () => {
+    const first = created();
+    const bobs = take(bob, first.id);
+    const late = release(ada);
+    for (const events of [[first, bobs, late], [first, late, bobs]]) {
+      const { state, skipped } = replayUnit(events);
+      expect(state?.claim).toMatchObject({ id: bobs.id, email: bob.email });
+      expect(skipped).toEqual([]);
+    }
+  });
+
+  it('a release needs the holder email and agent', () => {
+    const first = created();
+    for (const who of [bob, adaTwo, { ...bob, agent: ada.agent }]) {
+      expect(replayUnit([first, release(who)]).state?.claim?.id).toBe(first.id);
+    }
+    expect(replayUnit([first, release(ada)]).state?.claim).toBeNull();
+  });
+
+  it('a takeover of a claim that has since been replaced loses', () => {
+    const first = created();
+    const carols = take(carol, null);
+    expect(replayUnit([first, release(ada), carols, take(bob, first.id)]).state?.claim?.id).toBe(carols.id);
+  });
+
+  it('a claim by the holder unions the acknowledged codes and keeps the claim id', () => {
+    const first = created();
+    const { state } = replayUnit([first, take(ada, null, ['a', 'b']), take(ada, null, ['b', 'c'])]);
+    expect(state?.claim).toMatchObject({ id: first.id, at: first.at, acknowledged: ['a', 'b', 'c'] });
   });
 });

@@ -27,6 +27,7 @@ If the header's `contract` is not `harness-brief/1`, stop and report.
 2. Render the wrap-up and hand it to the user.
 3. Remove the worktree and delete the branch when merged.
 4. Apply the wrap_up status hint through the tracker role only with approval.
+5. Report wrap_up done last: that report releases the claim, so any later write needs a new one.
 
 ## Calls
 
@@ -34,9 +35,9 @@ If the header's `contract` is not `harness-brief/1`, stop and report.
 digest write { "id": "<id>", "summary": "<one paragraph>", "decisions": ["<decision>"], "tags": ["<tag>"] }
 digest wrapup { "id": "<id>" }
 vcs cleanup { "id": "<id>" }
-unit advance { "id": "<id>" }
+unit report { "id": "<id>", "stage": "wrap_up", "outcome": "done", "summary": "<what shipped>" }
 ```
 
 ## Done when
 
-The digest exists, the worktree is gone, and the unit is at wrap_up.
+The digest exists, the worktree is gone, and the done report has released the claim.

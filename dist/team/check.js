@@ -25,7 +25,8 @@ function ago(mins) {
     const h = Math.floor(mins / 60);
     return h < 48 ? `${h} h ago` : `${Math.floor(h / 24)} d ago`;
 }
-function holderName(claim) {
+/** The holder's name, safe to show in messages. */
+export function holderName(claim) {
     return safeText(claim.name) || safeText(claim.email.split('@')[0] ?? '') || 'someone';
 }
 const shortAgent = (agent) => safeText(agent).slice(0, 8) || 'unknown';

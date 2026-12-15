@@ -1,7 +1,6 @@
 import { nextStageFor } from '../registry/stages.js';
-export const MAX_REVIEW_CYCLES = 4;
-export const MAX_BUILD_FAILURES = 2;
-export const MAX_OTHER_FAILURES = 1;
+import { MAX_BUILD_FAILURES, MAX_OTHER_FAILURES, MAX_REVIEW_CYCLES } from './limits.js';
+export { MAX_BUILD_FAILURES, MAX_OTHER_FAILURES, MAX_REVIEW_CYCLES };
 function reportsFor(state, stage) {
     return (state.reports?.[stage] ?? []).filter((r) => r.cycle === state.cycle);
 }

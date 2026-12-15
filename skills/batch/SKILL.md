@@ -25,8 +25,12 @@ unit brief { "stage": "batch" }
 3. Link siblings with `unit link`, then run each approved group sequentially with @root/skills/conductor/SKILL.md.
 4. Finish with one wrap-up per unit and a batch summary.
 
+Each start claims its unit, so from the second one on the engine returns `needs_confirmation`: follow
+the confirmation standing rule every time. Linking needs the claim on every unit in the group.
+
 ```harness
 unit start { "source": "ticket", "ref": "<id>" }
+unit claim { "id": "<id>" }
 unit link { "id": "<id>", "related": ["<sibling id>"] }
 digest wrapup { "id": "<id>" }
 ```

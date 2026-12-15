@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import type { SourceKind } from './state.js';
 
 /** Tracker-form id: `^[A-Z][A-Z0-9]+-\d+$`. Used for url templates and branch matching only. */
 export const TRACKER_ID = /^[A-Z][A-Z0-9]+-\d+$/;
@@ -11,6 +12,19 @@ export function isTrackerId(s: string): boolean {
 /** `local-` plus the first 8 hex of sha256 over the source text; stable for equal text. */
 export function syntheticId(sourceText: string): string {
   return `local-${createHash('sha256').update(sourceText, 'utf8').digest('hex').slice(0, 8)}`;
+}
+
+/**
+ * The id `unit start` gives a unit: the explicit id, else the ticket key, `pr-<number>`, or a synthetic id from the
+ * source text (or ref). Null for a ticket with neither id nor ref. Anything predicting start must use this.
+ */
+export function startUnitId(input: { source: SourceKind; ref?: string; id?: string; text?: string }): string | null {
+  const { source, ref, id, text } = input;
+  if (source === 'ticket' && !ref && !id) return null;
+  if (id !== undefined) return id;
+  if (source === 'ticket') return ref ?? null;
+  const prNumber = source === 'pr' && ref ? /(\d+)\s*$/.exec(ref.trim())?.[1] : undefined;
+  return prNumber ? `pr-${prNumber}` : syntheticId(text ?? ref ?? '');
 }
 
 /**

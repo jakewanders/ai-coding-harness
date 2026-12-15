@@ -7,7 +7,7 @@ import { resolveMode, UnknownModeError } from '../modes.js';
 import { action, defineTool, fail, result } from '../registry/tools.js';
 import { parseRequirement } from '../spec/requirement.js';
 import { homeRelative } from '../store/paths.js';
-import { loadUnit, note, record } from '../store/units.js';
+import { loadUnit, note, record, requireClaim } from '../store/units.js';
 import { renderPrBody } from '../text/pr-body.js';
 function withUnit(ctx, id, fn) {
     const unit = loadUnit(ctx, id);
@@ -34,6 +34,7 @@ export const pullreqTool = defineTool({
             describe: 'Render the PR body from the unit record and save it as drafts/pr-body.md.',
             schema: z.object({ id: z.string().describe('Unit id.') }),
             handler: async (input, ctx) => withUnit(ctx, input.id, (unit) => {
+                requireClaim(ctx, unit); // before the draft is written
                 let mode;
                 try {
                     mode = resolveMode(unit.state.mode, ctx.config.config);
@@ -63,6 +64,7 @@ export const pullreqTool = defineTool({
                 head: z.string().min(1).describe('Head branch.'),
             }),
             handler: async (input, ctx) => withUnit(ctx, input.id, (unit) => {
+                requireClaim(ctx, unit);
                 const at = ctx.now().toISOString();
                 const pr = { url: input.url, number: input.number ?? null, base: input.base, head: input.head, opened_at: at, threads: unit.state.pr?.threads ?? [] };
                 // Replay closes the open stage timer at the event time, as this write used to.
@@ -74,6 +76,7 @@ export const pullreqTool = defineTool({
             describe: 'Replace the recorded review threads on the PR.',
             schema: z.object({ id: z.string().describe('Unit id.'), threads: z.array(ThreadSchema).describe('Current threads; replaces the stored list.') }),
             handler: async (input, ctx) => withUnit(ctx, input.id, (unit) => {
+                requireClaim(ctx, unit);
                 if (!unit.state.pr)
                     return fail(`pullreq threads: ${unit.id} has no recorded PR; call pullreq record first`);
                 const threads = input.threads;

@@ -1,6 +1,8 @@
 import { z } from 'zod';
 import type { LoadedConfig } from '../config/load.js';
 import { type Envelope } from '../contracts/envelope.js';
+import { type StartWarning } from '../team/check.js';
+import { ClaimRequiredError } from '../team/decide.js';
 import type { Actor } from '../team/identity.js';
 export interface ToolContext {
     cwd: string;
@@ -33,6 +35,13 @@ export declare function action<S extends z.ZodTypeAny>(def: ActionDef<S>): Actio
 /** Build a ToolResult: prose plus the rendered envelope. */
 export declare function result(text: string, env: Envelope): ToolResult;
 export declare function fail(summary: string, data?: unknown): ToolResult;
+/** The lines that put warnings in front of the user. */
+export declare function askUserLines(warnings: StartWarning[]): string[];
+/**
+ * The one response for a refused claim, wherever it happened: `needs_confirmation` with the warnings and their
+ * token, or `claim_required` when the unit is free and only has to be claimed.
+ */
+export declare function claimRefused(e: ClaimRequiredError, tool: string, actionName: string): ToolResult;
 /** `<description> Actions: a, b, c.` with the action list computed from the registry. */
 export declare function describeTool(t: ToolDef): string;
 type JsonSchema = Record<string, unknown> & {

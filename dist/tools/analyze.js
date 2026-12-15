@@ -13,7 +13,7 @@ import { baseRefFor, diffAgainst, fetchOrigin } from '../git/diff.js';
 import { gitRoot } from '../git/exec.js';
 import { action, defineTool, fail, result } from '../registry/tools.js';
 import { parseRequirement } from '../spec/requirement.js';
-import { loadUnit, note, record } from '../store/units.js';
+import { loadUnit, note, record, requireClaim } from '../store/units.js';
 function withUnit(ctx, id, fn) {
     const unit = loadUnit(ctx, id);
     if (!unit)
@@ -73,6 +73,7 @@ export const analyzeTool = defineTool({
             describe: 'Personal-data audit over added lines; records pii evidence (empty findings means clean).',
             schema: z.object(diffInput),
             handler: async (input, ctx) => withUnit(ctx, input.id, (unit, worktree) => {
+                requireClaim(ctx, unit);
                 const diff = diffFor(input.diff, unit, worktree);
                 if ('error' in diff)
                     return fail(`analyze pii: ${diff.error}`);
@@ -86,6 +87,7 @@ export const analyzeTool = defineTool({
             describe: 'Extract assertive claims from PR prose (default: drafts/pr-body.md) and record them as unverified claims evidence.',
             schema: z.object({ id: z.string().describe('Unit id.'), text: z.string().optional().describe('Prose to audit; defaults to drafts/pr-body.md.') }),
             handler: async (input, ctx) => withUnit(ctx, input.id, (unit) => {
+                requireClaim(ctx, unit);
                 let text = input.text;
                 if (text === undefined) {
                     const draft = path.join(unit.dir, 'drafts', 'pr-body.md');
@@ -119,6 +121,7 @@ export const analyzeTool = defineTool({
             describe: 'Map acceptance criteria to hunks by keyword overlap; records a provisional criteria_validation (matched criteria still need real proof).',
             schema: z.object(diffInput),
             handler: async (input, ctx) => withUnit(ctx, input.id, (unit, worktree) => {
+                requireClaim(ctx, unit);
                 const reqFile = path.join(unit.dir, 'requirement.md');
                 if (!fs.existsSync(reqFile))
                     return fail('analyze criteria_map: no requirement.md; record the requirement and criteria first');

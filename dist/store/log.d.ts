@@ -5,6 +5,16 @@ export declare function ensureStore(root: string): void;
 export declare function eventsDir(root: string, ns: string, unit: string): string;
 /** `<root>/<ns>/ledger/<entry>/events` */
 export declare function ledgerEventsDir(root: string, ns: string, entry: string): string;
+/** Commits a batch while the write lock is held. */
+export type Append = (events: HarnessEvent[], docs?: Array<{
+    rel: string;
+    content: string;
+}>, message?: string) => void;
+/**
+ * Run `fn` holding the store write lock. What `fn` reads from the store is still true when it calls `append`, so
+ * any decision a commit depends on (who holds a claim, whether a unit exists) belongs inside `fn`. Not reentrant.
+ */
+export declare function withWriteLock<T>(root: string, fn: (append: Append) => T): T;
 /**
  * Write events (and shared docs) and commit them as one commit authored by the
  * first event's actor. Serialized across processes by the store write lock.

@@ -8,7 +8,7 @@ import { action, defineTool, fail, result, type ToolContext, type ToolResult } f
 import { parseRequirement } from '../spec/requirement.js';
 import { homeRelative } from '../store/paths.js';
 import type { PrRecord, Thread } from '../store/state.js';
-import { loadUnit, note, record, type LoadedUnit } from '../store/units.js';
+import { loadUnit, note, record, requireClaim, type LoadedUnit } from '../store/units.js';
 import { renderPrBody } from '../text/pr-body.js';
 
 function withUnit(ctx: ToolContext, id: string, fn: (unit: LoadedUnit) => Promise<ToolResult> | ToolResult): Promise<ToolResult> | ToolResult {
@@ -39,6 +39,7 @@ export const pullreqTool = defineTool({
       schema: z.object({ id: z.string().describe('Unit id.') }),
       handler: async (input, ctx) =>
         withUnit(ctx, input.id, (unit) => {
+          requireClaim(ctx, unit); // before the draft is written
           let mode;
           try {
             mode = resolveMode(unit.state.mode, ctx.config.config);
@@ -68,6 +69,7 @@ export const pullreqTool = defineTool({
       }),
       handler: async (input, ctx) =>
         withUnit(ctx, input.id, (unit) => {
+          requireClaim(ctx, unit);
           const at = ctx.now().toISOString();
           const pr: PrRecord = { url: input.url, number: input.number ?? null, base: input.base, head: input.head, opened_at: at, threads: unit.state.pr?.threads ?? [] };
           // Replay closes the open stage timer at the event time, as this write used to.
@@ -81,6 +83,7 @@ export const pullreqTool = defineTool({
       schema: z.object({ id: z.string().describe('Unit id.'), threads: z.array(ThreadSchema).describe('Current threads; replaces the stored list.') }),
       handler: async (input, ctx) =>
         withUnit(ctx, input.id, (unit) => {
+          requireClaim(ctx, unit);
           if (!unit.state.pr) return fail(`pullreq threads: ${unit.id} has no recorded PR; call pullreq record first`);
           const threads: Thread[] = input.threads;
           const open = threads.filter((t) => !t.resolved).length;

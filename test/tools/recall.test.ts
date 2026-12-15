@@ -9,6 +9,7 @@ import { record, unitDirFor, withDocs } from '../../src/store/units.js';
 import { digestTool } from '../../src/tools/digest.js';
 import { recallTool } from '../../src/tools/recall.js';
 import { unitTool } from '../../src/tools/unit.js';
+import { startAnother } from '../helpers/claims.js';
 import { makeCtx } from '../helpers/ctx.js';
 import { makeRepo, runGit } from '../helpers/git.js';
 import { loaded } from '../helpers/units.js';
@@ -16,7 +17,7 @@ import { loaded } from '../helpers/units.js';
 async function seeded() {
   const ctx = makeCtx({ cwd: makeRepo({ 'README.md': 'x' }) });
   await dispatch(unitTool, { action: 'start', source: 'ticket', ref: 'RC-1' }, ctx);
-  await dispatch(unitTool, { action: 'start', source: 'ticket', ref: 'RC-2' }, ctx);
+  await startAnother(ctx, { source: 'ticket', ref: 'RC-2' });
   await dispatch(digestTool, { action: 'write', id: 'RC-1', summary: 'Login redirect fixed.', decisions: ['Switched to a streaming CSV writer for exports'], tags: ['auth'] }, ctx);
   await dispatch(digestTool, { action: 'write', id: 'RC-2', summary: 'Rate limiting added to the API.', decisions: ['Token bucket per client'], tags: ['api'] }, ctx);
   return ctx;

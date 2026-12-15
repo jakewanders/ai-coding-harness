@@ -9,12 +9,17 @@ import { BUILT_IN_MODES, resolveMode, UnknownModeError } from '../modes.js';
 import { routeNext } from '../conductor/route.js';
 import { hasCapability, resolveGates, transitionAllowed } from '../registry/gates.js';
 import { CORE_ORDER, isCoreStage, nextStageFor, stageEntry } from '../registry/stages.js';
-import { action, defineTool, fail, result } from '../registry/tools.js';
+import { action, askUserLines, defineTool, fail, result } from '../registry/tools.js';
 import { selectDocs } from '../kits/select.js';
-import { syntheticId } from '../store/ids.js';
+import { startUnitId } from '../store/ids.js';
+import { isSafeId } from '../store/local.js';
 import { applyTransition } from '../store/transition.js';
-import { createUnit, listUnitIds, loadUnit, note, record, resolveUnit, toolNamespace } from '../store/units.js';
+import { actorOf, canWrite, claimUnit, listUnitIds, loadUnit, note, record, requireClaim, resolveUnit, toolNamespace, } from '../store/units.js';
 import { readSharedDoc } from '../store/workdir.js';
+import { ackToken, checkStart, holderName, safeText } from '../team/check.js';
+import { staleMinutesOf } from '../team/claims.js';
+import { decideClaim } from '../team/decide.js';
+import { loadTeamView } from '../team/view.js';
 const SOURCE_KINDS = ['ticket', 'pr', 'url', 'file', 'conversation', 'text'];
 function statusLine(s) {
     return `${s.id} · ${s.stage} · cycle ${s.cycle} · ${s.mode} · ${s.branch ?? 'no branch'}`;
@@ -59,27 +64,43 @@ function pinnedText(source, text, ref) {
         return fs.readFileSync(ref, 'utf8');
     return null;
 }
+const acknowledgeParam = z.string().optional().describe('Token from needs_confirmation; pass it only after the user said to go ahead.');
+const OUTCOME_WORDS = {
+    created: 'created and claimed',
+    claimed: 'claimed',
+    resumed: 'claim resumed by this session',
+    held: 'already held by this agent',
+};
+/** Why this actor cannot release the unit. */
+function releaseRefused(unit, ctx) {
+    const { claim } = unit.state;
+    const id = safeText(unit.id);
+    if (!claim)
+        return fail(`unit release: ${id} is not claimed`);
+    const holder = claim.email === actorOf(ctx).email ? 'another of your sessions' : holderName(claim);
+    return fail(`unit release: ${id} is held by ${holder}; only the holder can release it`);
+}
 export const unitTool = defineTool({
     name: 'unit',
-    description: 'Unit of work bookkeeping: start, status, list, brief, advance, report and route through the core stages.',
+    description: 'Unit of work bookkeeping: start, claim, status, list, brief, advance, report and route through the core stages.',
     actions: {
         start: action({
-            describe: 'Create a unit from a source (ticket, pr, url, file, conversation, text) and pin its text.',
+            describe: 'Create a unit from a source (ticket, pr, url, file, conversation, text), pin its text and claim it; an existing id is a claim attempt. Asks first when the pre-start check warns.',
             schema: z.object({
                 source: z.enum(SOURCE_KINDS).describe('Where the unit comes from.'),
                 ref: z.string().optional().describe('Ticket key, PR reference, url, or file path.'),
                 id: z.string().optional().describe('Unit id; defaults to the ticket key or a synthetic local id.'),
                 mode: z.string().optional().describe('Run mode name; defaults to thorough.'),
                 text: z.string().optional().describe('Verbatim source text to pin.'),
+                acknowledge: acknowledgeParam,
             }),
             handler: async (input, ctx) => {
                 const ns = toolNamespace(ctx);
-                if (input.source === 'ticket' && !input.ref && !input.id)
+                const id = startUnitId(input);
+                if (id === null)
                     return fail('unit start: ticket sources need a ref (the ticket key)');
                 if (input.source === 'file' && !input.ref && input.text === undefined)
                     return fail('unit start: file sources need a ref (the path) or text');
-                const prNumber = input.source === 'pr' && input.ref ? /(\d+)\s*$/.exec(input.ref.trim())?.[1] : undefined;
-                const id = input.id ?? (input.source === 'ticket' ? input.ref : prNumber ? `pr-${prNumber}` : syntheticId(input.text ?? input.ref ?? ''));
                 const modeName = input.mode ?? 'thorough';
                 try {
                     resolveMode(modeName, ctx.config.config);
@@ -88,27 +109,34 @@ export const unitTool = defineTool({
                     const known = [...Object.keys(BUILT_IN_MODES), ...Object.keys(ctx.config.config.modes ?? {}).filter((m) => !(m in BUILT_IN_MODES))];
                     return fail(`unit start: ${e instanceof Error ? e.message : String(e)}; known modes: ${known.join(', ')}`);
                 }
-                if (loadUnit(ctx, id, { materialize: false, ns }))
-                    return fail(`unit "${id}" already exists; use unit status or unit brief`);
-                let pinned;
-                try {
-                    pinned = pinnedText(input.source, input.text, input.ref);
+                // Read the source only for a new unit; whether it is new is decided again under the write lock.
+                let create;
+                if (!loadUnit(ctx, id, { materialize: false, ns })) {
+                    let pinned;
+                    try {
+                        pinned = pinnedText(input.source, input.text, input.ref);
+                    }
+                    catch (e) {
+                        return fail(`unit start: cannot read source file: ${e instanceof Error ? e.message : String(e)}`);
+                    }
+                    const created = {
+                        source: { kind: input.source, ref: input.ref ?? null, pinned: pinned !== null },
+                        mode: modeName,
+                        base_branch: ctx.config.config.repos?.[ns]?.base_branch ?? defaultBranch(ctx.cwd),
+                        tracked: Boolean(input.id) || input.source === 'ticket',
+                        kind: 'unknown',
+                    };
+                    const started = note(`unit started from ${input.source}${input.ref ? ` ${input.ref}` : ''} in mode ${modeName}`);
+                    create = { created, source: pinned, more: [started] };
                 }
-                catch (e) {
-                    return fail(`unit start: cannot read source file: ${e instanceof Error ? e.message : String(e)}`);
+                const { unit, outcome } = claimUnit(ctx, { id, ns }, { acknowledge: input.acknowledge, create });
+                const { state } = unit;
+                const existing = outcome !== 'created';
+                const data = { id, repo: ns, tracked: state.tracked, stage: state.stage, mode: state.mode, pinned: state.source.pinned, dir: unit.dir, existing };
+                if (existing) {
+                    const summary = `unit ${safeText(id)} already exists; ${OUTCOME_WORDS[outcome]}`;
+                    return result(`${summary}. Its source and mode are unchanged.`, envelope(true, summary, data, briefNext(id, `existing unit at ${state.stage}`)));
                 }
-                const base = ctx.config.config.repos?.[ns]?.base_branch ?? defaultBranch(ctx.cwd);
-                const created = {
-                    source: { kind: input.source, ref: input.ref ?? null, pinned: pinned !== null },
-                    mode: modeName,
-                    base_branch: base,
-                    tracked: Boolean(input.id) || input.source === 'ticket',
-                    kind: 'unknown',
-                };
-                const started = note(`unit started from ${input.source}${input.ref ? ` ${input.ref}` : ''} in mode ${modeName}`);
-                const unit = createUnit(ctx, ns, id, created, pinned, [started]);
-                const state = unit.state;
-                const data = { id, repo: ns, tracked: state.tracked, stage: state.stage, mode: modeName, pinned: pinned !== null, dir: unit.dir };
                 return result(`Started ${statusLine(state)}.`, envelope(true, `unit ${id} started`, data, briefNext(id, 'unit created at define')));
             },
         }),
@@ -168,21 +196,25 @@ export const unitTool = defineTool({
             },
         }),
         advance: action({
-            describe: 'Move a unit to its next stage when the current stage gates allow it; otherwise list the remedies.',
+            describe: 'Move a unit to its next stage when the current stage gates allow it; otherwise list the remedies. Someone who does not hold the claim takes it first, after the pre-start check.',
             schema: z.object({
                 id: z.string().describe('Unit id.'),
                 to: z.string().optional().describe('Explicit target core stage; defaults to the routed next stage.'),
+                acknowledge: acknowledgeParam,
             }),
             handler: async (input, ctx) => {
-                const unit = loadUnit(ctx, input.id);
+                let unit = loadUnit(ctx, input.id);
                 if (!unit)
                     return notFound(input.id, ctx);
-                const { state } = unit;
-                const mode = modeOf(state, ctx);
                 if (input.to !== undefined && !isCoreStage(input.to))
                     return fail(`unit advance: unknown target stage "${input.to}"; core stages: ${CORE_ORDER.join(', ')}`);
-                if (state.stage === 'wrap_up')
-                    return fail(`unit ${state.id} is already closed`);
+                if (unit.state.stage === 'wrap_up')
+                    return fail(`unit ${unit.id} is already closed`);
+                // A holder is never asked again. Anyone else claims before the gates run, and advances from the claimed state.
+                if (!canWrite(ctx, unit))
+                    unit = claimUnit(ctx, unit, { acknowledge: input.acknowledge }).unit;
+                const { state } = unit;
+                const mode = modeOf(state, ctx);
                 const to = input.to ?? nextStageFor(state.stage, routing(state, ctx, mode));
                 if (!to)
                     return fail(`unit ${state.id}: no stage after ${state.stage}`);
@@ -205,7 +237,7 @@ export const unitTool = defineTool({
             },
         }),
         report: action({
-            describe: 'Store a stage report (outcome, summary, questions, verdict, artifacts) for the current cycle.',
+            describe: 'Store a stage report (outcome, summary, questions, verdict, artifacts) for the current cycle; wrap_up done also releases the claim.',
             schema: z.object({
                 id: z.string().describe('Unit id.'),
                 stage: z.string().describe('Stage the report is for; must be the current stage.'),
@@ -219,14 +251,20 @@ export const unitTool = defineTool({
                 const unit = loadUnit(ctx, input.id);
                 if (!unit)
                     return notFound(input.id, ctx);
+                requireClaim(ctx, unit);
                 if (input.stage !== unit.state.stage)
                     return fail(`unit report: ${unit.id} is at ${unit.state.stage}, not ${input.stage}`);
                 const report = { stage: input.stage, cycle: unit.state.cycle, outcome: input.outcome, summary: input.summary, questions: input.questions ?? [], artifacts: input.artifacts ?? {}, at: ctx.now().toISOString(), ...(input.verdict ? { verdict: input.verdict } : {}) };
-                record(ctx, unit, [
+                const releases = input.stage === 'wrap_up' && input.outcome === 'done';
+                const drafts = [
                     { type: 'report.recorded', data: { report } },
                     note(`report ${input.stage}: ${input.outcome}${input.verdict ? ` (${input.verdict})` : ''} — ${input.summary}`),
-                ]);
-                return result(`Report stored for ${input.stage} (${input.outcome}${input.verdict ? `, ${input.verdict}` : ''}).`, envelope(true, `report ${input.outcome}`, { id: unit.id, report }, [{ tool: 'unit', action: 'route', why: 'ask the engine what to do next' }]));
+                ];
+                // Last, so everything before it in the commit is the holder's.
+                if (releases)
+                    drafts.push({ type: 'claim.released', data: { reason: 'done' } });
+                record(ctx, unit, drafts);
+                return result(`Report stored for ${input.stage} (${input.outcome}${input.verdict ? `, ${input.verdict}` : ''}).${releases ? ' Claim released.' : ''}`, envelope(true, `report ${input.outcome}`, { id: unit.id, report }, [{ tool: 'unit', action: 'route', why: 'ask the engine what to do next' }]));
             },
         }),
         route: action({
@@ -248,6 +286,7 @@ export const unitTool = defineTool({
                     return result(`${unit.id} is done.`, envelope(true, 'done', base, [{ tool: 'digest', action: 'wrapup', why: 'render the wrap-up for the user' }]));
                 const next = route.next;
                 if (next !== from) {
+                    requireClaim(ctx, unit); // a move is a write; gate commands run after this
                     if (route.decision === 'proceed') {
                         const gates = await gatesForMove(from, next, unit, ctx, mode);
                         const verdict = transitionAllowed(gates);
@@ -268,16 +307,18 @@ export const unitTool = defineTool({
             },
         }),
         answer: action({
-            describe: "Store the user's answers to blocked questions.",
+            describe: "Store the user's answers to blocked questions; only the unit's owner answers, from any of their sessions.",
             schema: z.object({ id: z.string().describe('Unit id.'), answers: z.record(z.string(), z.string()).describe('question -> answer') }),
             handler: async (input, ctx) => {
                 const unit = loadUnit(ctx, input.id);
                 if (!unit)
                     return notFound(input.id, ctx);
-                const { answers } = record(ctx, unit, [
+                const drafts = [
                     { type: 'answers.recorded', data: { answers: input.answers } },
                     ...Object.entries(input.answers).map(([q, a]) => note(`answer: ${q} -> ${a}`)),
-                ]).state;
+                ];
+                // The owner may answer from a session without the claim, and capturing docs would need it.
+                const { answers } = record(ctx, unit, drafts, { captureDocs: false }).state;
                 return result(`Stored ${Object.keys(input.answers).length} answer(s).`, envelope(true, 'answers stored', { id: unit.id, answers }, [{ tool: 'unit', action: 'route', why: 'route again with the answers in state' }]));
             },
         }),
@@ -290,11 +331,82 @@ export const unitTool = defineTool({
                 const missing = units.filter((u) => !u.unit).map((u) => u.id);
                 if (missing.length)
                     return fail(`unit link: unknown unit(s): ${missing.join(', ')}`);
+                for (const { unit } of units)
+                    requireClaim(ctx, unit); // all of them, before writing any
                 for (const { id, unit } of units) {
                     const siblings = [...new Set([...(unit.state.siblings ?? []), ...ids.filter((x) => x !== id)])].sort();
                     record(ctx, unit, [{ type: 'field.set', data: { field: 'siblings', value: siblings } }, note(`batch siblings: ${siblings.join(', ')}`)]);
                 }
                 return result(`Linked ${ids.join(', ')} as batch siblings.`, envelope(true, `${ids.length} units linked`, { ids }));
+            },
+        }),
+        claim: action({
+            describe: 'Claim a unit for this agent, or take it over once the user accepted the warnings; a holder just succeeds.',
+            schema: z.object({ id: z.string().describe('Unit id.'), acknowledge: acknowledgeParam }),
+            handler: async (input, ctx) => {
+                const found = loadUnit(ctx, input.id, { materialize: false });
+                if (!found)
+                    return notFound(input.id, ctx);
+                const { unit, outcome } = claimUnit(ctx, found, { acknowledge: input.acknowledge });
+                const summary = `unit ${safeText(unit.id)} ${OUTCOME_WORDS[outcome]}`;
+                const acknowledged = (unit.state.claim?.acknowledged ?? []).map((code) => safeText(code));
+                return result(`${summary}.`, envelope(true, summary, { id: unit.id, outcome, acknowledged, stage: unit.state.stage }, briefNext(unit.id, summary)));
+            },
+        }),
+        release: action({
+            describe: "Give up this agent's claim on a unit; only the holder releases.",
+            schema: z.object({ id: z.string().describe('Unit id.') }),
+            handler: async (input, ctx) => {
+                const unit = loadUnit(ctx, input.id);
+                if (!unit)
+                    return notFound(input.id, ctx);
+                if (!canWrite(ctx, unit))
+                    return releaseRefused(unit, ctx);
+                record(ctx, unit, [{ type: 'claim.released', data: { reason: 'manual' } }]);
+                const summary = `unit ${safeText(unit.id)} released`;
+                return result(`${summary}.`, envelope(true, summary, { id: unit.id }));
+            },
+        }),
+        depend: action({
+            describe: 'Set the units this one waits on (replaces the list; empty clears it) and return the current warnings for information.',
+            schema: z.object({ id: z.string().describe('Unit id.'), on: z.array(z.string()).describe('Ids of the units this one waits on.') }),
+            handler: async (input, ctx) => {
+                const unit = loadUnit(ctx, input.id);
+                if (!unit)
+                    return notFound(input.id, ctx);
+                const on = [...new Set(input.on)];
+                const unsafe = on.filter((id) => !isSafeId(id));
+                if (unsafe.length)
+                    return fail(`unit depend: invalid unit id(s): ${unsafe.map((id) => JSON.stringify(safeText(id))).join(', ')}`);
+                if (on.includes(unit.id))
+                    return fail(`unit depend: ${safeText(unit.id)} cannot wait on itself`);
+                requireClaim(ctx, unit);
+                const listed = on.map((id) => safeText(id)).join(', ') || 'nothing';
+                const { state } = record(ctx, unit, [{ type: 'depends.set', data: { on } }, note(`waits on: ${listed}`)]);
+                const warnings = checkStart(unit.id, actorOf(ctx), loadTeamView(ctx, { ns: unit.ns }), ctx.now(), staleMinutesOf(ctx.config.config));
+                const lines = [`${safeText(unit.id)} waits on ${listed}.`];
+                if (warnings.length)
+                    lines.push('', 'For information:', ...warnings.map((w) => `- ${w.message}`));
+                return result(lines.join('\n'), envelope(true, `waits on ${on.length} unit(s)`, { id: unit.id, depends: state.depends, warnings }));
+            },
+        }),
+        check: action({
+            describe: 'Run the pre-start check without writing: the warnings, and the token that claim or start would accept.',
+            schema: z.object({ id: z.string().describe('Unit id; it does not have to exist yet.') }),
+            handler: async (input, ctx) => {
+                if (!isSafeId(input.id))
+                    return fail(`unit check: invalid unit id ${JSON.stringify(safeText(input.id))}`);
+                const view = loadTeamView(ctx);
+                const args = [input.id, actorOf(ctx), view, ctx.now(), staleMinutesOf(ctx.config.config)];
+                const warnings = checkStart(...args);
+                // Only someone who would be asked gets a token: a holder or a resuming session never is.
+                const asks = decideClaim(...args).kind === 'confirm';
+                const acknowledge = asks ? ackToken(input.id, warnings) : null;
+                const exists = view.units.has(input.id);
+                const lines = asks
+                    ? [...askUserLines(warnings), '', `Only if the user says to go ahead, pass acknowledge "${acknowledge}" to unit ${exists ? 'claim' : 'start'}.`]
+                    : warnings.length ? ['For information:', ...warnings.map((w) => `- ${w.message}`)] : [`No warnings for ${safeText(input.id)}.`];
+                return result(lines.join('\n'), envelope(true, `${warnings.length} warning(s)`, { id: input.id, exists, warnings, acknowledge }));
             },
         }),
     },

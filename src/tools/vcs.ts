@@ -15,7 +15,7 @@ import type { EventDraft } from '../store/events.js';
 import { writeLocal } from '../store/local.js';
 import { homeRelative } from '../store/paths.js';
 import type { CommitRecord } from '../store/state.js';
-import { loadUnit, note, record, type LoadedUnit } from '../store/units.js';
+import { loadUnit, note, record, requireClaim, type LoadedUnit } from '../store/units.js';
 import { screenedPaths } from '../store/screen.js';
 import { readSharedDoc } from '../store/workdir.js';
 
@@ -104,6 +104,7 @@ export const vcsTool = defineTool({
       schema: z.object({ id: z.string().describe('Unit id.'), title: z.string().optional().describe('Title used for the branch slug.') }),
       handler: async (input, ctx) =>
         withUnit(ctx, input.id, (unit, root) => {
+          requireClaim(ctx, unit); // before git creates or checks out anything
           const dir = workDir(unit, root);
           const name = unitBranchName(unit, input.title);
           const r = createOrCheckoutBranch(dir, name, startPoint(dir, unit.state.base_branch));
@@ -120,6 +121,7 @@ export const vcsTool = defineTool({
       schema: z.object({ id: z.string().describe('Unit id.'), title: z.string().optional().describe('Title used for the branch slug.') }),
       handler: async (input, ctx) =>
         withUnit(ctx, input.id, (unit, root) => {
+          requireClaim(ctx, unit); // before git creates or checks out anything
           const isolation = ctx.config.config.repos?.[unit.state.repo]?.capabilities?.isolation ?? 'worktree';
           const branch = unitBranchName(unit, input.title);
           const base = startPoint(root, unit.state.base_branch);
@@ -161,6 +163,7 @@ export const vcsTool = defineTool({
       schema: z.object({ id: z.string().describe('Unit id.'), message: z.string().min(1).describe('Commit message.') }),
       handler: async (input, ctx) =>
         withUnit(ctx, input.id, async (unit, root) => {
+          requireClaim(ctx, unit); // before gate commands and the git commit
           const dir = workDir(unit, root);
           const branch = currentBranch(dir);
           const protectedPatterns = ctx.config.config.protected_branches ?? [];
@@ -211,6 +214,7 @@ export const vcsTool = defineTool({
       schema: z.object({ id: z.string().describe('Unit id.') }),
       handler: async (input, ctx) =>
         withUnit(ctx, input.id, (unit, root) => {
+          requireClaim(ctx, unit); // before anything is removed
           const notes: string[] = [];
           // The same notes for the store's history, without the machine-local worktree path.
           const shared: string[] = [];

@@ -26,7 +26,7 @@ function satisfyCommitGates(ctx: ReturnType<typeof makeCtx>, id: string) {
 
 describe('unit report and route', () => {
   it('exposes exactly the lean actions', () => {
-    expect(Object.keys(unitTool.actions)).toEqual(['start', 'status', 'list', 'brief', 'advance', 'report', 'route', 'answer', 'link']);
+    expect(Object.keys(unitTool.actions)).toEqual(['start', 'status', 'list', 'brief', 'advance', 'report', 'route', 'answer', 'link', 'claim', 'release', 'depend', 'check']);
   });
 
   it('persists reports per stage and cycle, and route reads them', async () => {
@@ -105,6 +105,8 @@ describe('conductor brief', () => {
     expect(r.text).toContain('unit report');
     expect(r.text).toContain('unit route');
     expect(r.text).toContain('unit answer');
+    expect(r.text).toContain('needs_confirmation');
+    expect(r.text).toContain('unit claim');
     expect(r.text).toMatch(/checkpoint/i);
     expect(r.text).toContain('PL-1');
   });

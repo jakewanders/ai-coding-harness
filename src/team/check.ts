@@ -54,7 +54,8 @@ function ago(mins: number): string {
   return h < 48 ? `${h} h ago` : `${Math.floor(h / 24)} d ago`;
 }
 
-function holderName(claim: NonNullable<UnitState['claim']>): string {
+/** The holder's name, safe to show in messages. */
+export function holderName(claim: NonNullable<UnitState['claim']>): string {
   return safeText(claim.name) || safeText(claim.email.split('@')[0] ?? '') || 'someone';
 }
 

@@ -7,7 +7,7 @@ import { resolveGates, type ResolvedGate } from '../registry/gates.js';
 import { isCoreStage, CORE_ORDER } from '../registry/stages.js';
 import { action, defineTool, fail, result, type ToolContext, type ToolResult } from '../registry/tools.js';
 import type { EvidenceRecord, StageName } from '../store/state.js';
-import { loadUnit, note, record, withDocs, type LoadedUnit } from '../store/units.js';
+import { loadUnit, note, record, requireClaim, withDocs, type LoadedUnit } from '../store/units.js';
 import { readSharedDoc } from '../store/workdir.js';
 import { requiredColumns } from '../review/columns.js';
 import { latestPerColumn, synthesize, type ReviewColumnRecord } from '../review/synthesize.js';
@@ -48,6 +48,7 @@ export const evidenceTool = defineTool({
       }),
       handler: async (input, ctx) =>
         withUnit(ctx, input.id, (unit) => {
+          requireClaim(ctx, unit);
           const def = EVIDENCE_KINDS[input.kind];
           const parsed = def.schema.safeParse(input.payload);
           if (!parsed.success) {
@@ -108,6 +109,7 @@ export const evidenceTool = defineTool({
       schema: z.object({ id: z.string().describe('Unit id.') }),
       handler: async (input, ctx) =>
         withUnit(ctx, input.id, (unit) => {
+          requireClaim(ctx, unit);
           const mode = modeFor(unit, ctx);
           const records = unit.state.evidence
             .filter((e) => e.kind === 'review_column' && e.cycle === unit.state.cycle)

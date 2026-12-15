@@ -1,6 +1,7 @@
 import type { ModeDef } from '../modes.js';
 import { nextStageFor } from '../registry/stages.js';
 import type { Report, ReviewVerdict, StageName, UnitState } from '../store/state.js';
+import { MAX_BUILD_FAILURES, MAX_OTHER_FAILURES, MAX_REVIEW_CYCLES } from './limits.js';
 
 export type Decision = 'proceed' | 'retry' | 'blocked' | 'done';
 
@@ -11,9 +12,7 @@ export interface Route {
   questions: string[];
 }
 
-export const MAX_REVIEW_CYCLES = 4;
-export const MAX_BUILD_FAILURES = 2;
-export const MAX_OTHER_FAILURES = 1;
+export { MAX_BUILD_FAILURES, MAX_OTHER_FAILURES, MAX_REVIEW_CYCLES };
 
 function reportsFor(state: UnitState, stage: StageName): Report[] {
   return (state.reports?.[stage] ?? []).filter((r) => r.cycle === state.cycle);

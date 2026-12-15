@@ -54,6 +54,17 @@ function eventRel(ev: HarnessEvent): string {
   return path.join(ev.repo, 'units', ev.unit, 'events', `${ev.id}.json`);
 }
 
+/** Commits a batch while the write lock is held. */
+export type Append = (events: HarnessEvent[], docs?: Array<{ rel: string; content: string }>, message?: string) => void;
+
+/**
+ * Run `fn` holding the store write lock. What `fn` reads from the store is still true when it calls `append`, so
+ * any decision a commit depends on (who holds a claim, whether a unit exists) belongs inside `fn`. Not reentrant.
+ */
+export function withWriteLock<T>(root: string, fn: (append: Append) => T): T {
+  return withLock(lockFile(root), () => fn((events, docs, message) => commitBatch(root, events, docs, message)));
+}
+
 /**
  * Write events (and shared docs) and commit them as one commit authored by the
  * first event's actor. Serialized across processes by the store write lock.
@@ -65,33 +76,42 @@ export function appendEvents(
   message?: string,
 ): void {
   if (events.length === 0) return;
+  withWriteLock(root, (append) => append(events, docs, message));
+}
+
+/** The body of appendEvents. The caller holds the write lock. */
+function commitBatch(
+  root: string,
+  events: HarnessEvent[],
+  docs: Array<{ rel: string; content: string }> = [],
+  message?: string,
+): void {
+  if (events.length === 0) return;
   const first = events[0]!;
   const rels = [...events.map(eventRel), ...docs.map((d) => d.rel)];
   const contents = [...events.map((e) => JSON.stringify(e, null, 2) + '\n'), ...docs.map((d) => d.content)];
   const msg = message ?? `events: ${[...new Set(events.map((e) => e.type))].join(', ')} (${events.length})`;
-  withLock(lockFile(root), () => {
-    const written: string[] = [];
-    const cleanup = (): void => {
-      git(['reset', '-q', '--', ...rels], root, GIT_ENV);
-      for (const rel of written) fs.rmSync(path.join(root, rel), { force: true });
-    };
-    try {
-      rels.forEach((rel, i) => {
-        const abs = path.join(root, rel);
-        fs.mkdirSync(path.dirname(abs), { recursive: true });
-        fs.writeFileSync(abs, contents[i]!);
-        written.push(rel);
-      });
-      const add = git(['add', '--', ...rels], root, GIT_ENV);
-      if (!add.ok) throw new Error(add.stderr);
-      const who = { name: first.actor.name || first.actor.email, email: first.actor.email };
-      const c = git([...authorArgs(who), 'commit', '-q', '-m', msg, '--', ...rels], root, GIT_ENV);
-      if (!c.ok) throw new Error(c.stderr);
-    } catch (e) {
-      cleanup();
-      throw e instanceof Error ? e : new Error(String(e));
-    }
-  });
+  const written: string[] = [];
+  const cleanup = (): void => {
+    git(['reset', '-q', '--', ...rels], root, GIT_ENV);
+    for (const rel of written) fs.rmSync(path.join(root, rel), { force: true });
+  };
+  try {
+    rels.forEach((rel, i) => {
+      const abs = path.join(root, rel);
+      fs.mkdirSync(path.dirname(abs), { recursive: true });
+      fs.writeFileSync(abs, contents[i]!);
+      written.push(rel);
+    });
+    const add = git(['add', '--', ...rels], root, GIT_ENV);
+    if (!add.ok) throw new Error(add.stderr);
+    const who = { name: first.actor.name || first.actor.email, email: first.actor.email };
+    const c = git([...authorArgs(who), 'commit', '-q', '-m', msg, '--', ...rels], root, GIT_ENV);
+    if (!c.ok) throw new Error(c.stderr);
+  } catch (e) {
+    cleanup();
+    throw e instanceof Error ? e : new Error(String(e));
+  }
 }
 
 /** Undo git's C-style path quoting. */

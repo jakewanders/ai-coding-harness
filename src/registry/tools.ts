@@ -2,6 +2,8 @@ import { z } from 'zod';
 import type { LoadedConfig } from '../config/load.js';
 import { envelope, renderResponse, type Envelope } from '../contracts/envelope.js';
 import { ScreenError } from '../store/screen.js';
+import { ackToken, safeText, type StartWarning } from '../team/check.js';
+import { ClaimRequiredError } from '../team/decide.js';
 import type { Actor } from '../team/identity.js';
 
 export interface ToolContext {
@@ -49,6 +51,35 @@ export function result(text: string, env: Envelope): ToolResult {
 
 export function fail(summary: string, data: unknown = null): ToolResult {
   return result(summary, envelope(false, summary, data));
+}
+
+/** The lines that put warnings in front of the user. */
+export function askUserLines(warnings: StartWarning[]): string[] {
+  return ['Ask the user before continuing:', ...warnings.map((w) => `- ${w.message}`)];
+}
+
+/**
+ * The one response for a refused claim, wherever it happened: `needs_confirmation` with the warnings and their
+ * token, or `claim_required` when the unit is free and only has to be claimed.
+ */
+export function claimRefused(e: ClaimRequiredError, tool: string, actionName: string): ToolResult {
+  const unit = safeText(e.id);
+  const call = `${tool} ${actionName}`;
+  if (e.warnings.length === 0) {
+    const text = `${unit} is not claimed. Call \`unit claim\` with id ${unit}, then repeat the original call (${call}).`;
+    const next = [{ tool: 'unit', action: 'claim', why: `claim ${unit}, then repeat ${call}` }];
+    return result(text, envelope(false, 'claim_required', { id: e.id, warnings: [] }, next));
+  }
+  const acknowledge = ackToken(e.id, e.warnings);
+  const viaClaim = e.confirmBy === 'claim';
+  const goAhead = viaClaim
+    ? `call \`unit claim\` with id ${unit} and acknowledge "${acknowledge}", then repeat the original call (${call})`
+    : `repeat ${call} with acknowledge "${acknowledge}"`;
+  const text = [...askUserLines(e.warnings), '', `Only if the user says to go ahead, ${goAhead}.`].join('\n');
+  const next = viaClaim
+    ? { tool: 'unit', action: 'claim', why: `ask the user first; if they agree, claim ${unit} with acknowledge "${acknowledge}", then repeat ${call}` }
+    : { tool, action: actionName, why: `ask the user first; if they agree, repeat ${call} with acknowledge "${acknowledge}"` };
+  return result(text, envelope(false, 'needs_confirmation', { id: e.id, warnings: e.warnings, acknowledge }, [next]));
 }
 
 /** `<description> Actions: a, b, c.` with the action list computed from the registry. */
@@ -102,6 +133,7 @@ export async function dispatch(t: ToolDef, input: Record<string, unknown>, ctx: 
   try {
     return await def.handler(parsed.data, ctx);
   } catch (e) {
+    if (e instanceof ClaimRequiredError) return claimRefused(e, t.name, name);
     if (e instanceof ScreenError) return fail(`${t.name} ${name}: ${e.message}`, { screen: e.findings });
     const message = e instanceof Error ? e.message : String(e);
     return fail(`${t.name} ${name} failed: ${message}`);

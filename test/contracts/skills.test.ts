@@ -85,10 +85,13 @@ describe('skills', () => {
     }
   });
 
-  it('standing-rules holds the four blueprint rules plus the role rule', () => {
+  it('standing-rules holds the four blueprint rules plus the role and confirmation rules', () => {
     const text = fs.readFileSync(path.join(sharedDir, 'standing-rules.md'), 'utf8');
     const rules = text.split('\n').filter((l) => /^\d+\.\s/.test(l));
-    expect(rules).toHaveLength(5);
+    expect(rules).toHaveLength(6);
+    expect(text).toMatch(/needs_confirmation/);
+    expect(text).toMatch(/acknowledge/);
+    expect(text).toMatch(/only if the user says/i);
     expect(text).toMatch(/scope/i);
     expect(text).toMatch(/cross-check/i);
     expect(text).toMatch(/remote refs/i);

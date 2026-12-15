@@ -27,17 +27,34 @@ function touchActivity(state, ev) {
 function claimFrom(ev, acknowledged, takeoverOf) {
     return { id: ev.id, email: ev.actor.email, name: ev.actor.name, agent: ev.actor.agent, at: ev.at, acknowledged, takeover_of: takeoverOf };
 }
+/** True when the event's actor is the claim holder: the same person and the same session. */
+function byHolder(claim, ev) {
+    return claim.email === ev.actor.email && claim.agent === ev.actor.agent;
+}
+/**
+ * claim.taken is a compare-and-swap (§7.4): it applies to an unclaimed unit, or when it names the claim it replaces.
+ * The holder claiming again only adds acknowledged codes. Anything else lost a race: valid history, no change.
+ */
+function takeClaim(state, ev) {
+    const { acknowledged, takeover_of } = data(ev);
+    const held = state.claim;
+    if (held && byHolder(held, ev)) {
+        return { ...state, claim: { ...held, acknowledged: [...new Set([...held.acknowledged, ...acknowledged])] } };
+    }
+    if (held && takeover_of !== held.id)
+        return state;
+    return { ...state, claim: claimFrom(ev, acknowledged, takeover_of) };
+}
 /** Reduce one event onto the state. Returns null (with a reason) when the event cannot apply. */
 function step(state, ev) {
     switch (ev.type) {
         case 'unit.created':
-            return { ...state, claim: claimFrom(ev, [], null) };
-        case 'claim.taken': {
-            const d = data(ev);
-            return { ...state, claim: claimFrom(ev, d.acknowledged, d.takeover_of) };
-        }
+            // A duplicate create is a claim attempt on an existing unit; the creation fields stay the first one's (§7.2).
+            return state.claim ? state : { ...state, claim: claimFrom(ev, [], null) };
+        case 'claim.taken':
+            return takeClaim(state, ev);
         case 'claim.released':
-            return { ...state, claim: null };
+            return state.claim && byHolder(state.claim, ev) ? { ...state, claim: null } : state;
         case 'activity':
             return state;
         case 'stage.advanced':

@@ -115,7 +115,12 @@ export function stageBrief(info, ctx, body = []) {
     const calls = info.calls(id);
     if (calls.length)
         lines.push('## Calls', '', '```harness', ...calls, '```', '');
-    lines.push('## Next', '', `When this stage is complete, call \`unit advance\` with id \`${id}\`. If it refuses, follow the remedies it lists,`, `then call \`unit brief\` with id \`${id}\` for the next stage's brief.`);
+    lines.push('## Next', '');
+    if (info.name === 'wrap_up') {
+        lines.push('Finish with `unit report` for wrap_up, outcome done. It releases the claim, so make it the last write; no stage follows.');
+        return lines.join('\n');
+    }
+    lines.push(`When this stage is complete, call \`unit advance\` with id \`${id}\`. If it refuses, follow the remedies it lists,`, `then call \`unit brief\` with id \`${id}\` for the next stage's brief.`);
     return lines.join('\n');
 }
 /** Brief for a standalone flow whose renderer has not landed yet. */

@@ -15,7 +15,7 @@ import { gitRoot } from '../git/exec.js';
 import { action, defineTool, fail, result, type ToolContext, type ToolResult } from '../registry/tools.js';
 import { parseRequirement } from '../spec/requirement.js';
 import type { EvidenceRecord } from '../store/state.js';
-import { loadUnit, note, record, type LoadedUnit } from '../store/units.js';
+import { loadUnit, note, record, requireClaim, type LoadedUnit } from '../store/units.js';
 
 function withUnit(ctx: ToolContext, id: string, fn: (unit: LoadedUnit, worktree: string) => Promise<ToolResult> | ToolResult): Promise<ToolResult> | ToolResult {
   const unit = loadUnit(ctx, id);
@@ -74,6 +74,7 @@ export const analyzeTool = defineTool({
       schema: z.object(diffInput),
       handler: async (input, ctx) =>
         withUnit(ctx, input.id, (unit, worktree) => {
+          requireClaim(ctx, unit);
           const diff = diffFor(input.diff, unit, worktree);
           if ('error' in diff) return fail(`analyze pii: ${diff.error}`);
           const findings = piiAudit(diff);
@@ -88,6 +89,7 @@ export const analyzeTool = defineTool({
       schema: z.object({ id: z.string().describe('Unit id.'), text: z.string().optional().describe('Prose to audit; defaults to drafts/pr-body.md.') }),
       handler: async (input, ctx) =>
         withUnit(ctx, input.id, (unit) => {
+          requireClaim(ctx, unit);
           let text = input.text;
           if (text === undefined) {
             const draft = path.join(unit.dir, 'drafts', 'pr-body.md');
@@ -123,6 +125,7 @@ export const analyzeTool = defineTool({
       schema: z.object(diffInput),
       handler: async (input, ctx) =>
         withUnit(ctx, input.id, (unit, worktree) => {
+          requireClaim(ctx, unit);
           const reqFile = path.join(unit.dir, 'requirement.md');
           if (!fs.existsSync(reqFile)) return fail('analyze criteria_map: no requirement.md; record the requirement and criteria first');
           const criteria = parseRequirement(fs.readFileSync(reqFile, 'utf8')).criteria;

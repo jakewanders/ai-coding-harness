@@ -7,7 +7,7 @@ import { envelope } from '../contracts/envelope.js';
 import { runCommand, tailLines } from '../exec/run.js';
 import { action, defineTool, fail, result } from '../registry/tools.js';
 import { homeRelative } from '../store/paths.js';
-import { loadUnit, note, record } from '../store/units.js';
+import { loadUnit, note, record, requireClaim } from '../store/units.js';
 export const DEFAULT_TIMEOUT_MS = 10 * 60 * 1000;
 export const SUMMARY_LINES = 20;
 /** Longest run summary stored in the team store (its last characters); the full log stays local. */
@@ -75,6 +75,7 @@ export const execTool = defineTool({
                 const unit = needUnit(ctx, input.id);
                 if (!unit)
                     return fail(`unit "${input.id}" not found in the current namespace`);
+                requireClaim(ctx, unit); // before the command runs
                 let command = input.command;
                 if (input.name !== undefined) {
                     const p = profileCommands(ctx, unit);

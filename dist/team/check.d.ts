@@ -20,6 +20,8 @@ export interface TeamView {
 }
 /** Text that came from a teammate's event: control characters removed, whitespace collapsed, length capped. */
 export declare function safeText(raw: string, max?: number): string;
+/** The holder's name, safe to show in messages. */
+export declare function holderName(claim: NonNullable<UnitState['claim']>): string;
 /**
  * Every warning that applies to starting or claiming `unitId` as `actor` (§7.5). Pure: reads only `view`.
  * The unit may be absent from the view (a new id): the checks about the actor's other units still apply.

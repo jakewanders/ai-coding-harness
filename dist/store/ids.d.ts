@@ -1,8 +1,19 @@
+import type { SourceKind } from './state.js';
 /** Tracker-form id: `^[A-Z][A-Z0-9]+-\d+$`. Used for url templates and branch matching only. */
 export declare const TRACKER_ID: RegExp;
 export declare function isTrackerId(s: string): boolean;
 /** `local-` plus the first 8 hex of sha256 over the source text; stable for equal text. */
 export declare function syntheticId(sourceText: string): string;
+/**
+ * The id `unit start` gives a unit: the explicit id, else the ticket key, `pr-<number>`, or a synthetic id from the
+ * source text (or ref). Null for a ticket with neither id nor ref. Anything predicting start must use this.
+ */
+export declare function startUnitId(input: {
+    source: SourceKind;
+    ref?: string;
+    id?: string;
+    text?: string;
+}): string | null;
 /**
  * Unit id embedded in a branch name: the first tracker-form token, else a
  * known id that appears as a whole segment of the branch, else null.

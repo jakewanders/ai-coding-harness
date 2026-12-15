@@ -5,7 +5,7 @@ import type { ToolContext } from '../registry/tools.js';
 import { readNamespaceEvents } from '../store/log.js';
 import { replayUnit } from '../store/replay.js';
 import type { UnitState } from '../store/state.js';
-import { toolNamespace, type NamespaceContext } from '../store/unit-store.js';
+import { toolNamespace, type NamespaceContext } from '../store/namespace.js';
 import { readSharedDoc } from '../store/workdir.js';
 import type { TeamView } from './check.js';
 

@@ -8,7 +8,7 @@ import {
   type RelatedItem, type Requirement,
 } from '../spec/requirement.js';
 import type { UnitKind } from '../store/state.js';
-import { loadUnit, note, readSource, record, withDocs, type LoadedUnit } from '../store/units.js';
+import { loadUnit, note, readSource, record, requireClaim, withDocs, type LoadedUnit } from '../store/units.js';
 
 export const BUG_WORDS = /\b(bug|defect|regression|broken|crash|error)\b/i;
 
@@ -56,6 +56,7 @@ export const specTool = defineTool({
       }),
       handler: async (input, ctx) =>
         withUnit(ctx, input.id, (unit) => {
+          requireClaim(ctx, unit);
           const existing = readRequirement(unit.dir);
           const req: Requirement = { title: input.title, url: input.url ?? existing?.url ?? null, body: input.body, criteria: existing?.criteria ?? [] };
           const kind = input.kind ?? inferKind(input.title, input.body);
@@ -75,6 +76,7 @@ export const specTool = defineTool({
       }),
       handler: async (input, ctx) =>
         withUnit(ctx, input.id, (unit) => {
+          requireClaim(ctx, unit);
           const source = { ...unit.state.source, pinned: true, ref: input.ref ?? unit.state.source.ref };
           withDocs(unit.dir, { 'source.md': input.text }, () =>
             record(ctx, unit, [{ type: 'field.set', data: { field: 'source', value: source } }, note(`source pinned (${input.text.length} chars)`)]),
@@ -91,6 +93,7 @@ export const specTool = defineTool({
       }),
       handler: async (input, ctx) =>
         withUnit(ctx, input.id, (unit) => {
+          if (input.set) requireClaim(ctx, unit);
           let req = readRequirement(unit.dir) ?? { title: `Requirement for ${unit.id}`, url: null, body: '', criteria: [] };
           if (input.set) {
             req = { ...req, criteria: numberCriteria(input.set) };
@@ -115,6 +118,7 @@ export const specTool = defineTool({
       }),
       handler: async (input, ctx) =>
         withUnit(ctx, input.id, (unit) => {
+          requireClaim(ctx, unit);
           const items: RelatedItem[] = input.items.map((it) => ({ kind: it.kind, ref: it.ref, title: it.title ?? null, note: it.note ?? null }));
           withDocs(unit.dir, { 'related.md': renderRelated(items) }, () => record(ctx, unit, [note(`related items recorded (${items.length})`)]));
           return result(renderRelated(items).trimEnd(), envelope(true, `${items.length} related item(s) recorded`, { id: unit.id, related: items }));

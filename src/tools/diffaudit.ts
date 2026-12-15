@@ -8,7 +8,7 @@ import { baseRefFor, diffAgainst, fetchOrigin } from '../git/diff.js';
 import { gitRoot } from '../git/exec.js';
 import { action, defineTool, fail, result, type ToolContext, type ToolResult } from '../registry/tools.js';
 import type { EvidenceRecord } from '../store/state.js';
-import { loadUnit, note, record as recordEvents, type LoadedUnit } from '../store/units.js';
+import { loadUnit, note, record as recordEvents, requireClaim, type LoadedUnit } from '../store/units.js';
 
 function withUnit(ctx: ToolContext, id: string, fn: (unit: LoadedUnit, worktree: string) => ToolResult): ToolResult {
   const unit = loadUnit(ctx, id);
@@ -37,6 +37,7 @@ export const diffauditTool = defineTool({
       schema: z.object({ id: z.string().describe('Unit id.'), diff: z.string().optional().describe('Unified diff; defaults to the worktree against the remote base.') }),
       handler: async (input, ctx) =>
         withUnit(ctx, input.id, (unit, worktree) => {
+          requireClaim(ctx, unit);
           const diff = diffFor(input.diff, unit, worktree);
           if ('error' in diff) return fail(`diffaudit run: ${diff.error}`);
           const rules = loadRules(ctx.config.config);

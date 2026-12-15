@@ -6,7 +6,7 @@ import { resolveMode, UnknownModeError } from '../modes.js';
 import { resolveGates } from '../registry/gates.js';
 import { isCoreStage, CORE_ORDER } from '../registry/stages.js';
 import { action, defineTool, fail, result } from '../registry/tools.js';
-import { loadUnit, note, record, withDocs } from '../store/units.js';
+import { loadUnit, note, record, requireClaim, withDocs } from '../store/units.js';
 import { readSharedDoc } from '../store/workdir.js';
 import { requiredColumns } from '../review/columns.js';
 import { latestPerColumn, synthesize } from '../review/synthesize.js';
@@ -44,6 +44,7 @@ export const evidenceTool = defineTool({
                 payload: z.unknown().describe("The record; shape depends on kind (see the kind's remedy text)."),
             }),
             handler: async (input, ctx) => withUnit(ctx, input.id, (unit) => {
+                requireClaim(ctx, unit);
                 const def = EVIDENCE_KINDS[input.kind];
                 const parsed = def.schema.safeParse(input.payload);
                 if (!parsed.success) {
@@ -98,6 +99,7 @@ export const evidenceTool = defineTool({
             describe: "Merge this cycle's review columns into one verdict (ship, needs_attention, not_ready); writes reviews/cycle-<n>.json and state.reviews.",
             schema: z.object({ id: z.string().describe('Unit id.') }),
             handler: async (input, ctx) => withUnit(ctx, input.id, (unit) => {
+                requireClaim(ctx, unit);
                 const mode = modeFor(unit, ctx);
                 const records = unit.state.evidence
                     .filter((e) => e.kind === 'review_column' && e.cycle === unit.state.cycle)

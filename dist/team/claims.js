@@ -1,9 +1,14 @@
-import { MAX_BUILD_FAILURES, MAX_OTHER_FAILURES, MAX_REVIEW_CYCLES } from '../conductor/route.js';
+import { MAX_BUILD_FAILURES, MAX_OTHER_FAILURES, MAX_REVIEW_CYCLES } from '../conductor/limits.js';
+import { DEFAULTS } from '../config/defaults.js';
 /** Board column order (§7.4). */
 export const STATUS_ORDER = ['ready', 'in_progress', 'waiting_on_human', 'blocked', 'stale', 'done'];
 /** The same person's other session counts as a parallel agent while the holder was active within this many minutes. */
 const SAME_PERSON_ACTIVE_MINUTES = 15;
 const MS_PER_MIN = 60_000;
+/** Minutes without activity after which a claim is stale: `team.stale_after_minutes`, else the built-in default. */
+export function staleMinutesOf(config) {
+    return config.team?.stale_after_minutes ?? DEFAULTS.team.stale_after_minutes;
+}
 /** Latest activity ISO string for a person (optionally one agent), or null. */
 export function lastActivity(state, email, agent) {
     let latest = null;

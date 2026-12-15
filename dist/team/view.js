@@ -3,7 +3,7 @@ import path from 'node:path';
 import { predictFiles } from '../conductor/cluster.js';
 import { readNamespaceEvents } from '../store/log.js';
 import { replayUnit } from '../store/replay.js';
-import { toolNamespace } from '../store/unit-store.js';
+import { toolNamespace } from '../store/namespace.js';
 import { readSharedDoc } from '../store/workdir.js';
 /**
  * Every unit in the namespace, replayed from the local clone of the team store, with the files each is expected

@@ -12,19 +12,25 @@ import { listUnitIds, loadUnit, toolNamespace, type LoadOptions, type LoadedUnit
 // facade in unit-store.ts; this module only adds branch-based resolution.
 export {
   actorOf,
+  canWrite,
+  claimUnit,
   createUnit,
   listUnitIds,
   loadUnit,
   namespaceFor,
   record,
   recordLedger,
+  requireClaim,
   toolNamespace,
   ScreenError,
   screenOutgoing,
+  type ClaimOutcome,
   type LoadedUnit,
   type LoadNotes,
   type LoadOptions,
   type NamespaceContext,
+  type NewUnit,
+  type RecordOptions,
   type UnitCreatedData,
 } from './unit-store.js';
 

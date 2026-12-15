@@ -9,7 +9,7 @@ import { runCommand, tailLines } from '../exec/run.js';
 import { action, defineTool, fail, result, type ToolContext } from '../registry/tools.js';
 import { homeRelative } from '../store/paths.js';
 import type { RunRecord } from '../store/state.js';
-import { loadUnit, note, record, type LoadedUnit } from '../store/units.js';
+import { loadUnit, note, record, requireClaim, type LoadedUnit } from '../store/units.js';
 
 export const DEFAULT_TIMEOUT_MS = 10 * 60 * 1000;
 export const SUMMARY_LINES = 20;
@@ -87,6 +87,7 @@ export const execTool = defineTool({
       handler: async (input, ctx) => {
         const unit = needUnit(ctx, input.id);
         if (!unit) return fail(`unit "${input.id}" not found in the current namespace`);
+        requireClaim(ctx, unit); // before the command runs
         let command = input.command;
         if (input.name !== undefined) {
           const p = profileCommands(ctx, unit);

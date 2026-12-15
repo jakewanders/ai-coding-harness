@@ -7,7 +7,7 @@ import '../gates/index.js';
 import { baseRefFor, diffAgainst, fetchOrigin } from '../git/diff.js';
 import { gitRoot } from '../git/exec.js';
 import { action, defineTool, fail, result } from '../registry/tools.js';
-import { loadUnit, note, record as recordEvents } from '../store/units.js';
+import { loadUnit, note, record as recordEvents, requireClaim } from '../store/units.js';
 function withUnit(ctx, id, fn) {
     const unit = loadUnit(ctx, id);
     if (!unit)
@@ -37,6 +37,7 @@ export const diffauditTool = defineTool({
             describe: 'Run every rule over the diff (default: worktree vs remote base) and record the diffaudit review column.',
             schema: z.object({ id: z.string().describe('Unit id.'), diff: z.string().optional().describe('Unified diff; defaults to the worktree against the remote base.') }),
             handler: async (input, ctx) => withUnit(ctx, input.id, (unit, worktree) => {
+                requireClaim(ctx, unit);
                 const diff = diffFor(input.diff, unit, worktree);
                 if ('error' in diff)
                     return fail(`diffaudit run: ${diff.error}`);

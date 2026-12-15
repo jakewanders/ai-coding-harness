@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { envelope } from '../contracts/envelope.js';
 import { action, defineTool, fail, result } from '../registry/tools.js';
 import { numberCriteria, parseRelated, parseRequirement, renderRelated, renderRequirement, } from '../spec/requirement.js';
-import { loadUnit, note, readSource, record, withDocs } from '../store/units.js';
+import { loadUnit, note, readSource, record, requireClaim, withDocs } from '../store/units.js';
 export const BUG_WORDS = /\b(bug|defect|regression|broken|crash|error)\b/i;
 export function inferKind(title, body) {
     return BUG_WORDS.test(`${title}\n${body}`) ? 'bug' : 'feature';
@@ -45,6 +45,7 @@ export const specTool = defineTool({
                 url: z.string().optional().describe('Tracker url for the requirement.'),
             }),
             handler: async (input, ctx) => withUnit(ctx, input.id, (unit) => {
+                requireClaim(ctx, unit);
                 const existing = readRequirement(unit.dir);
                 const req = { title: input.title, url: input.url ?? existing?.url ?? null, body: input.body, criteria: existing?.criteria ?? [] };
                 const kind = input.kind ?? inferKind(input.title, input.body);
@@ -60,6 +61,7 @@ export const specTool = defineTool({
                 ref: z.string().optional().describe('Source reference (ticket key, url, path).'),
             }),
             handler: async (input, ctx) => withUnit(ctx, input.id, (unit) => {
+                requireClaim(ctx, unit);
                 const source = { ...unit.state.source, pinned: true, ref: input.ref ?? unit.state.source.ref };
                 withDocs(unit.dir, { 'source.md': input.text }, () => record(ctx, unit, [{ type: 'field.set', data: { field: 'source', value: source } }, note(`source pinned (${input.text.length} chars)`)]));
                 return result(`Pinned ${input.text.length} chars of source for ${unit.id}.`, envelope(true, 'source pinned', { id: unit.id, source, chars: input.text.length }));
@@ -72,6 +74,8 @@ export const specTool = defineTool({
                 set: z.array(z.string().min(1)).optional().describe('Replace the criteria with these texts, numbered in order.'),
             }),
             handler: async (input, ctx) => withUnit(ctx, input.id, (unit) => {
+                if (input.set)
+                    requireClaim(ctx, unit);
                 let req = readRequirement(unit.dir) ?? { title: `Requirement for ${unit.id}`, url: null, body: '', criteria: [] };
                 if (input.set) {
                     req = { ...req, criteria: numberCriteria(input.set) };
@@ -94,6 +98,7 @@ export const specTool = defineTool({
                 })).describe('Related items; replaces the current list.'),
             }),
             handler: async (input, ctx) => withUnit(ctx, input.id, (unit) => {
+                requireClaim(ctx, unit);
                 const items = input.items.map((it) => ({ kind: it.kind, ref: it.ref, title: it.title ?? null, note: it.note ?? null }));
                 withDocs(unit.dir, { 'related.md': renderRelated(items) }, () => record(ctx, unit, [note(`related items recorded (${items.length})`)]));
                 return result(renderRelated(items).trimEnd(), envelope(true, `${items.length} related item(s) recorded`, { id: unit.id, related: items }));

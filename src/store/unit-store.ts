@@ -1,19 +1,22 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { gitRoot, mainCheckoutRoot, remoteUrl } from '../git/exec.js';
 import type { ToolContext } from '../registry/tools.js';
+import { checkStart } from '../team/check.js';
+import { staleMinutesOf } from '../team/claims.js';
+import { ClaimRequiredError, NotOwnerError, decideClaim, decideWrite, needsClaim, type ClaimData } from '../team/decide.js';
 import { resolveActor, type Actor } from '../team/identity.js';
+import { loadTeamView } from '../team/view.js';
 import { EventSchema, newEventId, type EventData, type EventDraft, type HarnessEvent } from './events.js';
 import { isSafeId, isSafeNamespace, readLocal, workdirFor, workdirPath } from './local.js';
-import { appendEvents, ensureStore, eventsDir, ledgerEventsDir, readEvents } from './log.js';
-import { localDirSegment, repoNamespace } from './paths.js';
+import { ensureStore, eventsDir, ledgerEventsDir, readEvents, withWriteLock, type Append } from './log.js';
+import { namespaceFor, toolNamespace, type NamespaceContext } from './namespace.js';
 import { replayUnit } from './replay.js';
 import { ScreenError, dataItems, redactOutgoing, screenOutgoing, type ScreenItem } from './screen.js';
 import type { UnitState } from './state.js';
 import { captureDocs, markCaptured, materialize } from './workdir.js';
 
-export { ScreenError, screenOutgoing };
+export { ScreenError, screenOutgoing, namespaceFor, toolNamespace, type NamespaceContext };
 
 export type UnitCreatedData = EventData<'unit.created'>;
 
@@ -34,34 +37,6 @@ export interface LoadedUnit {
   state: UnitState;
   ns: string;
   notes?: LoadNotes;
-}
-
-/**
- * Repo namespace for the checkout containing `cwd` (or `local/<dir>` outside
- * git; `<dir>` is the folder name slugged, see localDirSegment). With
- * `personalEmail` (team mode), a repo without a usable remote gets
- * `local/<sha256(email)[0..8]>/<dir>` so teammates' unrelated checkouts don't merge (§7.2).
- */
-export function namespaceFor(cwd: string, opts: { personalEmail?: string } = {}): string {
-  const root = gitRoot(cwd);
-  // A linked worktree names its own folder; the namespace must come from the main checkout so both agree.
-  const dir = localDirSegment(path.basename((root && mainCheckoutRoot(cwd)) ?? path.resolve(cwd)));
-  const ns = repoNamespace(root ? remoteUrl(root) : null, dir);
-  if (!opts.personalEmail || ns !== `local/${dir}`) return ns;
-  const hash = createHash('sha256').update(opts.personalEmail).digest('hex').slice(0, 8);
-  return `local/${hash}/${dir}`;
-}
-
-/** What toolNamespace needs: the checkout, and (for team mode) the config and acting person. */
-export type NamespaceContext = Pick<ToolContext, 'cwd' | 'env'> & Partial<Pick<ToolContext, 'config' | 'actor'>>;
-
-/**
- * The namespace tools use for `ctx.cwd`: namespaceFor, made per-person
- * (R15) when `team.remote` is configured.
- */
-export function toolNamespace(ctx: NamespaceContext): string {
-  if (!ctx.config?.config.team?.remote) return namespaceFor(ctx.cwd);
-  return namespaceFor(ctx.cwd, { personalEmail: (ctx.actor ?? resolveActor(ctx.cwd, ctx.env)).email });
 }
 
 /** The acting person: ctx.actor when set, else resolved from git config / HARNESS_IDENTITY. */
@@ -137,14 +112,27 @@ interface PendingDoc { name: string; content: string }
 /** Where a commit's events belong: one unit's stream or one ledger entry's stream. */
 type Stream = { unit: string } | { ledger: string };
 
+/** One turn holding the write lock: who writes, when (read once the lock is held), and how to commit. */
+interface Writer {
+  root: string;
+  actor: Actor;
+  at: Date;
+  append: Append;
+}
+
+function underLock<T>(ctx: ToolContext, fn: (w: Writer) => T): T {
+  const actor = actorOf(ctx); // resolving can spawn git: not under the lock
+  return withWriteLock(ctx.vault, (append) => fn({ root: ctx.vault, actor, at: ctx.now(), append }));
+}
+
 /**
  * Build, validate, screen and commit events for one stream (a unit, or a
- * ledger entry) in a single commit. Event data has emails redacted (R18) and
+ * ledger entry) in a single commit. The caller holds the write lock. Event data has emails redacted (R18) and
  * everything passes the credential screen first. Docs (units only) become
  * doc.written events stored at `<ns>/units/<id>/docs/<name>/<event-id><ext>`.
  */
 function commitStream(
-  ctx: ToolContext,
+  w: Writer,
   ns: string,
   stream: Stream,
   drafts: EventDraft[],
@@ -156,9 +144,8 @@ function commitStream(
   if (!isSafeId(target)) throw new Error(`invalid ${'unit' in stream ? 'unit' : 'ledger'} id ${JSON.stringify(target)}`);
   if (!isSafeNamespace(ns)) throw new Error(`invalid namespace ${JSON.stringify(ns)}`);
   if ('ledger' in stream && docs.length) throw new Error('ledger entries carry no docs');
-  const actor = actorOf(ctx);
-  const at = ctx.now();
-  const dir = 'unit' in stream ? eventsDir(ctx.vault, ns, stream.unit) : ledgerEventsDir(ctx.vault, ns, stream.ledger);
+  const { root, actor, at } = w;
+  const dir = 'unit' in stream ? eventsDir(root, ns, stream.unit) : ledgerEventsDir(root, ns, stream.ledger);
   const ids = orderedIds(at, actor, drafts.length + docs.length, (eid) => fs.existsSync(path.join(dir, `${eid}.json`)));
   const unitRel = path.posix.join(ns, 'units', target);
   const docFiles = docs.map((d, i) => {
@@ -197,7 +184,7 @@ function commitStream(
   }
   const screen = screenOutgoing(events.flatMap((ev) => dataItems(ev.type, ev.data)));
   if (!screen.ok) throw new ScreenError(screen.findings);
-  appendEvents(ctx.vault, events, docFiles.map((d) => ({ rel: d.rel, content: d.content })), message);
+  w.append(events, docFiles.map((d) => ({ rel: d.rel, content: d.content })), message);
   return true;
 }
 
@@ -208,33 +195,110 @@ function commitStream(
  */
 export function recordLedger(ctx: ToolContext, ns: string, ledgerId: string, drafts: EventDraft[], opts: { message?: string } = {}): void {
   ensureStore(ctx.vault);
-  commitStream(ctx, ns, { ledger: ledgerId }, drafts, [], opts.message);
+  underLock(ctx, (w) => commitStream(w, ns, { ledger: ledgerId }, drafts, [], opts.message));
+}
+
+const taken = (claim: ClaimData): EventDraft => ({ type: 'claim.taken', data: claim });
+
+/** The error for a write the actor may not make: the warnings to ask about, or none when the unit only has to be claimed. */
+function refusal(ctx: ToolContext, ns: string, id: string, actor: Actor, now: Date): ClaimRequiredError {
+  const warnings = checkStart(id, actor, loadTeamView(ctx, { ns }), now, staleMinutesOf(ctx.config.config));
+  return new ClaimRequiredError(id, warnings, 'claim');
+}
+
+/** Whether the actor may record work on the unit as loaded: holds it, or would resume it. Writes nothing. */
+export function canWrite(ctx: ToolContext, unit: Pick<LoadedUnit, 'state'>): boolean {
+  return decideWrite(unit.state, actorOf(ctx), ctx.now(), staleMinutesOf(ctx.config.config)).kind !== 'refused';
+}
+
+/**
+ * The preflight every writing action runs BEFORE its side effects (files, git, commands). Throws
+ * ClaimRequiredError, writes nothing. record decides again under the lock whatever this said.
+ */
+export function requireClaim(ctx: ToolContext, unit: LoadedUnit): void {
+  const actor = actorOf(ctx);
+  const now = ctx.now();
+  if (decideWrite(unit.state, actor, now, staleMinutesOf(ctx.config.config)).kind === 'refused') {
+    throw refusal(ctx, unit.ns, unit.id, actor, now);
+  }
+}
+
+/** Under the lock: throw unless the write is allowed, and return the drafts that must lead it (a silent resume). */
+function admit(ctx: ToolContext, w: Writer, unit: { id: string; ns: string }, state: UnitState, drafts: EventDraft[], capturesDocs: boolean): EventDraft[] {
+  if (drafts.some((d) => d.type === 'answers.recorded')) {
+    if (!state.claim) throw refusal(ctx, unit.ns, unit.id, w.actor, w.at);
+    if (state.claim.email !== w.actor.email) throw new NotOwnerError(unit.id, state.claim);
+  }
+  if (!needsClaim(drafts, capturesDocs)) return [];
+  const decision = decideWrite(state, w.actor, w.at, staleMinutesOf(ctx.config.config));
+  if (decision.kind === 'refused') throw refusal(ctx, unit.ns, unit.id, w.actor, w.at);
+  return decision.kind === 'resume' ? [taken(decision.claim)] : [];
+}
+
+export interface RecordOptions {
+  message?: string;
+  /**
+   * False records the drafts alone and leaves changed docs in the working directory. For writes allowed to someone
+   * who does not hold the claim (the owner's answer, a heartbeat): capturing docs always needs the claim.
+   */
+  captureDocs?: boolean;
 }
 
 /**
  * Record events for a unit: capture changed shared docs from its working
- * directory, screen everything, append one commit, and return the reloaded
- * unit. Throws ScreenError (nothing written) on a screen hit; a commit failure
- * propagates and leaves the docs uncaptured.
+ * directory, enforce the claim (§7.4), screen everything, append one commit,
+ * and return the reloaded unit. The claim is judged under the write lock on the
+ * state being appended to; a resuming session's claim.taken leads the commit.
+ * Throws ClaimRequiredError, NotOwnerError or ScreenError (nothing written); a
+ * commit failure propagates and leaves the docs uncaptured.
  */
 export function record(
   ctx: ToolContext,
   unit: { id: string; ns: string; dir: string },
   drafts: EventDraft[],
-  opts: { message?: string } = {},
+  opts: RecordOptions = {},
 ): LoadedUnit {
-  const { state } = hasStore(ctx.vault) ? replayed(ctx.vault, unit.ns, unit.id) : { state: null };
-  if (!state) throw new Error(`unit "${unit.id}" not found in ${unit.ns}`);
-  const docs = captureDocs(ctx.vault, unit.dir, state);
-  if (commitStream(ctx, unit.ns, { unit: unit.id }, drafts, docs, opts.message)) markCaptured(unit.dir, docs);
-  const loaded = loadUnit(ctx, unit.id, { ns: unit.ns });
-  if (!loaded) throw new Error(`unit "${unit.id}" could not be reloaded from ${unit.ns}`);
+  const notFound = (): Error => new Error(`unit "${unit.id}" not found in ${unit.ns}`);
+  if (!hasStore(ctx.vault)) throw notFound();
+  underLock(ctx, (w) => {
+    const { state } = replayed(ctx.vault, unit.ns, unit.id);
+    if (!state) throw notFound();
+    const docs = opts.captureDocs === false ? [] : captureDocs(ctx.vault, unit.dir, state);
+    const lead = admit(ctx, w, unit, state, drafts, docs.length > 0);
+    if (commitStream(w, unit.ns, { unit: unit.id }, [...lead, ...drafts], docs, opts.message)) markCaptured(unit.dir, docs);
+  });
+  return reload(ctx, unit.ns, unit.id);
+}
+
+function reload(ctx: ToolContext, ns: string, id: string): LoadedUnit {
+  const loaded = loadUnit(ctx, id, { ns });
+  if (!loaded) throw new Error(`unit "${id}" could not be reloaded from ${ns}`);
   return loaded;
+}
+
+/** What a new unit starts with. */
+export interface NewUnit {
+  created: UnitCreatedData;
+  source: string | null;
+  more?: EventDraft[];
+}
+
+/** Commit a new unit, under the lock so the exists check holds. `acknowledged` codes go on the creator's claim. */
+function commitNew(w: Writer, ns: string, id: string, unit: NewUnit, acknowledged: string[] = []): void {
+  if (readEvents(w.root, eventsDir(w.root, ns, id)).events.length > 0) {
+    throw new Error(`unit "${id}" already exists in ${ns}`);
+  }
+  // unit.created is itself the claim; a claim.taken by the same actor only adds the codes to it.
+  const accepted = acknowledged.length ? [taken({ takeover_of: null, acknowledged })] : [];
+  const drafts: EventDraft[] = [{ type: 'unit.created', data: unit.created }, ...accepted, ...(unit.more ?? [])];
+  const docs = unit.source === null ? [] : [{ name: 'source.md', content: unit.source }];
+  commitStream(w, ns, { unit: id }, drafts, docs, `unit: create ${id}`);
 }
 
 /**
  * Create a unit: unit.created, then any `more` drafts (e.g. a history.note),
  * plus its pinned source.md when given, in one commit. Refuses an existing unit.
+ * No pre-start check: `unit start` goes through claimUnit.
  */
 export function createUnit(
   ctx: ToolContext,
@@ -246,12 +310,39 @@ export function createUnit(
 ): LoadedUnit {
   if (!isSafeId(id)) throw new Error(`invalid unit id ${JSON.stringify(id)}`);
   ensureStore(ctx.vault);
-  if (readEvents(ctx.vault, eventsDir(ctx.vault, ns, id)).events.length > 0) {
-    throw new Error(`unit "${id}" already exists in ${ns}`);
-  }
-  const docs = source === null ? [] : [{ name: 'source.md', content: source }];
-  commitStream(ctx, ns, { unit: id }, [{ type: 'unit.created', data: created }, ...more], docs, `unit: create ${id}`);
-  const loaded = loadUnit(ctx, id, { ns });
-  if (!loaded) throw new Error(`unit "${id}" could not be loaded after creation in ${ns}`);
-  return loaded;
+  underLock(ctx, (w) => commitNew(w, ns, id, { created, source, more }));
+  return reload(ctx, ns, id);
+}
+
+export type ClaimOutcome = 'created' | 'claimed' | 'resumed' | 'held';
+
+/**
+ * Claim a unit, or create and claim it when `create` is given and it does not exist. The check, the takeover
+ * target and the exists check are all evaluated under the write lock, so of several racing callers exactly one
+ * takes the claim. Throws ClaimRequiredError (nothing written) while there are warnings `acknowledge` does not match.
+ */
+export function claimUnit(
+  ctx: ToolContext,
+  unit: { id: string; ns: string },
+  opts: { acknowledge?: string; create?: NewUnit } = {},
+): { unit: LoadedUnit; outcome: ClaimOutcome } {
+  const { id, ns } = unit;
+  const { acknowledge, create } = opts;
+  if (!isSafeId(id)) throw new Error(`invalid unit id ${JSON.stringify(id)}`);
+  if (create) ensureStore(ctx.vault);
+  const outcome = underLock(ctx, (w): ClaimOutcome => {
+    const view = loadTeamView(ctx, { ns });
+    const exists = view.units.has(id);
+    if (!exists && !create) throw new Error(`unit "${id}" not found in ${ns}`);
+    const decision = decideClaim(id, w.actor, view, w.at, staleMinutesOf(ctx.config.config), acknowledge);
+    if (decision.kind === 'confirm') throw new ClaimRequiredError(id, decision.warnings, 'acknowledge');
+    if (decision.kind === 'held') return 'held';
+    if (!exists) {
+      commitNew(w, ns, id, create!, decision.claim.acknowledged);
+      return 'created';
+    }
+    commitStream(w, ns, { unit: id }, [taken(decision.claim)], [], `unit: claim ${id}`);
+    return decision.kind === 'resume' ? 'resumed' : 'claimed';
+  });
+  return { unit: reload(ctx, ns, id), outcome };
 }

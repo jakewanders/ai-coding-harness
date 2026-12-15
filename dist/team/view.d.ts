@@ -1,5 +1,5 @@
 import type { ToolContext } from '../registry/tools.js';
-import { type NamespaceContext } from '../store/unit-store.js';
+import { type NamespaceContext } from '../store/namespace.js';
 import type { TeamView } from './check.js';
 /**
  * Every unit in the namespace, replayed from the local clone of the team store, with the files each is expected

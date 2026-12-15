@@ -7,7 +7,7 @@ import { resolveMode, UnknownModeError } from '../modes.js';
 import { action, defineTool, fail, result } from '../registry/tools.js';
 import { parseRequirement } from '../spec/requirement.js';
 import { entryFor, parseDigest, renderDigest } from '../store/index.js';
-import { loadUnit, note, record, withDocs } from '../store/units.js';
+import { loadUnit, note, record, requireClaim, withDocs } from '../store/units.js';
 import { renderWrapup, stageTable } from '../text/wrapup.js';
 function withUnit(ctx, id, fn) {
     const unit = loadUnit(ctx, id);
@@ -49,6 +49,7 @@ export const digestTool = defineTool({
                 tags: z.array(z.string()).optional().describe('Free-form tags.'),
             }),
             handler: async (input, ctx) => withUnit(ctx, input.id, (unit) => {
+                requireClaim(ctx, unit);
                 const digest = { summary: input.summary, decisions: input.decisions, tags: input.tags ?? [] };
                 withDocs(unit.dir, { 'digest.md': renderDigest(unit.id, digest) }, () => record(ctx, unit, [note(`digest written (${digest.decisions.length} decision(s))`)]));
                 const entry = entryFor(unit.id, unit.state.repo, digest, ctx.now().toISOString());
