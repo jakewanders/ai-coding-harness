@@ -81,7 +81,7 @@
 - `agent` comes from `readSessionId(env)` (Task 16). Until then it is `env.HARNESS_SESSION_ID ?? \`pid-${process.ppid}\``. Put that fallback in a local `agentId(env)` helper that Task 16 replaces.
 - `machine` is the first 8 hex characters of the sha256 of `os.hostname()`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
 
 ```ts
 it('uses git user.email and user.name', () => {
@@ -95,10 +95,10 @@ it('missing email names the fix', () => {
 });
 ```
 
-- [ ] **Step 2:** Run `npx vitest run test/team/identity.test.ts`. Expected: FAIL (module not found).
-- [ ] **Step 3: Implement `resolveActor` in `src/team/identity.ts`.** Use `git(['config', 'user.email'], cwd)` from `src/git/exec.ts`. Pass `env` through so `GIT_CONFIG_GLOBAL` works in tests.
-- [ ] **Step 4:** Run it again. Expected: PASS.
-- [ ] **Step 5:** Commit: `feat(team): resolve actor identity from git`.
+- [x] **Step 2:** Run `npx vitest run test/team/identity.test.ts`. Expected: FAIL (module not found).
+- [x] **Step 3: Implement `resolveActor` in `src/team/identity.ts`.** Use `git(['config', 'user.email'], cwd)` from `src/git/exec.ts`. Pass `env` through so `GIT_CONFIG_GLOBAL` works in tests.
+- [x] **Step 4:** Run it again. Expected: PASS.
+- [x] **Step 5:** Commit: `feat(team): resolve actor identity from git`.
 
 ### Task 2: Event schema and ids
 
@@ -143,11 +143,11 @@ export function newLedgerId(rand?: () => string): string;      // `L-` + 6 chars
   - `ledger.updated {patch}`
 - Reuse the existing zod schemas in `src/store/schema.ts`.
 
-- [ ] **Step 1: Write failing tests:** `newEventId sorts lexically by time`, `ids from one ms differ`, `ledger ids match /^L-[0-9A-HJKMNP-TV-Z]{6}$/`, `rejects unknown type`, `rejects wrong data for type`, `accepts every type with a valid sample` (one table-driven case per type).
-- [ ] **Step 2:** Run. Expected: FAIL.
-- [ ] **Step 3:** Implement.
-- [ ] **Step 4:** Run. Expected: PASS.
-- [ ] **Step 5:** Commit: `feat(store): event schema and ids`.
+- [x] **Step 1: Write failing tests:** `newEventId sorts lexically by time`, `ids from one ms differ`, `ledger ids match /^L-[0-9A-HJKMNP-TV-Z]{6}$/`, `rejects unknown type`, `rejects wrong data for type`, `accepts every type with a valid sample` (one table-driven case per type).
+- [x] **Step 2:** Run. Expected: FAIL.
+- [x] **Step 3:** Implement.
+- [x] **Step 4:** Run. Expected: PASS.
+- [x] **Step 5:** Commit: `feat(store): event schema and ids`.
 
 ### Task 3: Cross-process lock
 
@@ -159,11 +159,11 @@ export function newLedgerId(rand?: () => string): string;      // `L-` + 6 chars
 - Produces: `withLock<T>(file: string, fn: () => T, opts?: { staleMs?: number; waitMs?: number }): T`. It's synchronous: it creates the lock file with `fs.openSync(file, 'wx')` holding `{pid, at}` and spin-waits with `Atomics.wait` 25 ms steps, up to `waitMs` (default 10 000). A lock older than `staleMs` (default 60 000) or with a dead pid (`process.kill(pid, 0)` throws) is broken.
 - Also `class LockTimeoutError extends Error`.
 
-- [ ] **Step 1: Write failing tests:** `runs fn and removes the lock`, `breaks a stale lock`, `breaks a lock whose pid is dead`, and `serializes concurrent writers across processes`. The last one spawns 4 `node -e` children that each append its pid 50 times to one file under `withLock` (import from `dist/store/lock.js` after build, or use `tsx`-free `node --experimental-strip-types` against `src`). Expect exactly 200 lines and no interleaved partial lines.
-- [ ] **Step 2:** Run. Expected: FAIL.
-- [ ] **Step 3:** Implement.
-- [ ] **Step 4:** Run. Expected: PASS.
-- [ ] **Step 5:** Commit: `feat(store): cross-process lock`.
+- [x] **Step 1: Write failing tests:** `runs fn and removes the lock`, `breaks a stale lock`, `breaks a lock whose pid is dead`, and `serializes concurrent writers across processes`. The last one spawns 4 `node -e` children that each append its pid 50 times to one file under `withLock` (import from `dist/store/lock.js` after build, or use `tsx`-free `node --experimental-strip-types` against `src`). Expect exactly 200 lines and no interleaved partial lines.
+- [x] **Step 2:** Run. Expected: FAIL.
+- [x] **Step 3:** Implement.
+- [x] **Step 4:** Run. Expected: PASS.
+- [x] **Step 5:** Commit: `feat(store): cross-process lock`.
 
 ### Task 4: Event log I/O
 
@@ -188,15 +188,15 @@ export function readEvents(root: string, dir: string): { events: HarnessEvent[];
 export function storeHead(root: string): string | null;
 ```
 
-- [ ] **Step 1: Write failing tests:**
+- [x] **Step 1: Write failing tests:**
   - `ensureStore is idempotent and commits harness-team.yaml once`
   - `appendEvents makes one commit per call with the actor as author`
   - `readEvents returns events in commit order even when ids sort the other way` (hand-craft two events whose ids invert their commit order)
   - `readEvents reports malformed json in skipped`
-- [ ] **Step 2:** Run. Expected: FAIL.
+- [x] **Step 2:** Run. Expected: FAIL.
 - [ ] **Step 3:** Implement. Use `execFileSync('git', …)` with `GIT_CONFIG_NOSYSTEM=1`.
-- [ ] **Step 4:** Run. Expected: PASS.
-- [ ] **Step 5:** Commit: `feat(store): append-only event log in git`.
+- [x] **Step 4:** Run. Expected: PASS.
+- [x] **Step 5:** Commit: `feat(store): append-only event log in git`.
 
 ### Task 5: Replay
 
@@ -224,17 +224,17 @@ export function storeHead(root: string): string | null;
   - An event with `schema > 1` or an unknown type goes into `skipped` and replay continues.
   - `worktree` is always `null` here. Task 6 overlays it.
 
-- [ ] **Step 1: Write failing tests:**
+- [x] **Step 1: Write failing tests:**
   - `created then advanced twice yields stage review and cycle per applyTransition`
   - `second unit.created becomes a claim by its actor`
   - `report with verdict sets reviews[cycle]`
   - `timers are rebuilt from stage events`
   - `skips malformed and future-schema events` (state still built, `skipped.length === 2`)
   - `ledger replay applies updates in order`
-- [ ] **Step 2:** Run. Expected: FAIL.
-- [ ] **Step 3:** Implement as a pure reducer with no I/O.
-- [ ] **Step 4:** Run. Expected: PASS.
-- [ ] **Step 5:** Commit: `feat(store): replay events into UnitState`.
+- [x] **Step 2:** Run. Expected: FAIL.
+- [x] **Step 3:** Implement as a pure reducer with no I/O.
+- [x] **Step 4:** Run. Expected: PASS.
+- [x] **Step 5:** Commit: `feat(store): replay events into UnitState`.
 
 ### Task 6: Local data and the working directory
 
@@ -256,15 +256,15 @@ export function materialize(storeRoot: string, workdir: string, state: UnitState
 export function captureDocs(storeRoot: string, workdir: string, state: UnitState): Array<{ name: string; content: string }>; // shared docs whose content differs from the materialized version
 ```
 
-- [ ] **Step 1: Write failing tests:**
+- [x] **Step 1: Write failing tests:**
   - `materialize writes the latest version of each doc`
   - `captureDocs returns only changed shared docs`
   - `captureDocs ignores drafts and pr-body.md`
   - `local.json round-trips worktree home-relative`
-- [ ] **Step 2:** Run. Expected: FAIL.
-- [ ] **Step 3:** Implement. Compare content by sha256. Keep the last materialized hashes in `<workdir>/.materialized.json`.
-- [ ] **Step 4:** Run. Expected: PASS.
-- [ ] **Step 5:** Commit: `feat(store): local working directory and doc capture`.
+- [x] **Step 2:** Run. Expected: FAIL.
+- [x] **Step 3:** Implement. Compare content by sha256. Keep the last materialized hashes in `<workdir>/.materialized.json`.
+- [x] **Step 4:** Run. Expected: PASS.
+- [x] **Step 5:** Commit: `feat(store): local working directory and doc capture`.
 
 ### Task 7: Unit store facade and the outgoing screen
 
@@ -293,17 +293,17 @@ export function actorOf(ctx: ToolContext): Actor;  // ctx.actor ?? resolveActor(
 - In team mode (`config.team.remote` set), `namespaceFor` returns `local/<sha256(email).slice(0,8)>/<dir>` for repos with no remote (§7.2).
 - `makeCtx` in `test/helpers/ctx.ts` sets `actor: { email: 'harness@example.test', name: 'Harness Test', agent: 'test-agent', machine: 'm1' }`.
 
-- [ ] **Step 1: Write failing tests:**
+- [x] **Step 1: Write failing tests:**
   - `createUnit then loadUnit round-trips`
   - `record appends one commit and returns replayed state`
   - `record captures an agent-written plan.md as doc.written`
   - `record refuses a payload with a private key` (ScreenError)
   - `screen flags an email address in a run summary`
   - `team mode namespaces remoteless repos per person`
-- [ ] **Step 2:** Run. Expected: FAIL.
-- [ ] **Step 3:** Implement.
-- [ ] **Step 4:** Run. Expected: PASS.
-- [ ] **Step 5:** Commit: `feat(store): unit store facade with outgoing screen`.
+- [x] **Step 2:** Run. Expected: FAIL.
+- [x] **Step 3:** Implement.
+- [x] **Step 4:** Run. Expected: PASS.
+- [x] **Step 5:** Commit: `feat(store): unit store facade with outgoing screen`.
 
 ### Task 8: Move unit, spec, pullreq and the flows onto `record`
 
@@ -327,11 +327,11 @@ export function actorOf(ctx: ToolContext): Actor;  // ctx.actor ?? resolveActor(
 | `pullreq record` | `pr.recorded` |
 | `pullreq threads` | `pr.threads` |
 
-- [ ] **Step 1:** Update the existing tests' setup, which created units by writing `state.json` directly, to use `createUnit`. Add `unit start leaves exactly one unit.created event`.
-- [ ] **Step 2:** Run `npx vitest run test/tools/unit.test.ts test/tools/spec.test.ts test/tools/pullreq.test.ts test/flows`. Expected: FAIL.
-- [ ] **Step 3:** Replace the call sites per the table. Drop `writeState` imports from these files.
-- [ ] **Step 4:** Run the same command. Expected: PASS.
-- [ ] **Step 5:** Commit: `refactor(tools): unit, spec, pullreq record events`.
+- [x] **Step 1:** Update the existing tests' setup, which created units by writing `state.json` directly, to use `createUnit`. Add `unit start leaves exactly one unit.created event`.
+- [x] **Step 2:** Run `npx vitest run test/tools/unit.test.ts test/tools/spec.test.ts test/tools/pullreq.test.ts test/flows`. Expected: FAIL.
+- [x] **Step 3:** Replace the call sites per the table. Drop `writeState` imports from these files.
+- [x] **Step 4:** Run the same command. Expected: PASS.
+- [x] **Step 5:** Commit: `refactor(tools): unit, spec, pullreq record events`.
 
 ### Task 9: Move evidence, analyze, diffaudit, exec and vcs onto `record`
 
@@ -352,11 +352,11 @@ export function actorOf(ctx: ToolContext): Actor;  // ctx.actor ?? resolveActor(
 | `vcs commit` | `commit.recorded` + `stage.advanced review` when it moves |
 | `vcs cleanup` | `writeLocal(null)` + `field.set branch` |
 
-- [ ] **Step 1:** Add tests: `exec run stores a 300-char summary in the event and keeps the log local`, and `vcs worktree path never appears in the store` (grep the store root for the tmp path).
-- [ ] **Step 2:** Run the five test files. Expected: FAIL.
-- [ ] **Step 3:** Replace the call sites.
-- [ ] **Step 4:** Run. Expected: PASS.
-- [ ] **Step 5:** Commit: `refactor(tools): evidence, exec and vcs record events`.
+- [x] **Step 1:** Add tests: `exec run stores a 300-char summary in the event and keeps the log local`, and `vcs worktree path never appears in the store` (grep the store root for the tmp path).
+- [x] **Step 2:** Run the five test files. Expected: FAIL.
+- [x] **Step 3:** Replace the call sites.
+- [x] **Step 4:** Run. Expected: PASS.
+- [x] **Step 5:** Commit: `refactor(tools): evidence, exec and vcs record events`.
 
 ### Task 10: Ledger, digest index and config on the new store
 
@@ -371,16 +371,16 @@ export function actorOf(ctx: ToolContext): Actor;  // ctx.actor ?? resolveActor(
 - Config: `TeamSchema = { remote: string | null, path: string, poll_seconds: number, stale_after_minutes: number }`. The defaults are `{ remote: null, path: '~/.harness/team', poll_seconds: 30, stale_after_minutes: 120 }`. `vaultRoot(env, teamPath)`: `HARNESS_VAULT` wins.
 - A `store:` key produces a config error: `"store" was replaced by "team" (see README "Team setup")`.
 
-- [ ] **Step 1: Write failing tests:**
+- [x] **Step 1: Write failing tests:**
   - `ledger ids from two actors never collide`
   - `ledger update replays onto the entry`
   - `digest index rebuilds after head changes`
   - `store key reports a pointer error`
   - `team defaults load`
-- [ ] **Step 2:** Run. Expected: FAIL.
-- [ ] **Step 3:** Implement. Then run `grep -rn "writeState\|appendHistory\|writeLedger" src`. Expected: matches only inside `src/store/`, or none.
-- [ ] **Step 4:** Run `npm run typecheck && npm test`. Expected: PASS.
-- [ ] **Step 5:** Run `npm run build && npm run check:dist`, then commit: `feat(store): ledger and digests on events; team config`.
+- [x] **Step 2:** Run. Expected: FAIL.
+- [x] **Step 3:** Implement. Then run `grep -rn "writeState\|appendHistory\|writeLedger" src`. Expected: matches only inside `src/store/`, or none.
+- [x] **Step 4:** Run `npm run typecheck && npm test`. Expected: PASS.
+- [x] **Step 5:** Run `npm run build && npm run check:dist`, then commit: `feat(store): ledger and digests on events; team config`.
 
 ---
 
@@ -414,11 +414,11 @@ export function deriveStatus(state: UnitState, others: Map<string, UnitState>, n
   5. `stale`: there's a claim, but it's stale.
   6. `ready`: anything else.
 
-- [ ] **Step 1: Write failing tests:** one per status rule, plus `same person new session after 16 min is mine_resume`, `same person new session after 5 min is mine_parallel`, and `claim stale after 121 min`.
-- [ ] **Step 2:** Run. Expected: FAIL.
-- [ ] **Step 3:** Implement. Add `awaiting_answer` to replay (Task 5 file).
-- [ ] **Step 4:** Run. Expected: PASS.
-- [ ] **Step 5:** Commit: `feat(team): claims and derived status`.
+- [x] **Step 1: Write failing tests:** one per status rule, plus `same person new session after 16 min is mine_resume`, `same person new session after 5 min is mine_parallel`, and `claim stale after 121 min`.
+- [x] **Step 2:** Run. Expected: FAIL.
+- [x] **Step 3:** Implement. Add `awaiting_answer` to replay (Task 5 file).
+- [x] **Step 4:** Run. Expected: PASS.
+- [x] **Step 5:** Commit: `feat(team): claims and derived status`.
 
 ### Task 12: The pre-start check
 
@@ -441,11 +441,11 @@ export function editTimeWarnings(unitId: string, actor: Actor, view: TeamView, n
 
 - Message copy names people by display name. For example: "SIT-42 is claimed by Maria Lopez (active 4 min ago)." and "SIT-47 waits on SIT-42, which is in progress."
 
-- [ ] **Step 1: Write failing tests:** one per code; `no warnings for an unclaimed unit with no deps`; `ackToken is stable across warning order`; `editTimeWarnings ignores deps and overlap`.
-- [ ] **Step 2:** Run. Expected: FAIL.
-- [ ] **Step 3:** Implement.
-- [ ] **Step 4:** Run. Expected: PASS.
-- [ ] **Step 5:** Commit: `feat(team): pre-start check`.
+- [x] **Step 1: Write failing tests:** one per code; `no warnings for an unclaimed unit with no deps`; `ackToken is stable across warning order`; `editTimeWarnings ignores deps and overlap`.
+- [x] **Step 2:** Run. Expected: FAIL.
+- [x] **Step 3:** Implement.
+- [x] **Step 4:** Run. Expected: PASS.
+- [x] **Step 5:** Commit: `feat(team): pre-start check`.
 
 ### Task 13: Claim actions and claim enforcement in `record`
 
