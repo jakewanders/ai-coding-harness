@@ -506,17 +506,17 @@ export function runSyncLoop(root: string): { ok: boolean; detail: string };   //
 
 - Test helper `makeTeam(n: number): { remote: string; machines: string[] }` creates a bare repo plus `n` clones with distinct `user.email`.
 
-- [ ] **Step 1: Write failing tests:**
+- [x] **Step 1: Write failing tests:**
   - `push from two clones both land` (both append, both push, `readEvents` on a third clone sees 2)
   - `orders by commit order despite clock skew` (machine B's event has an `at` 10 min earlier but is pushed second; replay puts it second)
   - `fetch is throttled within 15 s`
   - `solo store reports skipped`
   - `pending count counts unpushed commits`
   - `never force-pushes` (spy on args)
-- [ ] **Step 2:** Run. Expected: FAIL.
-- [ ] **Step 3:** Implement.
-- [ ] **Step 4:** Run. Expected: PASS.
-- [ ] **Step 5:** Commit: `feat(team): git sync with rebase retry and fetch throttle`.
+- [x] **Step 2:** Run. Expected: FAIL.
+- [x] **Step 3:** Implement.
+- [x] **Step 4:** Run. Expected: PASS.
+- [x] **Step 5:** Commit: `feat(team): git sync with rebase retry and fetch throttle`.
 
 ### Task 15: Wire sync into writes, claims and the server
 
