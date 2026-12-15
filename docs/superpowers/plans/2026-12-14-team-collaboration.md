@@ -686,17 +686,17 @@ export function buildSnapshot(storeRoot: string, opts: { now: Date; staleMinutes
 - The opener runs `open` on darwin and `xdg-open` elsewhere, unless `--no-open` is given.
 - The initial hash is `#/project/<ns>` when run inside a repo that has units, else `#/`. The command passes it to the opener's URL.
 
-- [ ] **Step 1: Write failing tests:**
+- [x] **Step 1: Write failing tests:**
   - `serves the page and the snapshot`
   - `binds only to 127.0.0.1` (address check)
   - `refresh fetches and rebuilds`
   - `unreachable remote sets syncError and keeps serving`
   - `next free port when 4477 is taken`
   - `--json prints a snapshot`
-- [ ] **Step 2:** Run. Expected: FAIL.
-- [ ] **Step 3:** Implement.
-- [ ] **Step 4:** Run. Expected: PASS.
-- [ ] **Step 5:** Build, then commit: `feat(board): local server and harness board command`.
+- [x] **Step 2:** Run. Expected: FAIL.
+- [x] **Step 3:** Implement.
+- [x] **Step 4:** Run. Expected: PASS.
+- [x] **Step 5:** Build, then commit: `feat(board): local server and harness board command`.
 
 ### Task 21: Board page
 
