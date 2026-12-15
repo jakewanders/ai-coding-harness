@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { dispatch, type ToolContext, type ToolDef, type ToolResult } from '../../src/registry/tools.js';
-import { claimUnit, loadUnit, unitDirFor } from '../../src/store/units.js';
+import { claimUnit, loadUnit } from '../../src/store/units.js';
 import { digestTool } from '../../src/tools/digest.js';
 import { execTool } from '../../src/tools/exec.js';
 import { evidenceTool } from '../../src/tools/evidence.js';
@@ -13,7 +13,7 @@ import { vcsTool } from '../../src/tools/vcs.js';
 import { confirmationOf } from '../helpers/claims.js';
 import { repoRoot } from '../helpers/ctx.js';
 import { runGit } from '../helpers/git.js';
-import { moveTo, stateOf } from '../helpers/units.js';
+import { moveTo, stateOf, unitDirFor } from '../helpers/units.js';
 import { T0, ada, bob, makeWorld, ok, startUnit, takeOver } from '../helpers/world.js';
 
 // A claim lost in the middle of a call (R38, R45). The second actor is real: another process claiming through the

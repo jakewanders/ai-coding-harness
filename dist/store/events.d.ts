@@ -79,7 +79,6 @@ export declare const EVENT_DATA_SCHEMAS: {
         reason: z.ZodEnum<{
             done: "done";
             manual: "manual";
-            takeover: "takeover";
         }>;
     }, z.core.$strip>;
     activity: z.ZodObject<{}, z.core.$loose>;
@@ -225,20 +224,6 @@ export declare const EVENT_DATA_SCHEMAS: {
     }, z.core.$strip>, z.ZodObject<{
         field: z.ZodLiteral<"siblings">;
         value: z.ZodArray<z.ZodString>;
-    }, z.core.$strip>, z.ZodObject<{
-        field: z.ZodLiteral<"bot">;
-        value: z.ZodObject<{
-            round: z.ZodNumber;
-            status: z.ZodString;
-            threads: z.ZodArray<z.ZodObject<{
-                id: z.ZodString;
-                author: z.ZodString;
-                body: z.ZodString;
-                path: z.ZodOptional<z.ZodString>;
-                line: z.ZodOptional<z.ZodNumber>;
-                resolved: z.ZodBoolean;
-            }, z.core.$strip>>;
-        }, z.core.$strip>;
     }, z.core.$strip>, z.ZodObject<{
         field: z.ZodLiteral<"mode">;
         value: z.ZodString;

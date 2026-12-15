@@ -21,7 +21,6 @@ export function createState(init, now = () => new Date()) {
         pr: null,
         timers: [],
         answers: {},
-        challenge_passed: false,
         created_at: at,
         updated_at: at,
     };

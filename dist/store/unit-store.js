@@ -169,7 +169,7 @@ export function requireClaim(ctx, unit) {
     if (decideWrite(unit.state, actor, now, staleMinutesOf(ctx.config.config)).kind === 'refused') {
         throw refusal(ctx, unit.ns, unit.id, actor, now);
     }
-    refuseStale(ctx, unit, unit.state, captureDocs(ctx.vault, unit.dir, unit.state));
+    refuseStale(ctx, unit, unit.state, captureDocs(unit.dir));
 }
 /** Throw when a doc was edited from a version that is no longer the store's (R41). Nothing is written or lost. */
 function refuseStale(ctx, unit, state, docs) {
@@ -214,10 +214,10 @@ export function record(ctx, unit, drafts, opts = {}) {
         const { state } = replayed(ctx.vault, unit.ns, unit.id);
         if (!state)
             throw notFound();
-        const docs = opts.captureDocs === false ? [] : captureDocs(ctx.vault, unit.dir, state);
+        const docs = opts.captureDocs === false ? [] : captureDocs(unit.dir);
         const lead = admit(ctx, w, unit, state, drafts, docs.length > 0 || opts.needsClaim === true);
         refuseStale(ctx, unit, state, docs);
-        if (commitStream(w, unit.ns, { unit: unit.id }, [...lead, ...drafts], docs, opts.message))
+        if (commitStream(w, unit.ns, { unit: unit.id }, [...lead, ...drafts], docs))
             markCaptured(unit.dir, docs);
     });
     return reload(ctx, unit.ns, unit.id);

@@ -113,7 +113,6 @@ describe('EventSchema', () => {
       ['branch', 'SIT-1-x', [42]],
       ['source', { kind: 'ticket', ref: 'SIT-1', pinned: true }, [{ kind: 'email', ref: null, pinned: true }]],
       ['siblings', ['SIT-2'], ['SIT-2']],
-      ['bot', { round: 0, status: 'idle', threads: [] }, [{ round: -1, status: 'idle', threads: [] }]],
       ['mode', 'thorough', ['']],
     ];
     for (const [field, valid, invalids] of cases) {

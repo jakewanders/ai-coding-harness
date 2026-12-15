@@ -28,10 +28,9 @@ export interface UnitState {
   worktree: string | null; branch: string | null; base_branch: string
   evidence: EvidenceRecord[]; commits: CommitRecord[]; runs: RunRecord[]
   pr: PrRecord | null; timers: TimerRecord[]; answers: Record<string, string>
-  challenge_passed: boolean; created_at: string; updated_at: string
+  created_at: string; updated_at: string
   reports?: Record<string, Report[]>
   reviews?: Record<number, ReviewVerdict>
-  bot?: { round: number; status: string; threads: Thread[] }
   /** Batch siblings: other unit ids run in the same batch group. */
   siblings?: string[]
   claim?: { id?: string; email: string; name: string; agent: string; at: string; acknowledged: string[]; takeover_of: string | null } | null
@@ -70,7 +69,6 @@ export function createState(
     pr: null,
     timers: [],
     answers: {},
-    challenge_passed: false,
     created_at: at,
     updated_at: at,
   };

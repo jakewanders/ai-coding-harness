@@ -4,7 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { dispatch } from '../../src/registry/tools.js';
 import { eventsDir, readEvents } from '../../src/store/log.js';
 import { replayUnit } from '../../src/store/replay.js';
-import { namespaceFor, unitDirFor } from '../../src/store/units.js';
+import { namespaceFor } from '../../src/store/units.js';
 import { evidenceTool } from '../../src/tools/evidence.js';
 import { execTool } from '../../src/tools/exec.js';
 import { specTool } from '../../src/tools/spec.js';
@@ -12,6 +12,7 @@ import { unitTool } from '../../src/tools/unit.js';
 import { vcsTool } from '../../src/tools/vcs.js';
 import { makeCtx } from '../helpers/ctx.js';
 import { makeRepo, runGit } from '../helpers/git.js';
+import { unitDirFor } from '../helpers/units.js';
 
 describe('a unit flow on the event store', () => {
   it('start, spec, advance, exec run, evidence and vcs commit replay to the state the old flow wrote', async () => {

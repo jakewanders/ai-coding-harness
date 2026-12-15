@@ -23,7 +23,3 @@ export function resolveUnitRecord(cwd, vault, env = process.env, config) {
         return null;
     }
 }
-/** The unit state implied by the current branch, or null (guards stay silent). */
-export function resolveUnit(cwd, vault, env = process.env, config) {
-    return resolveUnitRecord(cwd, vault, env, config)?.state ?? null;
-}

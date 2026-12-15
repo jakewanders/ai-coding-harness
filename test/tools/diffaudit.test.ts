@@ -4,12 +4,11 @@ import { describe, expect, it } from 'vitest';
 import { parseDiff } from '../../src/analysis/diff-parse.js';
 import { loadRules, runRules, type Rule } from '../../src/diffaudit/rules.js';
 import { dispatch } from '../../src/registry/tools.js';
-import { unitDirFor } from '../../src/store/units.js';
 import { diffauditTool } from '../../src/tools/diffaudit.js';
 import { evidenceTool } from '../../src/tools/evidence.js';
 import { unitTool } from '../../src/tools/unit.js';
 import { makeCtx } from '../helpers/ctx.js';
-import { moveTo, stateOf } from '../helpers/units.js';
+import { moveTo, stateOf, unitDirFor } from '../helpers/units.js';
 import { makeRepo } from '../helpers/git.js';
 
 const RULES_YAML = `schema: 1

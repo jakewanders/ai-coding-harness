@@ -29,8 +29,3 @@ export function resolveUnitRecord(cwd: string, vault: string, env: NodeJS.Proces
     return null;
   }
 }
-
-/** The unit state implied by the current branch, or null (guards stay silent). */
-export function resolveUnit(cwd: string, vault: string, env: NodeJS.ProcessEnv = process.env, config?: LoadedConfig): UnitState | null {
-  return resolveUnitRecord(cwd, vault, env, config)?.state ?? null;
-}

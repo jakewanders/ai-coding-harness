@@ -18,7 +18,6 @@ describe('createState', () => {
     expect(s.schema).toBe(STATE_SCHEMA);
     expect(s.stage).toBe('define');
     expect(s.cycle).toBe(0);
-    expect(s.challenge_passed).toBe(false);
     expect(s.kind).toBe('unknown');
     expect(s.worktree).toBeNull();
     expect(s.branch).toBeNull();

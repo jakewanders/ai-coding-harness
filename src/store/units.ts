@@ -4,7 +4,6 @@ import { currentBranch } from '../git/exec.js';
 import type { ToolContext } from '../registry/tools.js';
 import type { EventDraft } from './events.js';
 import { unitFromBranch } from './ids.js';
-import { workdirPath } from './local.js';
 import type { NamespaceContext } from './unit-store.js';
 import { listUnitIds, loadUnit, toolNamespace, type LoadOptions, type LoadedUnit } from './unit-store.js';
 
@@ -19,26 +18,15 @@ export {
   loadUnit,
   namespaceFor,
   record,
-  recordLedger,
   requireClaim,
   toolNamespace,
   unreadableUnit,
-  ScreenError,
-  screenOutgoing,
   type ClaimOutcome,
   type LoadedUnit,
-  type LoadNotes,
   type LoadOptions,
   type NamespaceContext,
   type NewUnit,
-  type RecordOptions,
-  type UnitCreatedData,
 } from './unit-store.js';
-
-/** The unit's local working directory (where its shared docs are materialized). Not created. */
-export function unitDirFor(ctx: NamespaceContext, id: string): string {
-  return workdirPath(ctx.env, toolNamespace(ctx), id);
-}
 
 /** Unit id implied by the checked-out branch, or null. */
 export function unitFromCwd(ctx: NamespaceContext & Pick<ToolContext, 'vault'>): string | null {

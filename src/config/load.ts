@@ -6,7 +6,7 @@ import { DEFAULTS } from './defaults.js';
 import type { HarnessConfig } from './schema.js';
 import { discoverKitsDetailed, type Discovery, type Kit } from '../kits/discover.js';
 import { validateLayer } from './validate.js';
-import { documentError, lineOfPath, parseYamlDocument, type LocatedDocument } from './yaml.js';
+import { documentError, parseYamlDocument } from './yaml.js';
 
 export type { ConfigError } from '../contracts/header.js';
 export type { HarnessConfig } from './schema.js';

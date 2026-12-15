@@ -5,14 +5,14 @@ import { dispatch } from '../../src/registry/tools.js';
 import { indexPath, readIndex, renderDigest, tokenize } from '../../src/store/index.js';
 import { storeHead } from '../../src/store/log.js';
 import { cacheRoot } from '../../src/store/paths.js';
-import { record, unitDirFor, withDocs } from '../../src/store/units.js';
+import { record, withDocs } from '../../src/store/units.js';
 import { digestTool } from '../../src/tools/digest.js';
 import { recallTool } from '../../src/tools/recall.js';
 import { unitTool } from '../../src/tools/unit.js';
 import { startAnother } from '../helpers/claims.js';
 import { makeCtx } from '../helpers/ctx.js';
 import { makeRepo, runGit } from '../helpers/git.js';
-import { loaded } from '../helpers/units.js';
+import { loaded, unitDirFor } from '../helpers/units.js';
 
 async function seeded() {
   const ctx = makeCtx({ cwd: makeRepo({ 'README.md': 'x' }) });

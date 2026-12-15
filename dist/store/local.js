@@ -1,7 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { defaultHome, expandHome, homeRelative, localRoot } from './paths.js';
-export { localRoot };
 /** Longest unit or ledger id, so an instruction can always carry the whole id. */
 export const MAX_ID = 100;
 /** Control, format, line and paragraph separator characters, and lone surrogates. */

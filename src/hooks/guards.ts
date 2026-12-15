@@ -45,7 +45,6 @@ const GIT_PUSH = /\bgit\b[^|;&]*\bpush\b/;
 const PR_CREATE = /\b(pr|pull-request|pull_request|merge-request|mr)\s+create\b|\bpull-request\b|\bmerge-request\b/;
 const UNIT_ADVANCE = /\bunit\s+advance\b/;
 
-export { KEY_ASSIGNMENT, KEY_WORDS, LONG_TOKEN, PEM };
 
 interface Ctx {
   payload: HookPayload;

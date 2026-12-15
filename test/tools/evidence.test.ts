@@ -3,11 +3,10 @@ import { EVIDENCE_KINDS, EVIDENCE_KIND_NAMES, type EvidenceKind } from '../../sr
 import { resolveGates } from '../../src/registry/gates.js';
 import { resolveMode } from '../../src/modes.js';
 import { dispatch } from '../../src/registry/tools.js';
-import { unitDirFor } from '../../src/store/units.js';
 import { evidenceTool } from '../../src/tools/evidence.js';
 import { unitTool } from '../../src/tools/unit.js';
 import { makeCtx } from '../helpers/ctx.js';
-import { moveTo, seed, setKind, stateOf } from '../helpers/units.js';
+import { moveTo, seed, setKind, stateOf, unitDirFor } from '../helpers/units.js';
 import { makeRepo } from '../helpers/git.js';
 
 async function unitCtx(id = 'EVI-1') {

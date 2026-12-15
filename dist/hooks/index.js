@@ -13,4 +13,3 @@ export async function runHook(guard, payload) {
 }
 export { parseHostPayload, renderDecision } from './adapter.js';
 export { runPreBash, runStop } from './guards.js';
-export { resolveUnit } from './resolve-unit.js';

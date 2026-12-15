@@ -7,7 +7,7 @@ import { HeaderSchema } from '../../src/contracts/header.js';
 import { defineGate, registerGate, allGates } from '../../src/registry/gates.js';
 import { dispatch } from '../../src/registry/tools.js';
 import { STAGES } from '../../src/registry/stages.js';
-import { namespaceFor, unitDirFor } from '../../src/store/units.js';
+import { namespaceFor } from '../../src/store/units.js';
 import { readEvents, eventsDir } from '../../src/store/log.js';
 import { specTool } from '../../src/tools/spec.js';
 import { unitTool } from '../../src/tools/unit.js';
@@ -16,7 +16,7 @@ import { makeCtx } from '../helpers/ctx.js';
 import { makeRepo, runGit } from '../helpers/git.js';
 import { makeTmpDir } from '../helpers/tmp.js';
 import { localDirSegment } from '../../src/store/paths.js';
-import { evidence, moveTo, pr, run, seed, stateOf } from '../helpers/units.js';
+import { evidence, moveTo, pr, run, seed, stateOf, unitDirFor } from '../helpers/units.js';
 
 function ctxInRepo() {
   const cwd = makeRepo({ 'README.md': 'x' });

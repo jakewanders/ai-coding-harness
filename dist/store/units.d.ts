@@ -2,9 +2,7 @@ import type { ToolContext } from '../registry/tools.js';
 import type { EventDraft } from './events.js';
 import type { NamespaceContext } from './unit-store.js';
 import { type LoadOptions, type LoadedUnit } from './unit-store.js';
-export { actorOf, canWrite, claimUnit, createUnit, listUnitIds, loadUnit, namespaceFor, record, recordLedger, requireClaim, toolNamespace, unreadableUnit, ScreenError, screenOutgoing, type ClaimOutcome, type LoadedUnit, type LoadNotes, type LoadOptions, type NamespaceContext, type NewUnit, type RecordOptions, type UnitCreatedData, } from './unit-store.js';
-/** The unit's local working directory (where its shared docs are materialized). Not created. */
-export declare function unitDirFor(ctx: NamespaceContext, id: string): string;
+export { actorOf, canWrite, claimUnit, createUnit, listUnitIds, loadUnit, namespaceFor, record, requireClaim, toolNamespace, unreadableUnit, type ClaimOutcome, type LoadedUnit, type LoadOptions, type NamespaceContext, type NewUnit, } from './unit-store.js';
 /** Unit id implied by the checked-out branch, or null. */
 export declare function unitFromCwd(ctx: NamespaceContext & Pick<ToolContext, 'vault'>): string | null;
 /** Resolve `id` when given, else the branch-implied unit. */

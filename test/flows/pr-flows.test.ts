@@ -4,13 +4,12 @@ import { describe, expect, it } from 'vitest';
 import { triage } from '../../src/flows/aftercare.js';
 import { dispatch } from '../../src/registry/tools.js';
 import { stageEntry } from '../../src/registry/stages.js';
-import { unitDirFor } from '../../src/store/units.js';
 import { renderReplies } from '../../src/text/replies.js';
 import { pullreqTool } from '../../src/tools/pullreq.js';
 import { unitTool } from '../../src/tools/unit.js';
 import { startAnother } from '../helpers/claims.js';
 import { makeCtx } from '../helpers/ctx.js';
-import { stateOf } from '../helpers/units.js';
+import { stateOf, unitDirFor } from '../helpers/units.js';
 import { makeRepo } from '../helpers/git.js';
 
 const threads = [

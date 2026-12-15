@@ -85,16 +85,10 @@ export interface UnitState {
     pr: PrRecord | null;
     timers: TimerRecord[];
     answers: Record<string, string>;
-    challenge_passed: boolean;
     created_at: string;
     updated_at: string;
     reports?: Record<string, Report[]>;
     reviews?: Record<number, ReviewVerdict>;
-    bot?: {
-        round: number;
-        status: string;
-        threads: Thread[];
-    };
     /** Batch siblings: other unit ids run in the same batch group. */
     siblings?: string[];
     claim?: {

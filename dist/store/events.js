@@ -36,10 +36,6 @@ const FieldSetSchema = z.discriminatedUnion('field', [
     z.object({ field: z.literal('branch'), value: z.string().nullable() }),
     z.object({ field: z.literal('source'), value: SourceSchema }),
     z.object({ field: z.literal('siblings'), value: z.array(z.string()) }),
-    z.object({
-        field: z.literal('bot'),
-        value: z.object({ round: z.number().int().nonnegative(), status: z.string(), threads: z.array(ThreadSchema) }),
-    }),
     z.object({ field: z.literal('mode'), value: z.string().min(1) }),
 ]);
 const LedgerPatchSchema = z
@@ -61,7 +57,7 @@ export const EVENT_DATA_SCHEMAS = {
         kind: z.enum(UNIT_KINDS),
     }),
     'claim.taken': z.object({ acknowledged: z.array(z.string()), takeover_of: z.string().nullable() }),
-    'claim.released': z.object({ reason: z.enum(['manual', 'done', 'takeover']) }),
+    'claim.released': z.object({ reason: z.enum(['manual', 'done']) }),
     activity: z.object({}).passthrough(),
     'stage.advanced': z.object({ to: z.enum(STAGE_NAMES) }),
     'report.recorded': z.object({ report: ReportSchema }),

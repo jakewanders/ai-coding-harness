@@ -1,7 +1,4 @@
 import type { SourceKind } from './state.js';
-/** Tracker-form id: `^[A-Z][A-Z0-9]+-\d+$`. Used for url templates and branch matching only. */
-export declare const TRACKER_ID: RegExp;
-export declare function isTrackerId(s: string): boolean;
 /** `local-` plus the first 8 hex of sha256 over the source text; stable for equal text. */
 export declare function syntheticId(sourceText: string): string;
 /**

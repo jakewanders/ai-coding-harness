@@ -2,10 +2,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { dispatch } from '../../src/registry/tools.js';
-import { unitDirFor } from '../../src/store/units.js';
 import { unitTool } from '../../src/tools/unit.js';
 import { makeCtx } from '../helpers/ctx.js';
-import { evidence, moveTo, run, seed, stateOf } from '../helpers/units.js';
+import { evidence, moveTo, run, seed, stateOf, unitDirFor } from '../helpers/units.js';
 import { makeRepo } from '../helpers/git.js';
 
 async function unitCtx(mode = 'thorough', id = 'PL-1') {

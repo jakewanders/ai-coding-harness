@@ -3,12 +3,11 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { dispatch } from '../../src/registry/tools.js';
 import { parseRequirement, renderRequirement } from '../../src/spec/requirement.js';
-import { unitDirFor } from '../../src/store/units.js';
 import { specTool } from '../../src/tools/spec.js';
 import { unitTool } from '../../src/tools/unit.js';
 import { startAnother } from '../helpers/claims.js';
 import { makeCtx } from '../helpers/ctx.js';
-import { stateOf } from '../helpers/units.js';
+import { stateOf, unitDirFor } from '../helpers/units.js';
 import { makeRepo } from '../helpers/git.js';
 
 async function unitCtx(id = 'ABC-1') {

@@ -12,7 +12,7 @@ export declare function materialize(storeRoot: string, workdir: string, state: U
     rejected: string[];
 };
 /** Shared docs in the workdir whose content differs from what was last materialized or captured. */
-export declare function captureDocs(_storeRoot: string, workdir: string, _state: UnitState): Array<{
+export declare function captureDocs(workdir: string): Array<{
     name: string;
     content: string;
 }>;

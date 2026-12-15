@@ -3,13 +3,12 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parseHostPayload, renderDecision } from '../../src/hooks/adapter.js';
 import { runPreBash, runStop, type GuardDeps } from '../../src/hooks/guards.js';
-import { resolveUnit } from '../../src/hooks/resolve-unit.js';
+import { resolveUnitRecord } from '../../src/hooks/resolve-unit.js';
 import { dispatch } from '../../src/registry/tools.js';
-import { unitDirFor } from '../../src/store/units.js';
 import { specTool } from '../../src/tools/spec.js';
 import { unitTool } from '../../src/tools/unit.js';
 import { makeCtx } from '../helpers/ctx.js';
-import { evidence, moveTo, run, seed } from '../helpers/units.js';
+import { evidence, moveTo, run, seed, unitDirFor } from '../helpers/units.js';
 import { makeRepo, runGit } from '../helpers/git.js';
 import { makeTmpDir } from '../helpers/tmp.js';
 
@@ -50,12 +49,12 @@ describe('adapter', () => {
   });
 });
 
-describe('resolveUnit', () => {
+describe('resolveUnitRecord', () => {
   it('finds the unit from the branch name and returns null otherwise', async () => {
     const { repo, ctx } = await repoWithUnit();
-    expect(resolveUnit(repo, ctx.vault)?.id).toBe('ABC-1');
+    expect(resolveUnitRecord(repo, ctx.vault)?.id).toBe('ABC-1');
     runGit(['checkout', '-q', 'main'], repo);
-    expect(resolveUnit(repo, ctx.vault)).toBeNull();
+    expect(resolveUnitRecord(repo, ctx.vault)).toBeNull();
   });
 });
 

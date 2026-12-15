@@ -2,13 +2,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { dispatch } from '../../src/registry/tools.js';
-import { unitDirFor } from '../../src/store/units.js';
 import { analyzeTool } from '../../src/tools/analyze.js';
 import { evidenceTool } from '../../src/tools/evidence.js';
 import { specTool } from '../../src/tools/spec.js';
 import { unitTool } from '../../src/tools/unit.js';
 import { makeCtx } from '../helpers/ctx.js';
-import { moveTo, stateOf } from '../helpers/units.js';
+import { moveTo, stateOf, unitDirFor } from '../helpers/units.js';
 import { makeRepo } from '../helpers/git.js';
 import { NEW_EXPORT_DIFF, PII_DIFF, ROUTE_DIFF } from '../analysis/fixtures.js';
 

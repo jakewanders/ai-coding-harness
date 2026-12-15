@@ -1,5 +1,3 @@
-import { localRoot } from './paths.js';
-export { localRoot };
 /** Longest unit or ledger id, so an instruction can always carry the whole id. */
 export declare const MAX_ID = 100;
 /** Control, format, line and paragraph separator characters, and lone surrogates. */

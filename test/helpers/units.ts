@@ -1,7 +1,13 @@
 import type { ToolContext } from '../../src/registry/tools.js';
 import type { EventDraft } from '../../src/store/events.js';
 import type { StageName, UnitState } from '../../src/store/state.js';
-import { loadUnit, record, type LoadedUnit } from '../../src/store/units.js';
+import { workdirPath } from '../../src/store/local.js';
+import { loadUnit, record, toolNamespace, type LoadedUnit, type NamespaceContext } from '../../src/store/units.js';
+
+/** The unit's local working directory. Not created. */
+export function unitDirFor(ctx: NamespaceContext, id: string): string {
+  return workdirPath(ctx.env, toolNamespace(ctx), id);
+}
 
 /** The unit as replayed from the store (read-only). Throws when it does not exist. */
 export function loaded(ctx: ToolContext, id: string): LoadedUnit {

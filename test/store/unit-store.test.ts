@@ -105,7 +105,7 @@ describe('unit store', () => {
       expect((e as ScreenError).findings.join(' ')).toContain('plan.md');
     }
     expect(commits(ctx.vault)).toBe(before);
-    expect(captureDocs(ctx.vault, u.dir, u.state).map((d) => d.name)).toEqual(['plan.md']);
+    expect(captureDocs(u.dir).map((d) => d.name)).toEqual(['plan.md']);
   });
 
   it('record redacts an email in event data instead of refusing it', () => {
@@ -160,7 +160,7 @@ describe('unit store', () => {
     } finally {
       fs.rmSync(lock);
     }
-    expect(captureDocs(ctx.vault, u.dir, u.state).map((d) => d.name)).toEqual(['plan.md']);
+    expect(captureDocs(u.dir).map((d) => d.name)).toEqual(['plan.md']);
   });
 
   it('loadUnit overlays the local worktree', () => {

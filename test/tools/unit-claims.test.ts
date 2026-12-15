@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { dispatch, type ToolContext, type ToolDef, type ToolResult } from '../../src/registry/tools.js';
 import { startUnitId, syntheticId } from '../../src/store/ids.js';
 import { ensureStore, eventsDir, readEvents } from '../../src/store/log.js';
-import { loadUnit, namespaceFor, note, record, unitDirFor, withDocs } from '../../src/store/units.js';
+import { loadUnit, namespaceFor, note, record, withDocs } from '../../src/store/units.js';
 import { ClaimRequiredError } from '../../src/team/decide.js';
 import type { Actor } from '../../src/team/identity.js';
 import { analyzeTool } from '../../src/tools/analyze.js';
@@ -20,7 +20,7 @@ import { vcsTool } from '../../src/tools/vcs.js';
 import { confirmationOf, startAnother } from '../helpers/claims.js';
 import { makeCtx, repoRoot } from '../helpers/ctx.js';
 import { landOnRemote, makeRepo, runGit } from '../helpers/git.js';
-import { moveTo, seed, stateOf } from '../helpers/units.js';
+import { moveTo, seed, stateOf, unitDirFor } from '../helpers/units.js';
 
 const T0 = Date.parse('2026-09-04T10:00:00.000Z');
 const ada: Actor = { email: 'ada@example.com', name: 'Ada', agent: 'ada-session-1', machine: 'm1' };

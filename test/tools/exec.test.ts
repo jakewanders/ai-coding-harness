@@ -5,11 +5,11 @@ import { runCommand } from '../../src/exec/run.js';
 import { dispatch } from '../../src/registry/tools.js';
 import { expandHome } from '../../src/store/paths.js';
 import { eventsDir, readEvents } from '../../src/store/log.js';
-import { namespaceFor, unitDirFor } from '../../src/store/units.js';
+import { namespaceFor } from '../../src/store/units.js';
 import { execTool } from '../../src/tools/exec.js';
 import { unitTool } from '../../src/tools/unit.js';
 import { makeCtx } from '../helpers/ctx.js';
-import { run, seed, stateOf } from '../helpers/units.js';
+import { run, seed, stateOf, unitDirFor } from '../helpers/units.js';
 import { makeRepo, runGit } from '../helpers/git.js';
 
 async function unitCtx(files: Record<string, string> = { 'README.md': 'x' }, id = 'ABC-1') {

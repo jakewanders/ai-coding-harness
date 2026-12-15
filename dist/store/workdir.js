@@ -148,7 +148,7 @@ function sharedNamesIn(workdir) {
     return names;
 }
 /** Shared docs in the workdir whose content differs from what was last materialized or captured. */
-export function captureDocs(_storeRoot, workdir, _state) {
+export function captureDocs(workdir) {
     const manifest = readManifest(workdir);
     const out = [];
     for (const name of sharedNamesIn(workdir)) {

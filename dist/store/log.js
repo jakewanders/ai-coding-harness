@@ -61,16 +61,7 @@ function eventRel(ev) {
 export function withWriteLock(root, fn) {
     return withLock(lockFile(root), () => fn((events, docs, message) => commitBatch(root, events, docs, message)));
 }
-/**
- * Write events (and shared docs) and commit them as one commit authored by the
- * first event's actor. Serialized across processes by the store write lock.
- */
-export function appendEvents(root, events, docs = [], message) {
-    if (events.length === 0)
-        return;
-    withWriteLock(root, (append) => append(events, docs, message));
-}
-/** The body of appendEvents. The caller holds the write lock. */
+/** Write events and docs as one commit authored by the first event's actor. The caller holds the write lock. */
 function commitBatch(root, events, docs = [], message) {
     if (events.length === 0)
         return;

@@ -30,7 +30,7 @@ export function triage(threads: Thread[]): Triage {
   return out;
 }
 
-function draftFor(bucket: keyof Triage, t: Thread): string {
+function draftFor(bucket: keyof Triage): string {
   switch (bucket) {
     case 'fix_now': return `Thanks for the report. Reproducing now; a fix lands on this PR's follow-up as soon as the failing test is in place.`;
     case 'new_ticket': return `Good idea, and out of scope for this change. Filing it as a separate ticket so it gets sized on its own.`;
@@ -50,7 +50,7 @@ export function renderAftercare(id: string, tri: Triage): string {
     lines.push(`## ${title}`, '', note, '');
     const items = tri[key];
     if (!items.length) lines.push('- none', '');
-    for (const t of items) lines.push(`### ${t.id} (${t.author})`, '', `> ${t.body}`, '', draftFor(key, t), '');
+    for (const t of items) lines.push(`### ${t.id} (${t.author})`, '', `> ${t.body}`, '', draftFor(key), '');
   }
   return lines.join('\n');
 }

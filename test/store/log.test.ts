@@ -4,8 +4,9 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import type { Actor } from '../../src/team/identity.js';
 import { EVENT_SCHEMA, newEventId, type HarnessEvent } from '../../src/store/events.js';
-import { appendEvents, ensureStore, eventsDir, readEvents, readNamespaceEvents, storeHead } from '../../src/store/log.js';
+import { ensureStore, eventsDir, readEvents, readNamespaceEvents, storeHead } from '../../src/store/log.js';
 import { makeTmpDir } from '../helpers/tmp.js';
+import { appendEvents } from '../helpers/store.js';
 
 const repoRoot = path.resolve(__dirname, '../..');
 const NS = 'github.com/acme/app';
@@ -114,7 +115,7 @@ describe('appendEvents', () => {
     expect(gitOut(root, 'status', '--porcelain')).toBe('');
   });
 
-  it('appendEvents from two processes both commit', async () => {
+  it('appends from two processes both commit', async () => {
     const dist = path.join(repoRoot, 'dist/store/log.js');
     if (!fs.existsSync(dist)) {
       const b = spawnSync('npm', ['run', 'build'], { cwd: repoRoot, encoding: 'utf8' });
@@ -124,13 +125,13 @@ describe('appendEvents', () => {
     ensureStore(root);
     const script = `
       const [lib, evlib, root, who, n] = process.argv.slice(1);
-      const { appendEvents } = await import(lib);
+      const { withWriteLock } = await import(lib);
       const { newEventId } = await import(evlib);
       const actor = { email: who + '@x.io', name: who, agent: 's', machine: 'm' };
       for (let i = 0; i < Number(n); i++) {
         const at = new Date();
-        appendEvents(root, [{ schema: 1, id: newEventId(at, actor), repo: '${NS}', unit: 'U-1',
-          type: 'history.note', at: at.toISOString(), actor, data: { text: who + i } }]);
+        withWriteLock(root, (append) => append([{ schema: 1, id: newEventId(at, actor), repo: '${NS}', unit: 'U-1',
+          type: 'history.note', at: at.toISOString(), actor, data: { text: who + i } }]));
       }`;
     const run = (who: string): Promise<number | null> =>
       new Promise((resolve) => {

@@ -149,9 +149,7 @@ function sharedNamesIn(workdir: string): string[] {
 
 /** Shared docs in the workdir whose content differs from what was last materialized or captured. */
 export function captureDocs(
-  _storeRoot: string,
   workdir: string,
-  _state: UnitState,
 ): Array<{ name: string; content: string }> {
   const manifest = readManifest(workdir);
   const out: Array<{ name: string; content: string }> = [];

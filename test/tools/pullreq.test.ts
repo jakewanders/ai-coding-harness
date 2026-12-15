@@ -3,14 +3,13 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { dispatch } from '../../src/registry/tools.js';
 import type { TimerRecord } from '../../src/store/state.js';
-import { unitDirFor } from '../../src/store/units.js';
 import { suggestWorklog } from '../../src/time/worklog.js';
 import { evidenceTool } from '../../src/tools/evidence.js';
 import { pullreqTool } from '../../src/tools/pullreq.js';
 import { specTool } from '../../src/tools/spec.js';
 import { unitTool } from '../../src/tools/unit.js';
 import { makeCtx } from '../helpers/ctx.js';
-import { stateOf } from '../helpers/units.js';
+import { stateOf, unitDirFor } from '../helpers/units.js';
 import { makeRepo } from '../helpers/git.js';
 
 async function unitCtx(mode = 'thorough', id = 'PR-1') {

@@ -86,14 +86,10 @@ export const UnitStateSchema = z.object({
     pr: PrRecordSchema.nullable(),
     timers: z.array(TimerRecordSchema),
     answers: z.record(z.string(), z.string()),
-    challenge_passed: z.boolean(),
     created_at: iso,
     updated_at: iso,
     reports: z.record(z.string(), z.array(ReportSchema.extend({ answered: z.array(z.string()).optional() }))).optional(),
     reviews: z.record(z.string(), z.enum(REVIEW_VERDICTS)).optional(),
-    bot: z
-        .object({ round: z.number().int().nonnegative(), status: z.string(), threads: z.array(ThreadSchema) })
-        .optional(),
     siblings: z.array(z.string()).optional(),
     claim: z
         .object({

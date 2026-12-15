@@ -11,5 +11,3 @@ export interface ResolvedUnit {
  * write files. Pass `config` so team mode (R15) resolves the same namespace the tools use.
  */
 export declare function resolveUnitRecord(cwd: string, vault: string, env?: NodeJS.ProcessEnv, config?: LoadedConfig): ResolvedUnit | null;
-/** The unit state implied by the current branch, or null (guards stay silent). */
-export declare function resolveUnit(cwd: string, vault: string, env?: NodeJS.ProcessEnv, config?: LoadedConfig): UnitState | null;

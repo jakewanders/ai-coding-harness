@@ -3,13 +3,12 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { dispatch } from '../../src/registry/tools.js';
 import { readIndex } from '../../src/store/index.js';
-import { unitDirFor } from '../../src/store/units.js';
 import { digestTool } from '../../src/tools/digest.js';
 import { pullreqTool } from '../../src/tools/pullreq.js';
 import { specTool } from '../../src/tools/spec.js';
 import { unitTool } from '../../src/tools/unit.js';
 import { makeCtx } from '../helpers/ctx.js';
-import { moveTo, seed, stateOf } from '../helpers/units.js';
+import { moveTo, seed, stateOf, unitDirFor } from '../helpers/units.js';
 import { makeRepo } from '../helpers/git.js';
 
 /** A unit with a requirement; `startedAt` backdates its creation (and so its define timer). */

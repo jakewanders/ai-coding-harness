@@ -59,7 +59,6 @@ export declare function canWrite(ctx: ToolContext, unit: Pick<LoadedUnit, 'state
  */
 export declare function requireClaim(ctx: ToolContext, unit: LoadedUnit): void;
 export interface RecordOptions {
-    message?: string;
     /**
      * False records the drafts alone and leaves changed docs in the working directory. For writes allowed to someone
      * who does not hold the claim (the owner's answer, a heartbeat): capturing docs always needs the claim.

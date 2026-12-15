@@ -43,10 +43,10 @@ describe('workdir', () => {
   it('captureDocs returns only changed shared docs', () => {
     const { store, state, workdir } = setup({ 'requirement.md': 'req', 'plan.md': 'plan' });
     materialize(store, workdir, state);
-    expect(captureDocs(store, workdir, state)).toEqual([]);
+    expect(captureDocs(workdir)).toEqual([]);
     fs.writeFileSync(path.join(workdir, 'plan.md'), 'plan v2');
     fs.writeFileSync(path.join(workdir, 'reviews/cycle-2.json'), '{"a":1}');
-    expect(captureDocs(store, workdir, state)).toEqual([
+    expect(captureDocs(workdir)).toEqual([
       { name: 'plan.md', content: 'plan v2' },
       { name: 'reviews/cycle-2.json', content: '{"a":1}' },
     ]);
@@ -58,7 +58,7 @@ describe('workdir', () => {
     for (const f of ['pr-body.md', 'replies.md', 'aftercare.md', 'drafts/a.md', 'runs/r.json', 'local.json']) {
       fs.writeFileSync(path.join(workdir, f), 'x');
     }
-    expect(captureDocs(store, workdir, state)).toEqual([]);
+    expect(captureDocs(workdir)).toEqual([]);
     expect(isSharedDoc('pr-body.md')).toBe(false);
     expect(SHARED_DOCS).toContain('digest.md');
   });
@@ -102,11 +102,11 @@ describe('workdir', () => {
     const { store, state, workdir } = setup({ 'plan.md': 'v1' });
     materialize(store, workdir, state);
     fs.writeFileSync(path.join(workdir, 'plan.md'), 'v2');
-    const changed = captureDocs(store, workdir, state);
+    const changed = captureDocs(workdir);
     expect(changed).toHaveLength(1);
-    expect(captureDocs(store, workdir, state)).toHaveLength(1); // not updated by capture
+    expect(captureDocs(workdir)).toHaveLength(1); // not updated by capture
     markCaptured(workdir, changed);
-    expect(captureDocs(store, workdir, state)).toEqual([]);
+    expect(captureDocs(workdir)).toEqual([]);
   });
 
   it('materialize refuses a doc path that escapes the store', () => {
@@ -155,7 +155,7 @@ describe('workdir', () => {
     fs.rmSync(path.join(workdir, 'reviews'), { recursive: true });
     fs.writeFileSync(path.join(outside, 'cycle-1.json'), '{}');
     fs.symlinkSync(outside, path.join(workdir, 'reviews'));
-    expect(captureDocs(store, workdir, state)).toEqual([]);
+    expect(captureDocs(workdir)).toEqual([]);
   });
 
   it('workdirFor rejects traversal ids', () => {
@@ -182,7 +182,7 @@ describe('workdir', () => {
     const r = materialize(store, workdir, state);
     expect(r.keptLocal).toEqual([]);
     expect(r.rejected).toEqual([]);
-    expect(captureDocs(store, workdir, state)).toEqual([]);
+    expect(captureDocs(workdir)).toEqual([]);
   });
 
   it('localRoot honours HARNESS_LOCAL', () => {
@@ -209,7 +209,7 @@ describe('workdir writes', () => {
     const { store, state, workdir } = setup({ 'requirement.md': 'req' });
     materialize(store, workdir, state);
     fs.writeFileSync(path.join(workdir, 'plan.md'), 'plan');
-    const docs = captureDocs(store, workdir, state);
+    const docs = captureDocs(workdir);
     // Another process updates the manifest after our capture, before our markCaptured.
     const file = path.join(workdir, '.materialized.json');
     const other = { ...JSON.parse(fs.readFileSync(file, 'utf8')), 'digest.md': 'abc' };

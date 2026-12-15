@@ -15,14 +15,6 @@ export type Append = (events: HarnessEvent[], docs?: Array<{
  * any decision a commit depends on (who holds a claim, whether a unit exists) belongs inside `fn`. Not reentrant.
  */
 export declare function withWriteLock<T>(root: string, fn: (append: Append) => T): T;
-/**
- * Write events (and shared docs) and commit them as one commit authored by the
- * first event's actor. Serialized across processes by the store write lock.
- */
-export declare function appendEvents(root: string, events: HarnessEvent[], docs?: Array<{
-    rel: string;
-    content: string;
-}>, message?: string): void;
 type ReadResult = {
     events: HarnessEvent[];
     skipped: Array<{

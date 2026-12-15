@@ -19,7 +19,6 @@ const GIT_COMMIT = /\bgit\b[^|;&]*\bcommit\b/;
 const GIT_PUSH = /\bgit\b[^|;&]*\bpush\b/;
 const PR_CREATE = /\b(pr|pull-request|pull_request|merge-request|mr)\s+create\b|\bpull-request\b|\bmerge-request\b/;
 const UNIT_ADVANCE = /\bunit\s+advance\b/;
-export { KEY_ASSIGNMENT, KEY_WORDS, LONG_TOKEN, PEM };
 function stagedDiff(ctx) {
     if (ctx.staged === null) {
         const r = ctx.root ? git(['diff', '--cached', '--unified=0'], ctx.root) : { ok: false, stdout: '' };

@@ -2,15 +2,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { currentBranch } from '../git/exec.js';
 import { unitFromBranch } from './ids.js';
-import { workdirPath } from './local.js';
 import { listUnitIds, loadUnit, toolNamespace } from './unit-store.js';
 // Unit lookups for tools. Everything reads and writes through the event-backed
 // facade in unit-store.ts; this module only adds branch-based resolution.
-export { actorOf, canWrite, claimUnit, createUnit, listUnitIds, loadUnit, namespaceFor, record, recordLedger, requireClaim, toolNamespace, unreadableUnit, ScreenError, screenOutgoing, } from './unit-store.js';
-/** The unit's local working directory (where its shared docs are materialized). Not created. */
-export function unitDirFor(ctx, id) {
-    return workdirPath(ctx.env, toolNamespace(ctx), id);
-}
+export { actorOf, canWrite, claimUnit, createUnit, listUnitIds, loadUnit, namespaceFor, record, requireClaim, toolNamespace, unreadableUnit, } from './unit-store.js';
 /** Unit id implied by the checked-out branch, or null. */
 export function unitFromCwd(ctx) {
     const branch = currentBranch(ctx.cwd);

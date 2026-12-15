@@ -111,6 +111,3 @@ export const EVIDENCE_KINDS = {
         remedy: 'record review_column with { column, findings: [{ severity, text, path?, line? }] }',
     },
 };
-export function isEvidenceKind(s) {
-    return EVIDENCE_KIND_NAMES.includes(s);
-}

@@ -1,6 +1,6 @@
 import { expect } from 'vitest';
 import { dispatch, type ToolContext, type ToolDef, type ToolResult } from '../../src/registry/tools.js';
-import { appendEvents, ensureStore, eventsDir, readEvents } from '../../src/store/log.js';
+import { ensureStore, eventsDir, readEvents } from '../../src/store/log.js';
 import { EVENT_SCHEMA, newEventId, type EventType, type HarnessEvent } from '../../src/store/events.js';
 import { namespaceFor } from '../../src/store/units.js';
 import type { Actor } from '../../src/team/identity.js';
@@ -8,6 +8,7 @@ import { unitTool } from '../../src/tools/unit.js';
 import { confirmationOf } from './claims.js';
 import { makeCtx } from './ctx.js';
 import { makeRepo, runGit } from './git.js';
+import { appendEvents } from './store.js';
 
 export const T0 = Date.parse('2026-09-04T10:00:00.000Z');
 export const ada: Actor = { email: 'ada@example.com', name: 'Ada', agent: 'ada-session-1', machine: 'm1' };

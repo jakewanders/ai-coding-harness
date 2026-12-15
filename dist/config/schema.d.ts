@@ -320,14 +320,7 @@ export declare const HarnessConfigSchema: z.ZodObject<{
     }, z.core.$strict>>;
 }, z.core.$strict>;
 export type HarnessConfig = z.infer<typeof HarnessConfigSchema>;
-export type TeamConfig = z.infer<typeof TeamSchema>;
-export type RepoConfig = z.infer<typeof RepoSchema>;
 export type CommandsConfig = z.infer<typeof CommandsSchema>;
-export type CapabilitiesConfig = z.infer<typeof CapabilitiesSchema>;
 export type TicketConfig = z.infer<typeof TicketSchema>;
-export type ModeConfig = z.infer<typeof ModeSchema>;
-export type GateOverride = z.infer<typeof GateOverrideSchema>;
-export type CustomGateConfig = z.infer<typeof CustomGateSchema>;
 export type EnvironmentConfig = z.infer<typeof EnvironmentSchema>;
-export type DiffauditRuleConfig = z.infer<typeof DiffauditRuleSchema>;
 export { DEFAULTS } from './defaults.js';

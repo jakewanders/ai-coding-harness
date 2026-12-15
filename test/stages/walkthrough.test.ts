@@ -10,11 +10,10 @@ import { resolveMode } from '../../src/modes.js';
 import { resolveGates, type GateContext } from '../../src/registry/gates.js';
 import { dispatch } from '../../src/registry/tools.js';
 import { createState, type EvidenceRecord, type UnitState } from '../../src/store/state.js';
-import { unitDirFor } from '../../src/store/units.js';
 import { specTool } from '../../src/tools/spec.js';
 import { unitTool } from '../../src/tools/unit.js';
 import { makeCtx } from '../helpers/ctx.js';
-import { moveTo, stateOf } from '../helpers/units.js';
+import { moveTo, stateOf, unitDirFor } from '../helpers/units.js';
 import { makeRepo } from '../helpers/git.js';
 import { makeTmpDir } from '../helpers/tmp.js';
 

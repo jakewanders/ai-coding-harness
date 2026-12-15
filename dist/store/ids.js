@@ -1,10 +1,5 @@
 import { createHash } from 'node:crypto';
-/** Tracker-form id: `^[A-Z][A-Z0-9]+-\d+$`. Used for url templates and branch matching only. */
-export const TRACKER_ID = /^[A-Z][A-Z0-9]+-\d+$/;
 const TRACKER_TOKEN = /(?<![A-Z0-9])[A-Z][A-Z0-9]+-\d+(?![0-9])/g;
-export function isTrackerId(s) {
-    return TRACKER_ID.test(s);
-}
 /** `local-` plus the first 8 hex of sha256 over the source text; stable for equal text. */
 export function syntheticId(sourceText) {
     return `local-${createHash('sha256').update(sourceText, 'utf8').digest('hex').slice(0, 8)}`;

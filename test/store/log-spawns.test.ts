@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { EVENT_SCHEMA, newEventId, type HarnessEvent } from '../../src/store/events.js';
-import { appendEvents, ensureStore, readNamespaceEvents } from '../../src/store/log.js';
+import { ensureStore, readNamespaceEvents } from '../../src/store/log.js';
 import { makeTmpDir } from '../helpers/tmp.js';
+import { appendEvents } from '../helpers/store.js';
 
 const calls = vi.hoisted(() => ({ n: 0 }));
 vi.mock('node:child_process', async (orig) => {

@@ -16,7 +16,6 @@ export declare const FindingSeveritySchema: z.ZodEnum<{
 }>;
 export declare const PII_SINKS: readonly ['log', 'storage', 'analytics', 'error_body', 'other'];
 export declare const REVIEW_COLUMNS: readonly ['criteria_forward', 'criteria_reverse', 'adversarial', 'diffaudit', 'ledger', 'browser'];
-export type ReviewColumn = (typeof REVIEW_COLUMNS)[number];
 export declare const SelfCritiqueSchema: z.ZodObject<{
     findings: z.ZodArray<z.ZodObject<{
         severity: z.ZodEnum<{
@@ -137,4 +136,3 @@ export interface EvidenceKindDef {
     describe: string;
 }
 export declare const EVIDENCE_KINDS: Record<EvidenceKind, EvidenceKindDef>;
-export declare function isEvidenceKind(s: string): s is EvidenceKind;

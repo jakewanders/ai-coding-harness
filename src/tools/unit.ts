@@ -11,7 +11,6 @@ import { routeNext } from '../conductor/route.js';
 import { hasCapability, resolveGates, transitionAllowed, type ResolvedGate } from '../registry/gates.js';
 import { CORE_ORDER, isCoreStage, nextStageFor, stageEntry, type BriefContext } from '../registry/stages.js';
 import { action, askUserLines, defineTool, fail, result, type ToolContext, type ToolResult } from '../registry/tools.js';
-import { CORE_STAGE_MODULES } from '../stages/index.js';
 import { selectDocs } from '../kits/select.js';
 import type { EventDraft } from '../store/events.js';
 import { startUnitId } from '../store/ids.js';

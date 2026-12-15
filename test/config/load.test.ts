@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { DEFAULTS } from '../../src/config/defaults.js';
 import { deepMerge, loadConfig } from '../../src/config/load.js';
-import { parseYamlLocated } from '../../src/config/yaml.js';
+import { documentError, parseYamlDocument } from '../../src/config/yaml.js';
 import { makeTmpDir } from '../helpers/tmp.js';
 
 const fixtures = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'fixtures', 'config');
@@ -41,13 +41,15 @@ describe('deepMerge', () => {
   });
 });
 
-describe('parseYamlLocated', () => {
+describe('parseYamlDocument and documentError', () => {
   it('returns the value for valid yaml', () => {
-    expect(parseYamlLocated('a: 1\n', 'f.yaml')).toEqual({ value: { a: 1 } });
+    const located = parseYamlDocument('a: 1\n');
+    expect(documentError(located, 'f.yaml')).toBeNull();
+    expect(located.doc.toJS()).toEqual({ a: 1 });
   });
 
   it('returns an error with a line for a syntax error', () => {
-    const r = parseYamlLocated(fixture('syntax-error.yaml'), 'f.yaml');
+    const r = { error: documentError(parseYamlDocument(fixture('syntax-error.yaml')), 'f.yaml') };
     expect('error' in r).toBe(true);
     if ('error' in r) {
       expect(r.error.file).toBe('f.yaml');

@@ -2,12 +2,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { dispatch } from '../../src/registry/tools.js';
-import { unitDirFor } from '../../src/store/units.js';
 import { unitTool } from '../../src/tools/unit.js';
 import { vcsTool } from '../../src/tools/vcs.js';
 import { homeRelative } from '../../src/store/paths.js';
 import { makeCtx } from '../helpers/ctx.js';
-import { evidence, run, seed, stateOf } from '../helpers/units.js';
+import { evidence, run, seed, stateOf, unitDirFor } from '../helpers/units.js';
 import { landOnRemote, makeRepo, runGit } from '../helpers/git.js';
 
 async function unitInRepo(opts: { remote?: boolean; under?: string; config?: string } = {}, id = 'VCS-1') {
