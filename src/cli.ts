@@ -5,7 +5,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { buildSnapshot, type Snapshot } from './board/snapshot.js';
 import { openUrl, projectHash, startBoard } from './board/server.js';
 import { DEFAULTS } from './config/defaults.js';
-import { runDemo } from './demo/run.js';
+import { DemoStopped, runDemo } from './demo/run.js';
 import { loadConfig, type LoadedConfig } from './config/load.js';
 import { gitRoot } from './git/exec.js';
 import { toolNamespace } from './store/namespace.js';
@@ -178,28 +178,50 @@ function parseDemo(args: string[]): DemoArgs | null {
 }
 
 /**
- * `demo`: tell the two-machine story, then (unless --no-open) serve the board on Ada's machine until stopped. The
- * temp folder goes when the demo ends, unless --keep. A failed step prints one sentence, never a stack.
+ * `demo`: tell the two-machine story, then serve the board on Ada's machine until stopped; `--no-open` only skips
+ * the browser, as for `board` (R89). The temp folder goes when the demo ends, unless --keep. Ctrl+C is handled from
+ * the start: mid-story it stops at the next step, cleans up and exits 130. A failed step prints one sentence, never a
+ * stack.
  */
 async function demo(args: DemoArgs, io: CliIo): Promise<number> {
-  let run;
+  const stopper = new AbortController();
+  let wake = (): void => {};
+  const stop = (): void => {
+    stopper.abort();
+    wake();
+  };
+  process.on('SIGINT', stop);
+  process.on('SIGTERM', stop);
   try {
-    run = await runDemo({ keep: args.keep, open: args.open, io });
-  } catch (e) {
-    io.err(`The demo stopped: ${scrubDetail((e as Error).message)}`);
-    return 1;
+    let run;
+    try {
+      run = await runDemo({ keep: args.keep, serve: true, open: args.open, io, signal: stopper.signal });
+    } catch (e) {
+      if (e instanceof DemoStopped || stopper.signal.aborted) {
+        io.err(new DemoStopped().message);
+        return 130;
+      }
+      io.err(`The demo stopped: ${scrubDetail((e as Error).message)}`);
+      return 1;
+    }
+    if (!stopper.signal.aborted) {
+      io.out('Press Ctrl+C to stop the board.');
+      await new Promise<void>((resolve) => {
+        wake = resolve;
+        if (stopper.signal.aborted) resolve();
+      });
+    }
+    try {
+      await run.close();
+      return 0;
+    } catch (e) {
+      io.err(`The demo could not clean up: ${scrubDetail((e as Error).message)}`);
+      return 1;
+    }
+  } finally {
+    process.off('SIGINT', stop);
+    process.off('SIGTERM', stop);
   }
-  if (!run.url) return 0;
-  io.out('Press Ctrl+C to stop the board.');
-  return new Promise((resolve) => {
-    const stop = (): void => {
-      process.off('SIGINT', stop);
-      process.off('SIGTERM', stop);
-      void run.close().then(() => resolve(0), () => resolve(1));
-    };
-    process.once('SIGINT', stop);
-    process.once('SIGTERM', stop);
-  });
 }
 
 /** Run one command; never throws. A `board` that serves or a `demo` comes back as its arguments, for main to run. */

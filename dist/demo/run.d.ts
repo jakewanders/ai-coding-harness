@@ -11,11 +11,17 @@ export interface DemoIo {
 }
 export interface DemoOptions {
     keep: boolean;
-    /** Serve the board on Ada's machine at the end and open it in the browser. */
+    /** Serve the board on Ada's machine at the end (R89: the command line always does; tests may not). */
+    serve: boolean;
+    /** Open the served board in the browser. */
     open: boolean;
     io: DemoIo;
-    /** First port the board tries; the board's default when absent. */
+    /** First port the board tries; the board's default when absent. 0 lets the system pick. */
     port?: number;
+    /** How the board is opened; the system's browser opener when absent. Tests replace it. */
+    opener?: (url: string) => void;
+    /** Stops the story before its next step (Ctrl+C); the run then cleans up and rejects with DemoStopped. */
+    signal?: AbortSignal;
 }
 export interface DemoResult {
     /** The bare team remote. */
@@ -26,6 +32,10 @@ export interface DemoResult {
     url: string | null;
     /** Stop the board and remove the temp folder (unless kept). Safe to call more than once. */
     close(): Promise<void>;
+}
+/** The story was stopped from outside (Ctrl+C) before it finished. */
+export declare class DemoStopped extends Error {
+    constructor();
 }
 /** A step did not do what the story needs. The message is a plain sentence. */
 export declare class DemoError extends Error {

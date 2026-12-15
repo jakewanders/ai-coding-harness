@@ -31,11 +31,17 @@ export interface DemoIo {
 
 export interface DemoOptions {
   keep: boolean;
-  /** Serve the board on Ada's machine at the end and open it in the browser. */
+  /** Serve the board on Ada's machine at the end (R89: the command line always does; tests may not). */
+  serve: boolean;
+  /** Open the served board in the browser. */
   open: boolean;
   io: DemoIo;
-  /** First port the board tries; the board's default when absent. */
+  /** First port the board tries; the board's default when absent. 0 lets the system pick. */
   port?: number;
+  /** How the board is opened; the system's browser opener when absent. Tests replace it. */
+  opener?: (url: string) => void;
+  /** Stops the story before its next step (Ctrl+C); the run then cleans up and rejects with DemoStopped. */
+  signal?: AbortSignal;
 }
 
 export interface DemoResult {
@@ -47,6 +53,14 @@ export interface DemoResult {
   url: string | null;
   /** Stop the board and remove the temp folder (unless kept). Safe to call more than once. */
   close(): Promise<void>;
+}
+
+/** The story was stopped from outside (Ctrl+C) before it finished. */
+export class DemoStopped extends Error {
+  constructor() {
+    super('Stopped the demo before the story finished.');
+    this.name = 'DemoStopped';
+  }
 }
 
 /** A step did not do what the story needs. The message is a plain sentence. */
@@ -68,8 +82,11 @@ const MODE = 'demo';
 /** Everything that decides where the harness reads and writes, and who it thinks is acting. */
 const MANAGED_ENV = [
   'HOME', 'HARNESS_HOME', 'HARNESS_VAULT', 'HARNESS_LOCAL', 'HARNESS_CACHE', 'HARNESS_CONFIG', 'HARNESS_IDENTITY',
-  'HARNESS_SESSION_ID', 'HARNESS_KIT_PATHS', 'GIT_CONFIG_GLOBAL', 'GIT_CONFIG_NOSYSTEM',
+  'HARNESS_SESSION_ID', 'HARNESS_KIT_PATHS', 'HARNESS_HOOK_IMPL', 'HARNESS_ALLOW_PROTECTED', 'GIT_CONFIG_GLOBAL',
+  'GIT_CONFIG_NOSYSTEM', 'GIT_CONFIG_COUNT', 'GIT_CONFIG_PARAMETERS', 'GIT_AUTHOR_NAME', 'GIT_AUTHOR_EMAIL', 'GIT_AUTHOR_DATE',
+  'GIT_COMMITTER_NAME', 'GIT_COMMITTER_EMAIL', 'GIT_COMMITTER_DATE', 'GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE',
 ] as const;
+type ManagedKey = (typeof MANAGED_ENV)[number];
 
 interface Person {
   key: 'ada' | 'ben';
@@ -85,7 +102,8 @@ interface Machine {
   person: Person;
   store: string;
   project: string;
-  env: Record<(typeof MANAGED_ENV)[number], string | undefined>;
+  /** Every managed key: a value, or undefined to leave it unset while the machine acts. */
+  env: Record<ManagedKey, string | undefined>;
 }
 
 /** Apply a machine's environment to this process; returns the function that puts the previous one back. */
@@ -104,8 +122,13 @@ function apply(m: Machine): () => void {
   };
 }
 
-/** Run `fn` as machine `m`: its environment is the process's while `fn` runs, and is taken away after. */
-async function as<T>(m: Machine, fn: () => T | Promise<T>): Promise<T> {
+/**
+ * Run `fn` as machine `m`: its environment is the process's while `fn` runs, and is taken away after. A stop
+ * request (Ctrl+C) is let in before each step and ends the story there.
+ */
+async function as<T>(m: Machine, fn: () => T | Promise<T>, signal?: AbortSignal): Promise<T> {
+  await new Promise((resolve) => setImmediate(resolve));
+  if (signal?.aborted) throw new DemoStopped();
   const restore = apply(m);
   try {
     return await fn();
@@ -142,11 +165,14 @@ function setUpMachine(m: Machine): void {
 function machineFor(base: string, person: Person): Machine {
   const dir = path.join(base, person.key);
   const home = path.join(dir, 'home');
+  // Anything the caller exported for git or the hooks is left unset, so commits are made and attributed here.
+  const unset = Object.fromEntries(MANAGED_ENV.map((k) => [k, undefined])) as Record<ManagedKey, undefined>;
   return {
     person,
     store: path.join(dir, 'team'),
     project: path.join(dir, 'shop'),
     env: {
+      ...unset,
       HOME: home,
       HARNESS_HOME: home,
       HARNESS_VAULT: path.join(dir, 'team'),
@@ -155,7 +181,6 @@ function machineFor(base: string, person: Person): Machine {
       HARNESS_CONFIG: path.join(dir, 'config.yaml'),
       HARNESS_IDENTITY: person.email,
       HARNESS_SESSION_ID: `${person.key}-demo-session`,
-      HARNESS_KIT_PATHS: undefined,
       GIT_CONFIG_GLOBAL: path.join(home, '.gitconfig'),
       GIT_CONFIG_NOSYSTEM: '1',
     },
@@ -192,7 +217,7 @@ const tokenOf = (r: ToolResult): string => String((r.envelope.data as { acknowle
 
 /** Run the story. Resolves once it is told (and the board is serving, when `open`); rejects with the step that failed. */
 export async function runDemo(opts: DemoOptions): Promise<DemoResult> {
-  const { io } = opts;
+  const { io, signal } = opts;
   const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'harness-demo-')));
   const remote = path.join(base, 'team.git');
   const ada = machineFor(base, ADA);
@@ -216,22 +241,23 @@ export async function runDemo(opts: DemoOptions): Promise<DemoResult> {
       fs.mkdirSync(base, { recursive: true });
       git(base, 'init', '-q', '--bare', '-b', 'main', remote);
       setUpMachine(ada);
-      io.out('Set up a practice team remote and two machines, one for Ada Example and one for Ben Example.');
+      io.out('The demo set up a practice team remote and two machines, one for Ada Example and one for Ben Example.');
       command(initTeam(remote, { env: { ...process.env }, cwd: ada.project, pluginRoot: PLUGIN_ROOT }), 'Creating the team store');
       io.out('Ada created the team store on the practice remote.');
-    });
+    }, signal);
     await as(ben, () => {
       setUpMachine(ben);
       command(joinTeam(remote, { env: { ...process.env }, cwd: ben.project, pluginRoot: PLUGIN_ROOT }), 'Joining the team store');
       io.out('Ben joined the team store from his machine.');
-    });
+      io.out('Both machines use a demo run mode that turns every stage gate off, because the demo has no real code to check.');
+    }, signal);
 
     // 1. Ada starts and claims DEMO-1.
     await as(ada, async () => {
       const r = must(await unit(contextOf(ada), { action: 'start', source: 'ticket', ref: 'DEMO-1', mode: MODE, text: 'Add a checkout button to the shop.' }), 'Starting DEMO-1');
       if ((r.envelope.data as { tentative?: boolean }).tentative) throw new DemoError("Ada's claim on DEMO-1 did not reach the practice remote.");
       io.out('Ada started DEMO-1 and claimed it, and her claim reached the team remote.');
-    });
+    }, signal);
 
     // 2. Ben tries to claim DEMO-1 and is warned.
     await as(ben, async () => {
@@ -240,7 +266,7 @@ export async function runDemo(opts: DemoOptions): Promise<DemoResult> {
       io.out('Ben tried to claim DEMO-1, and the harness warned him before taking it:');
       for (const w of warningsOf(r)) io.out(`  - ${w.message}`);
       io.out("The demo plays Ben's user and says no, so DEMO-1 stays with Ada.");
-    });
+    }, signal);
 
     // 3. Ben starts DEMO-2, which depends on DEMO-1.
     await as(ben, async () => {
@@ -254,7 +280,7 @@ export async function runDemo(opts: DemoOptions): Promise<DemoResult> {
       io.out("The demo plays Ben's user and says yes, so Ben repeats the call with the confirmation token and DEMO-2 now waits on DEMO-1.");
       must(await unit(contextOf(ben), { action: 'release', id: 'DEMO-2' }), 'Releasing DEMO-2');
       io.out('Ben released DEMO-2 until DEMO-1 is done.');
-    });
+    }, signal);
 
     // 4. Ada reports blocked with a question.
     await as(ada, async () => {
@@ -263,17 +289,16 @@ export async function runDemo(opts: DemoOptions): Promise<DemoResult> {
       const routed = await unit(contextOf(ada), { action: 'route', id: 'DEMO-1' });
       if (routed.envelope.summary !== 'blocked at define') throw new DemoError(`DEMO-1 should be waiting on its owner, but routing said: ${routed.envelope.summary}.`);
       io.out(`Ada reported DEMO-1 blocked with a question for its owner: ${QUESTION}`);
-    });
+    }, signal);
 
     // 5. Ada answers.
     await as(ada, async () => {
       must(await unit(contextOf(ada), { action: 'answer', id: 'DEMO-1', answers: { [QUESTION]: ANSWER } }), 'Answering the question');
       io.out(`Ada answered the question: ${ANSWER}`);
-    });
+    }, signal);
 
     // 6. Ada advances DEMO-1 to done.
     await as(ada, async () => {
-      io.out('DEMO-1 runs in a demo mode that turns every stage gate off, because the demo has no real code to check.');
       const route = async (to: string): Promise<void> => {
         const r = must(await unit(contextOf(ada), { action: 'route', id: 'DEMO-1' }), `Moving DEMO-1 to ${to}`);
         if (!r.envelope.summary.endsWith(`-> ${to}`)) throw new DemoError(`DEMO-1 should have moved to ${to}, but routing said: ${r.envelope.summary}.`);
@@ -292,12 +317,13 @@ export async function runDemo(opts: DemoOptions): Promise<DemoResult> {
       if (done.envelope.summary !== 'done') throw new DemoError(`DEMO-1 should be done, but routing said: ${done.envelope.summary}.`);
       const synced = runSyncLoop(ada.store);
       if (!synced.ok) throw new DemoError(`Ada's machine could not sync with the practice remote: ${synced.detail}`);
-      io.out('Ada moved DEMO-1 through build and pr to wrap_up, and reported it done, which released her claim.');
+      io.out('Ada built DEMO-1, opened its pull request and wrapped it up, then reported it done, which released her claim.');
       io.out('DEMO-1 is done, so DEMO-2 is ready for Ben to pick up.');
-    });
+    }, signal);
 
     let url: string | null = null;
-    if (opts.open) {
+    if (opts.serve) {
+      if (opts.signal?.aborted) throw new DemoStopped();
       // The board keeps running as Ada's machine until it is closed.
       restoreBoardEnv = apply(ada);
       const ctx = contextOf(ada);
@@ -308,17 +334,15 @@ export async function runDemo(opts: DemoOptions): Promise<DemoResult> {
         staleMinutes: config.team?.stale_after_minutes ?? DEFAULTS.team!.stale_after_minutes!,
       });
       url = `${board.url}${projectHash(toolNamespace(ctx))}`;
-      io.out(`Serving the board for Ada's machine at ${url}`);
-      openUrl(url);
+      io.out(`The board for Ada's machine is serving at ${url}.`);
+      if (opts.open) (opts.opener ?? openUrl)(url);
     }
-    await as(ada, () => {
-      if (opts.keep) io.out(`Kept the practice team in ${base}.`);
-    });
-    if (!opts.open) await close();
+    if (opts.keep) await as(ada, () => io.out(`The demo kept the practice team in ${base}.`));
+    if (!opts.serve) await close();
     return { remote, machines: [ada.store, ben.store], url, close };
   } catch (e) {
     await close();
-    if (opts.keep) io.err(`Kept the practice team in ${base}.`);
+    if (opts.keep) io.err(`The demo kept the practice team in ${base}.`);
     throw e;
   }
 }
