@@ -7,7 +7,9 @@ export declare function eventsDir(root: string, ns: string, unit: string): strin
 export declare function ledgerEventsDir(root: string, ns: string, entry: string): string;
 /**
  * The namespace whose `units/` or `ledger/` folder `ns` would sit inside, when that folder holds streams in the
- * store: `<a>/units/<b>/...` under an `<a>/units` with a unit in it. Writing there would put files inside another repo's streams.
+ * store: `<a>/units/<b>/...` under an `<a>/units` with a unit in it. Writing there would put files inside another
+ * repo's streams. Checked for typed namespaces only (R74): a namespace derived from a remote is never refused, and
+ * the exact-depth readers keep both streams apart.
  */
 export declare function enclosingNamespace(root: string, ns: string): {
     ns: string;

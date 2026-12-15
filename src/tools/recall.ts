@@ -16,7 +16,7 @@ export const recallTool = defineTool({
         limit: z.number().int().positive().max(100).optional().describe('Maximum hits (default 10).'),
       }),
       handler: async (input, ctx) => {
-        const repo = input.repo === undefined ? undefined : typedNamespace(input.repo);
+        const repo = input.repo === undefined ? undefined : typedNamespace(input.repo, ctx.vault);
         const hits = searchIndex(readIndex(ctx.vault, ctx.env), input.query, { repo, limit: input.limit });
         const text = hits.length
           ? hits.map((h) => `- ${h.id} (${h.repo}, score ${h.score}, matched ${h.matched.join(' ')}): ${h.summary}`).join('\n')

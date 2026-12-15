@@ -4,6 +4,7 @@ import { gitRoot, mainCheckoutRoot, remoteUrl } from '../git/exec.js';
 import type { ToolContext } from '../registry/tools.js';
 import { resolveActor } from '../team/identity.js';
 import { safeText } from '../text/safe.js';
+import { enclosingNamespace } from './log.js';
 import { NAMESPACE_RULE, canonicalNamespace, localDirSegment, repoNamespace } from './paths.js';
 
 /**
@@ -35,9 +36,15 @@ export function toolNamespace(ctx: NamespaceContext): string {
   return namespaceFor(ctx.cwd, { personalEmail: (ctx.actor ?? resolveActor(ctx.cwd, ctx.env)).email });
 }
 
-/** canonicalNamespace for a typed `repo` input: throws, naming the rule, when it cannot be a namespace. */
-export function typedNamespace(typed: string): string {
+/**
+ * canonicalNamespace for a typed `repo` input: throws, naming the rule, when it cannot be a namespace. With the
+ * store root, it also throws when the namespace lies inside another namespace's `units/` or `ledger/` folder that
+ * holds streams (R72, R74).
+ */
+export function typedNamespace(typed: string, root?: string): string {
   const ns = canonicalNamespace(typed);
   if (ns === null) throw new Error(`"${safeText(typed, 200)}" is not a repo namespace: ${NAMESPACE_RULE}`);
+  const outer = root === undefined ? null : enclosingNamespace(root, ns);
+  if (outer) throw new Error(`repo namespace "${ns}" lies inside the ${outer.folder} folder of ${outer.ns}; name another repo`);
   return ns;
 }

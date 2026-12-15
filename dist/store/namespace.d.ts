@@ -15,5 +15,9 @@ export type NamespaceContext = Pick<ToolContext, 'cwd' | 'env'> & Partial<Pick<T
  * (R15) when `team.remote` is configured.
  */
 export declare function toolNamespace(ctx: NamespaceContext): string;
-/** canonicalNamespace for a typed `repo` input: throws, naming the rule, when it cannot be a namespace. */
-export declare function typedNamespace(typed: string): string;
+/**
+ * canonicalNamespace for a typed `repo` input: throws, naming the rule, when it cannot be a namespace. With the
+ * store root, it also throws when the namespace lies inside another namespace's `units/` or `ledger/` folder that
+ * holds streams (R72, R74).
+ */
+export declare function typedNamespace(typed: string, root?: string): string;

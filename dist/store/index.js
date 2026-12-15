@@ -104,6 +104,9 @@ export function parseDigest(md) {
  */
 export function findDigests(vault) {
     const out = [];
+    // Only a store's own git: a folder without one is no store, and git would list an enclosing checkout's files.
+    if (!fs.existsSync(path.join(vault, '.git')))
+        return out;
     const digests = new Map();
     const withEvents = new Set();
     for (const file of trackedFiles(vault)) {

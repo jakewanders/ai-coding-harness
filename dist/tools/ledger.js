@@ -6,7 +6,7 @@ import { addLedgerEntry, readLedger, readLedgerEntry, updateLedgerEntry } from '
 import { typedNamespace } from '../store/namespace.js';
 import { toolNamespace } from '../store/units.js';
 function repoOf(ctx, repo) {
-    return repo === undefined ? toolNamespace(ctx) : typedNamespace(repo);
+    return repo === undefined ? toolNamespace(ctx) : typedNamespace(repo, ctx.vault);
 }
 function line(e) {
     return `- ${e.id} [${e.kind}, ${e.status}] ${e.text}${e.origin_unit ? ` (from ${e.origin_unit})` : ''}${e.last_checked_unit ? ` — last checked by ${e.last_checked_unit}` : ''}`;

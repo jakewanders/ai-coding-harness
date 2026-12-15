@@ -7,7 +7,7 @@ import { typedNamespace } from '../store/namespace.js';
 import { toolNamespace } from '../store/units.js';
 
 function repoOf(ctx: ToolContext, repo?: string): string {
-  return repo === undefined ? toolNamespace(ctx) : typedNamespace(repo);
+  return repo === undefined ? toolNamespace(ctx) : typedNamespace(repo, ctx.vault);
 }
 
 function line(e: LedgerEntry): string {

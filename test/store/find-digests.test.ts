@@ -45,4 +45,10 @@ describe('findDigests reads the tracked file list (closing review m3)', () => {
     expect(found).toEqual([[namespaceFor(web.cwd), 'DIG-1'], [namespaceFor(units.cwd), 'DIG-2']].sort());
     expect(readdir).not.toHaveBeenCalled();
   });
+
+  it('fix round 1: a folder that is not a store has no digests, even inside another checkout', () => {
+    expect(findDigests(path.join(makeTmpDir('find-digests-none'), 'absent'))).toEqual([]);
+    const inside = path.join(makeRepo({ 'x/units/A-1/docs/digest.md/a.md': '# x\n', 'x/units/A-1/events/e.json': '{}\n' }), 'x');
+    expect(findDigests(inside)).toEqual([]);
+  });
 });

@@ -61,7 +61,9 @@ function eventRel(ev) {
 }
 /**
  * The namespace whose `units/` or `ledger/` folder `ns` would sit inside, when that folder holds streams in the
- * store: `<a>/units/<b>/...` under an `<a>/units` with a unit in it. Writing there would put files inside another repo's streams.
+ * store: `<a>/units/<b>/...` under an `<a>/units` with a unit in it. Writing there would put files inside another
+ * repo's streams. Checked for typed namespaces only (R74): a namespace derived from a remote is never refused, and
+ * the exact-depth readers keep both streams apart.
  */
 export function enclosingNamespace(root, ns) {
     const segments = ns.split('/');
@@ -97,11 +99,6 @@ export function withWriteLock(root, fn) {
 function commitBatch(root, events, docs = [], message) {
     if (events.length === 0)
         return;
-    for (const ns of new Set(events.map((e) => e.repo))) {
-        const host = enclosingNamespace(root, ns);
-        if (host)
-            throw new Error(`repo namespace "${ns}" lies inside the ${host.folder} folder of ${host.ns}; name another repo`);
-    }
     const first = events[0];
     const rels = [...events.map(eventRel), ...docs.map((d) => d.rel)];
     const contents = [...events.map((e) => JSON.stringify(e, null, 2) + '\n'), ...docs.map((d) => d.content)];

@@ -140,10 +140,10 @@ export const unitTool = defineTool({
             }),
             handler: async (input, ctx) => {
                 const ns = toolNamespace(ctx);
-                // Its number would name this repo's pull of that number (closing review m8).
-                const foreign = input.source === 'pr' && input.ref ? foreignPullRepo(input.ref, ns) : null;
+                // A derived id would name this repo's pull of that number (closing review m8); an explicit id names none (R74).
+                const foreign = input.source === 'pr' && input.ref && input.id === undefined ? foreignPullRepo(input.ref, ns) : null;
                 if (foreign) {
-                    return fail(`unit start: ${safeText(input.ref.trim(), 200)} is a pull request of ${foreign}, not of ${ns}; start it from a checkout of ${foreign}`);
+                    return fail(`unit start: ${safeText(input.ref.trim(), 200)} is a pull request of ${foreign}, not of ${ns}; start it from a checkout of ${foreign}, or pass an explicit id to track it here`);
                 }
                 const id = startUnitId(input);
                 if (input.source === 'file' && !input.ref && input.text === undefined)

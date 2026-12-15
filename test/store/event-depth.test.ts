@@ -7,6 +7,7 @@ import { readLedger } from '../../src/store/ledger.js';
 import { ensureStore, eventsDir, ledgerEventsDir, readEvents, readNamespaceEvents } from '../../src/store/log.js';
 import { namespaceFor } from '../../src/store/units.js';
 import { ledgerTool } from '../../src/tools/ledger.js';
+import { recallTool } from '../../src/tools/recall.js';
 import { unitTool } from '../../src/tools/unit.js';
 import { makeCtx } from '../helpers/ctx.js';
 import { makeRepo, runGit } from '../helpers/git.js';
@@ -112,5 +113,52 @@ describe('events are read only at the layout depth (closing review I2)', () => {
     });
     expect(readEvents(ctx.vault, ledgerEventsDir(ctx.vault, ns, id)).events.map((e) => e.type)).toEqual(['ledger.added']);
     expect(readLedger(ctx.vault, ns).entries.map((e) => [e.id, e.status])).toEqual([[id, 'open']]);
+  });
+});
+
+describe('fix round 1: only a typed namespace is refused for nesting (R74)', () => {
+  const outerTyped = (ctx: ToolContext) => call(ctx, ledgerTool, { action: 'add', repo: 'gitlab.com/acme', kind: 'ask', text: 'group ask' });
+  const innerWrites = async (ctx: ToolContext, id: string) => {
+    const started = await call(ctx, unitTool, { action: 'start', source: 'ticket', ref: id });
+    expect(started.envelope.ok, started.text).toBe(true);
+    const own = await call(ctx, ledgerTool, { action: 'add', kind: 'ask', text: `own ${id}` });
+    expect(own.envelope.ok, own.text).toBe(true);
+  };
+
+  it('a typed outer namespace first, then the derived inner repo keeps writing', async () => {
+    const ctx = checkout('https://gitlab.com/acme/ledger/web.git');
+    expect(namespaceFor(ctx.cwd)).toBe('gitlab.com/acme/ledger/web');
+    await innerWrites(ctx, 'W-1');
+    const outer = await outerTyped(ctx);
+    expect(outer.envelope.ok, outer.text).toBe(true);
+    await innerWrites(ctx, 'W-2');
+    expect(readLedger(ctx.vault, 'gitlab.com/acme').entries.map((e) => e.text)).toEqual(['group ask']);
+    expect(readLedger(ctx.vault, 'gitlab.com/acme/ledger/web').entries.map((e) => e.text).sort()).toEqual(['own W-1', 'own W-2']);
+  });
+
+  it('the typed outer namespace before any inner write, then the inner repo writes', async () => {
+    const ctx = checkout('https://gitlab.com/acme/ledger/web.git');
+    const outer = await outerTyped(ctx);
+    expect(outer.envelope.ok, outer.text).toBe(true);
+    await innerWrites(ctx, 'W-1');
+    expect(readLedger(ctx.vault, 'gitlab.com/acme').entries.map((e) => e.text)).toEqual(['group ask']);
+  });
+
+  it('the review probe exactly: with no unit yet the nested add is taken, and pr-8 still starts', async () => {
+    const ctx = checkout('https://github.com/acme/web.git');
+    const check = await call(ctx, unitTool, { action: 'check', id: 'pr-8' });
+    expect(check.envelope.ok, check.text).toBe(true);
+    const added = await call(ctx, ledgerTool, { action: 'add', repo: 'github.com/acme/web/units/pr-8/events', kind: 'ask', text: 'x' });
+    expect(added.envelope.ok, added.text).toBe(true);
+    const started = await call(ctx, unitTool, { action: 'start', source: 'pr', ref: '#8', text: 'real pr' });
+    expect(started.envelope.ok, started.text).toBe(true);
+  });
+
+  it('recall refuses a typed namespace nested in a units folder that holds streams', async () => {
+    const ctx = checkout('https://github.com/acme/web.git');
+    await call(ctx, unitTool, { action: 'start', source: 'ticket', ref: 'LED-1' });
+    const r = await call(ctx, recallTool, { action: 'search', query: 'x', repo: 'github.com/acme/web/units/led-1/events' });
+    expect(r.envelope.ok, r.text).toBe(false);
+    expect(r.text).toMatch(/inside the units folder of github\.com\/acme\/web/);
   });
 });
