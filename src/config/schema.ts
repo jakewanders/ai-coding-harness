@@ -43,6 +43,10 @@ export const CommandsSchema = z.object({
 
 export const CapabilitiesSchema = z.object({
   isolation: z.enum(['worktree', 'branch']).optional(),
+  /** Folder for unit worktrees, relative to the repo root. Default: `../<repo>.worktrees`. */
+  worktree_dir: str.min(1).refine((p) => !p.startsWith('/') && !p.startsWith('~') && !/^[A-Za-z]:[\\/]/.test(p), {
+    message: 'worktree_dir must be a path relative to the repo root, such as .worktrees or ../wt',
+  }).optional(),
   browser_ui: z.boolean().optional(),
   contracts: z.boolean().optional(),
   component_library: z.boolean().optional(),

@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+### Changed: worktrees go in one folder beside the repository
+- A unit's worktree is now `../<repo>.worktrees/<id>`, not `../<repo>-<id>`, so the folder
+  that holds your repositories gains one entry per repository instead of one per unit. A
+  unit that already has a worktree keeps it where it is.
+
+### Added: `capabilities.worktree_dir`
+- Sets the folder for a repository's worktrees, relative to its root: for example
+  `.worktrees` to keep them inside the repository. An in-repo folder is added to
+  `.git/info/exclude`, so `git status` stays clean. The repository root and folders inside
+  `.git` are refused. See [Where worktrees go](README.md#where-worktrees-go).
+- The folder is resolved from the main checkout, so a unit started from inside another
+  unit's worktree doesn't nest its worktree there.
+
 ## 0.3.0 — 2026-12-15 (teams)
 
 The team store, claims and the board, plus the renames below. Every section marked

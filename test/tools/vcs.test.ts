@@ -67,11 +67,11 @@ describe('vcs diff', () => {
 });
 
 describe('vcs worktree and branch', () => {
-  it('creates a sibling worktree and records a home-relative path and branch', async () => {
+  it('creates a worktree in the container beside the repo and records a home-relative path and branch', async () => {
     const { repo, ctx } = await unitInRepo({ under: process.env.HARNESS_HOME! });
     const r = await dispatch(vcsTool, { action: 'worktree', id: 'VCS-1', title: 'Add the thing' }, ctx);
     expect(r.envelope.ok).toBe(true);
-    const wt = path.join(path.dirname(repo), `${path.basename(repo)}-VCS-1`);
+    const wt = path.join(path.dirname(repo), `${path.basename(repo)}.worktrees`, 'VCS-1');
     expect(fs.statSync(wt).isDirectory()).toBe(true);
     expect(runGit(['rev-parse', '--abbrev-ref', 'HEAD'], wt)).toBe('VCS-1-add-the-thing');
     const raw = fs.readFileSync(path.join(unitDirFor(ctx, 'VCS-1'), 'local.json'), 'utf8');
@@ -88,10 +88,10 @@ describe('vcs worktree and branch', () => {
     const { repo, ctx } = await unitInRepo({ under: process.env.HARNESS_HOME! });
     const r = await dispatch(vcsTool, { action: 'worktree', id: 'VCS-1', title: 'Add the thing' }, ctx);
     expect(r.envelope.ok).toBe(true);
-    const wt = path.join(path.dirname(repo), `${path.basename(repo)}-VCS-1`);
+    const wt = path.join(path.dirname(repo), `${path.basename(repo)}.worktrees`, 'VCS-1');
     expect(stateOf(ctx, 'VCS-1').worktree).toBe(wt);
     await dispatch(vcsTool, { action: 'cleanup', id: 'VCS-1' }, ctx);
-    const needles = [wt, fs.realpathSync(path.dirname(wt)), homeRelative(wt, process.env.HARNESS_HOME!), path.basename(wt)];
+    const needles = [wt, fs.realpathSync(path.dirname(wt)), homeRelative(wt, process.env.HARNESS_HOME!), path.basename(path.dirname(wt))];
     const files: string[] = [];
     const walk = (dir: string) => {
       for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -122,7 +122,7 @@ describe('vcs worktree and branch', () => {
     expect(stateOf(ctx, 'VCS-1').worktree).toBeNull();
     // Now a clean worktree, then a refused cleanup keeps it recorded.
     fs.rmSync(path.join(dir, 'plan.md'));
-    runGit(['worktree', 'remove', '--force', path.join(path.dirname(repo), `${path.basename(repo)}-VCS-1`)], repo);
+    runGit(['worktree', 'remove', '--force', path.join(path.dirname(repo), `${path.basename(repo)}.worktrees`, 'VCS-1')], repo);
     expect((await dispatch(vcsTool, { action: 'worktree', id: 'VCS-1' }, ctx)).envelope.ok).toBe(true);
     const before = fs.readFileSync(localJson, 'utf8');
     fs.writeFileSync(path.join(dir, 'plan.md'), '-----BEGIN RSA PRIVATE KEY-----\n');
@@ -141,6 +141,53 @@ describe('vcs worktree and branch', () => {
     expect(r.envelope.data).toMatchObject({ isolation: 'branch', worktree: null, branch: 'VCS-1' });
     expect(runGit(['rev-parse', '--abbrev-ref', 'HEAD'], repo)).toBe('VCS-1');
     expect(stateOf(ctx2, 'VCS-1').worktree).toBeNull();
+  });
+
+  /** A context whose repo config sets capabilities.worktree_dir. */
+  function withWorktreeDir(repo: string, ctx: ReturnType<typeof makeCtx>, dir: string) {
+    const ns = stateOf(ctx, 'VCS-1').repo;
+    fs.writeFileSync(path.join(repo, '.harness.yaml'), `schema: 1\nrepos:\n  "${ns}":\n    capabilities:\n      worktree_dir: ${JSON.stringify(dir)}\n`);
+    runGit(['add', '.harness.yaml'], repo);
+    runGit(['commit', '-q', '-m', 'config'], repo);
+    return makeCtx({ cwd: repo });
+  }
+
+  it('puts the worktree inside the repo with worktree_dir, and keeps git status clean', async () => {
+    const { repo, ctx } = await unitInRepo({ remote: false });
+    const ctx2 = withWorktreeDir(repo, ctx, '.worktrees');
+    const r = await dispatch(vcsTool, { action: 'worktree', id: 'VCS-1' }, ctx2);
+    expect(r.envelope.ok).toBe(true);
+    const wt = path.join(repo, '.worktrees', 'VCS-1');
+    expect(fs.realpathSync(stateOf(ctx2, 'VCS-1').worktree!)).toBe(fs.realpathSync(wt));
+    expect(runGit(['status', '--porcelain'], repo)).toBe('');
+    const exclude = fs.readFileSync(path.join(repo, '.git', 'info', 'exclude'), 'utf8');
+    expect(exclude.split('\n').filter((l) => l === '/.worktrees/')).toHaveLength(1);
+    // A second unit doesn't add the line again.
+    await dispatch(unitTool, { action: 'start', source: 'ticket', ref: 'VCS-2' }, ctx2);
+    expect((await dispatch(vcsTool, { action: 'worktree', id: 'VCS-2' }, ctx2)).envelope.ok).toBe(true);
+    const again = fs.readFileSync(path.join(repo, '.git', 'info', 'exclude'), 'utf8');
+    expect(again.split('\n').filter((l) => l === '/.worktrees/')).toHaveLength(1);
+  });
+
+  it('resolves worktree_dir against the main checkout when run from inside a worktree', async () => {
+    const { repo, ctx } = await unitInRepo({ remote: false });
+    const ctx2 = withWorktreeDir(repo, ctx, '.worktrees');
+    await dispatch(vcsTool, { action: 'worktree', id: 'VCS-1' }, ctx2);
+    const inner = makeCtx({ cwd: path.join(repo, '.worktrees', 'VCS-1') });
+    await dispatch(unitTool, { action: 'start', source: 'ticket', ref: 'VCS-2' }, inner);
+    expect((await dispatch(vcsTool, { action: 'worktree', id: 'VCS-2' }, inner)).envelope.ok).toBe(true);
+    expect(fs.existsSync(path.join(repo, '.worktrees', 'VCS-2'))).toBe(true);
+    expect(fs.existsSync(path.join(repo, '.worktrees', 'VCS-1', '.worktrees'))).toBe(false);
+  });
+
+  it('refuses a worktree_dir that is the repo root or inside .git', async () => {
+    for (const dir of ['.', '.git/wt']) {
+      const { repo, ctx } = await unitInRepo({ remote: false });
+      const ctx2 = withWorktreeDir(repo, ctx, dir);
+      const r = await dispatch(vcsTool, { action: 'worktree', id: 'VCS-1' }, ctx2);
+      expect(r.envelope.ok, dir).toBe(false);
+      expect(r.envelope.summary).toContain('worktree_dir');
+    }
   });
 
   it('branch creates or checks out the unit branch', async () => {

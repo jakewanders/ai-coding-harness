@@ -65,6 +65,7 @@ export declare const CapabilitiesSchema: z.ZodObject<{
         branch: "branch";
         worktree: "worktree";
     }>>;
+    worktree_dir: z.ZodOptional<z.ZodString>;
     browser_ui: z.ZodOptional<z.ZodBoolean>;
     contracts: z.ZodOptional<z.ZodBoolean>;
     component_library: z.ZodOptional<z.ZodBoolean>;
@@ -115,6 +116,7 @@ export declare const RepoSchema: z.ZodObject<{
             branch: "branch";
             worktree: "worktree";
         }>>;
+        worktree_dir: z.ZodOptional<z.ZodString>;
         browser_ui: z.ZodOptional<z.ZodBoolean>;
         contracts: z.ZodOptional<z.ZodBoolean>;
         component_library: z.ZodOptional<z.ZodBoolean>;
@@ -251,6 +253,7 @@ export declare const HarnessConfigSchema: z.ZodObject<{
                 branch: "branch";
                 worktree: "worktree";
             }>>;
+            worktree_dir: z.ZodOptional<z.ZodString>;
             browser_ui: z.ZodOptional<z.ZodBoolean>;
             contracts: z.ZodOptional<z.ZodBoolean>;
             component_library: z.ZodOptional<z.ZodBoolean>;

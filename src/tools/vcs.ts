@@ -5,7 +5,10 @@ import '../gates/index.js';
 import { envelope } from '../contracts/envelope.js';
 import { baseRefFor, diffAgainst, fetchOrigin, hasRemote, isProtected, porcelainStatus, refuseLocalRef } from '../git/diff.js';
 import { currentBranch, git, gitRoot } from '../git/exec.js';
-import { addWorktree, createOrCheckoutBranch, deleteBranch, isMerged, listWorktrees, refExists, removeWorktree, worktreePathFor } from '../git/worktree.js';
+import {
+  addWorktree, containerProblem, createOrCheckoutBranch, deleteBranch, excludeFromGit, insideCheckout, isMerged, listWorktrees,
+  mainCheckout, refExists, removeWorktree, worktreeContainer, worktreePathFor,
+} from '../git/worktree.js';
 import { resolveMode, UnknownModeError } from '../modes.js';
 import { resolveGates, transitionAllowed, type ResolvedGate } from '../registry/gates.js';
 import { action, defineTool, fail, recordAfter, result, type ToolContext, type ToolResult } from '../registry/tools.js';
@@ -223,12 +226,13 @@ export const vcsTool = defineTool({
     }),
 
     worktree: action({
-      describe: 'Isolate the unit per repo capability isolation: a sibling worktree ../<repo>-<id>, or a branch in place.',
+      describe: 'Isolate the unit per repo capability isolation: a worktree at <worktree_dir>/<id> (default ../<repo>.worktrees/<id>), or a branch in place.',
       schema: z.object({ id: z.string().describe('Unit id.'), title: z.string().optional().describe('Title used for the branch slug.') }),
       handler: async (input, ctx) =>
         withUnit(ctx, input.id, (unit, root) => {
           requireClaim(ctx, unit); // before git creates or checks out anything
-          const isolation = own(ctx.config.config.repos, unit.state.repo)?.capabilities?.isolation ?? 'worktree';
+          const capabilities = own(ctx.config.config.repos, unit.state.repo)?.capabilities;
+          const isolation = capabilities?.isolation ?? 'worktree';
           const branch = unitBranchName(unit, input.title);
           const base = startPoint(root, unit.state.base_branch);
           if (isolation === 'branch') {
@@ -252,7 +256,19 @@ export const vcsTool = defineTool({
             const shown = shownBranch(branch);
             return result(`Branch ${shown} ${r.created ? 'created' : 'checked out'} in place (isolation: branch).`, envelope(true, `branch ${shown} in place`, { id: unit.id, isolation, worktree: null, branch: shown, created: r.created }));
           }
-          const dir = unit.state.worktree ?? worktreePathFor(root, unit.id);
+          // A recorded worktree stays where it is; a new one goes in the configured container.
+          const main = mainCheckout(root);
+          const container = worktreeContainer(main, capabilities?.worktree_dir);
+          if (!unit.state.worktree) {
+            const problem = containerProblem(main, container);
+            if (problem) return fail(`vcs worktree: ${problem}; set capabilities.worktree_dir to a folder such as .worktrees`);
+            const rel = insideCheckout(main, container);
+            if (rel !== null) {
+              const ex = excludeFromGit(main, rel);
+              if (!ex.ok) return fail(`vcs worktree: could not add /${rel}/ to .git/info/exclude: ${ex.error}`);
+            }
+          }
+          const dir = unit.state.worktree ?? worktreePathFor(main, unit.id, capabilities?.worktree_dir);
           const present = fs.existsSync(dir) && git(['rev-parse', '--is-inside-work-tree'], dir).ok;
           if (present) {
             if (unit.state.worktree && unit.state.branch && !marked(madeFile(unit), branch)) {

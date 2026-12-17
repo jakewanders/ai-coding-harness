@@ -44,7 +44,7 @@ config_errors:
 | `base_branch` | string | Branch the unit will merge into. |
 | `root` | string | Absolute plugin install root. Prose refers to it as `@root/`. |
 | `roles` | map of role → list of tool names or `unwired` | Which session tools fill each capability role: `tracker`, `codehost`, `docs`, `design`, `chat`, `reviewbot`. A role's list joins the tools of all its operations (for example, fetch and comment), without duplicates. |
-| `capabilities` | map | The repo profile's capabilities: `isolation` (`worktree` or `branch`), `browser_ui`, `contracts`, `component_library` and `daemon_warmup`. Only the ones set appear; `{}` when none are. |
+| `capabilities` | map | The repo profile's capabilities: `isolation` (`worktree` or `branch`), `worktree_dir`, `browser_ui`, `contracts`, `component_library` and `daemon_warmup`. Only the ones set appear; `{}` when none are. |
 | `gates` | list of `{ id, severity, status }` | Gates for this stage. `severity` is `block`, `warn`, or `off`; `status` is `pass`, `fail`, or `n/a`. |
 | `docs` | list of paths | Convention documents that kits selected for this unit, by repo tags and capabilities. Empty when no kit document matches. |
 | `config_errors` | list of `{ file, path, line, message, valid_keys? }` | Problems found while loading configuration layers. Never silently dropped. |

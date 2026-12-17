@@ -287,7 +287,7 @@ describe('vcs worktree and branch', () => {
     gitHook(w, 'post-checkout');
     arm(w);
     const data = expectUnrecorded(await dispatch(vcsTool, { action: 'worktree', id: 'CL-1' }, w.as(ada, 2)), /worktree/i);
-    const dir = `${w.repo}-CL-1`;
+    const dir = `${w.repo}.worktrees/CL-1`;
     expect(data).toMatchObject({ worktree: dir, branch: 'CL-1' });
     expect(fs.existsSync(dir)).toBe(true);
     expect(loadUnit(w.as(ada), 'CL-1')!.state).toMatchObject({ branch: null, worktree: null });
@@ -303,7 +303,8 @@ describe('vcs worktree and branch', () => {
   it.each(['another branch', 'another repo', 'a plain directory of an enclosing repo', 'a symlink'])('never adopts %s at the worktree path', async (what) => {
     const w = makeWorld({ 'README.md': 'x\n' }, { under: home() });
     await startUnit(w.as(ada));
-    const dir = `${w.repo}-CL-1`;
+    const dir = `${w.repo}.worktrees/CL-1`;
+    fs.mkdirSync(path.dirname(dir), { recursive: true });
     if (what === 'another branch') runGit(['worktree', 'add', '-q', '-b', 'someone-else', dir], w.repo);
     if (what === 'another repo') {
       fs.mkdirSync(dir);

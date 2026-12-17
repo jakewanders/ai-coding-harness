@@ -568,6 +568,45 @@ team:
 ```
 
 The old `store:` section is an error that points here; old vaults are not imported.
+
+#### Where worktrees go
+
+The build stage works in a git worktree for each unit. By default, every repository gets
+one folder beside it that holds all of its worktrees, so your projects folder gains one
+entry, however many units you run:
+
+```text
+~/repos/
+├── my-app/                   ← your checkout
+└── my-app.worktrees/
+    ├── ABC-123/              ← the unit's worktree, on branch ABC-123-<title>
+    └── local-1a2b3c4d/
+```
+
+To keep the worktrees inside the repository instead, set `worktree_dir` in that repo's
+`capabilities`. The path is relative to the repository root:
+
+```yaml
+repos:
+  example.com/acme/my-app:   # the repo namespace, from its origin url
+    capabilities:
+      worktree_dir: .worktrees   # worktrees at my-app/.worktrees/<id>
+```
+
+When the folder is inside the repository, harness adds it to `.git/info/exclude`, so
+`git status` stays clean and nothing is added to your `.gitignore`. Before you choose this,
+check the tools that don't read git's ignore files. Test runners, `tsc`, linters, file
+watchers and Docker build contexts can find the nested copies of your code. For example,
+`npm test` in the main checkout might also run each worktree's tests. A name that starts
+with a dot, such as `.worktrees`, avoids many of these, because most file globs skip
+hidden folders by default. Node also looks for packages in parent folders, so a worktree
+without its own `node_modules` uses the main checkout's.
+
+`worktree_dir` can also point outside the repository, for example `../worktrees`. It can't
+be the repository root or a folder inside `.git`. A unit that already has a worktree keeps
+it where it is. With `isolation: branch`, harness makes no worktree and ignores this
+setting.
+
 Environment variables override the defaults:
 
 | Variable | What it sets |

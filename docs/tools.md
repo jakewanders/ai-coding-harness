@@ -87,7 +87,7 @@ Git bookkeeping for a unit: fetch, diff against the remote base, branch, worktre
 - `fetch` — git fetch origin --prune; reports whether a remote exists.
 - `diff` — Fetch, then diff the working tree against origin/<base_branch> (or HEAD); unified or --stat, capped at 200 KB.
 - `branch` — Create or check out the unit branch (<id>-<slug>) from the base branch.
-- `worktree` — Isolate the unit per repo capability isolation: a sibling worktree ../<repo>-<id>, or a branch in place.
+- `worktree` — Isolate the unit per repo capability isolation: a worktree at <worktree_dir>/<id> (default ../<repo>.worktrees/<id>), or a branch in place.
 - `status` — Porcelain status of the unit worktree with ahead/behind counts.
 - `commit` — Commit everything in the worktree once the build-stage gates pass; records the commit and moves the unit to review.
 - `cleanup` — Remove the unit worktree, delete its branch if merged into the base, and clear state.worktree.
